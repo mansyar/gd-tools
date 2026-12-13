@@ -210,6 +210,8 @@ func _expand_test_cases(script: GDScript, test_data: Dictionary) -> Array:
 	var values: Variant = (parameters as Dictionary).get("values", [])
 	if typeof(values) != TYPE_ARRAY:
 		return [test_data]
+	var raw_indices: Variant = (parameters as Dictionary).get("indices")
+	var original_indices: Array = raw_indices if typeof(raw_indices) == TYPE_ARRAY else []
 	var method_name := str(test_data.get("name", ""))
 	if (values as Array).is_empty():
 		var skipped: Dictionary = test_data.duplicate(true)
@@ -219,14 +221,24 @@ func _expand_test_cases(script: GDScript, test_data: Dictionary) -> Array:
 	var arity := _method_arity(script, method_name)
 	var cases: Array = []
 	for case_index in (values as Array).size():
+		# A trimmed declaration (``name[case]`` selector) carries the
+		# selected value sets' positions in the full declaration; resolve
+		# ``use_parameters`` and naming against those original indices.
+		var original_index := case_index
+		if case_index < original_indices.size():
+			var raw_original: Variant = original_indices[case_index]
+			if typeof(raw_original) == TYPE_INT or typeof(raw_original) == TYPE_FLOAT:
+				var candidate := int(raw_original)
+				if candidate >= 0:
+					original_index = candidate
 		var value_set := PARAMETER_NAMING.normalize_value_set(values[case_index])
 		var case_data: Dictionary = test_data.duplicate(true)
 		case_data.erase("parameters")
-		case_data["name"] = (method_name + PARAMETER_NAMING.case_suffix(value_set, case_index))
+		case_data["name"] = (method_name + PARAMETER_NAMING.case_suffix(value_set, original_index))
 		case_data["method"] = method_name
 		if arity > 0:
 			case_data["parameters_values"] = value_set
-		case_data["parameters_index"] = case_index
+		case_data["parameters_index"] = original_index
 		cases.append(case_data)
 	return cases
 
@@ -766,10 +778,10 @@ func _record_test_result(
 	finished_at: String = "",
 	first_failure_message: String = ""
 ) -> void:
-	if status == "failed" or status == "timeout":
-		_run_status = "failed"
-	elif status == "error" and _run_status != "failed":
+	if status == "error":
 		_run_status = "error"
+	elif (status == "failed" or status == "timeout") and _run_status != "error":
+		_run_status = "failed"
 	(
 		_test_results
 		. append(

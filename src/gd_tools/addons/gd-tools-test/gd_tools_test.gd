@@ -16,6 +16,7 @@ var _gd_tools_skip_reason := ""
 var _gd_tools_wait_received := false
 var _gd_tools_wait_signal = null
 var _gd_tools_wait_timer: SceneTreeTimer = null
+var _gd_tools_wait_callable = null
 var _gd_tools_mock_methods: Dictionary = {}
 var _gd_tools_stub_registry: Dictionary = {}
 var _gd_tools_signal_watchers: Dictionary = {}
@@ -476,8 +477,11 @@ func _gd_tools_make_double(target: Variant, is_partial: bool) -> Object:
 	if reload_error != OK or not generated.can_instantiate():
 		fail(
 			(
-				"Unable to generate a double of '%s': the generated script"
-				+ " did not load" % target_script.resource_path
+				(
+					"Unable to generate a double of '%s': the generated script"
+					+ " did not load"
+				)
+				% target_script.resource_path
 			)
 		)
 		return null
@@ -598,9 +602,13 @@ static func _gd_tools_args_match(pattern: Array, call_args: Array) -> bool:
 	##
 	## Elements equal to the string "any" act as per-element wildcards,
 	## matching any value; every other element must compare equal. The
-	## pattern must have the same size as the recorded call. This helper
-	## is the single source of truth for argument matching, shared by
-	## stub dispatch and spy assertions.
+	## pattern must have the same size as the recorded call. An empty
+	## pattern matches only a zero-argument call: assertions ask for
+	## arguments explicitly, so `[]` means "no arguments". Stub dispatch
+	## does not use this helper; it ranks the empty pattern as the
+	## tier-0 default fallback via `_gd_tools_stub_specificity()`.
+	if pattern.is_empty():
+		return call_args.is_empty()
 	return _gd_tools_stub_specificity(pattern, call_args) >= 0
 
 
@@ -996,7 +1004,7 @@ func assert_signal_emitted_with_args(
 		return
 	var emissions := _gd_tools_signal_emissions(target, signal_name)
 	for emission in emissions:
-		if _gd_tools_stub_specificity(expected_args, emission["args"]) >= 0:
+		if _gd_tools_args_match(expected_args, emission["args"]):
 			return
 	if emissions.is_empty():
 		_gd_tools_record_failure(
@@ -1066,8 +1074,10 @@ func _gd_tools_assert_target_is_watched(target: Object, assertion: String) -> bo
 	_gd_tools_record_failure(
 		assertion,
 		(
-			"%s() requires an object registered with watch_signals();"
-			+ " object not watched - call watch_signals(%s) first"
+			(
+				"%s() requires an object registered with watch_signals();"
+				+ " object not watched - call watch_signals(%s) first"
+			)
 			% [assertion, target]
 		)
 	)
@@ -1291,6 +1301,23 @@ func wait_seconds(seconds: float) -> void:
 	await get_tree().create_timer(seconds).timeout
 
 
+static func _gd_tools_signal_arg_count(target_signal: Signal) -> int:
+	## Return the declared argument count of a signal, or 0 when unknown.
+	##
+	## Falls back to 0 (connect directly, without `.unbind()`) when the
+	## signal's object is missing or freed, or when the signal is not listed
+	## by `get_signal_list()`, so dynamic signals keep working instead of
+	## crashing the wait. Built-in signals are listed with accurate arity.
+	var target_object := target_signal.get_object()
+	if target_object == null or not is_instance_valid(target_object):
+		return 0
+	for entry in target_object.get_signal_list():
+		if str(entry.get("name", "")) == str(target_signal.get_name()):
+			var args: Array = entry.get("args", [])
+			return args.size()
+	return 0
+
+
 func wait_for_signal(target_signal: Signal, timeout_seconds: float = 5.0) -> bool:
 	## Wait for a signal with a bounded timeout; return whether it was emitted.
 	##
@@ -1308,7 +1335,12 @@ func wait_for_signal(target_signal: Signal, timeout_seconds: float = 5.0) -> boo
 	## context and records the miss for you.
 	_gd_tools_wait_received = false
 	_gd_tools_wait_signal = target_signal
-	_gd_tools_wait_signal.connect(_gd_tools_on_wait_signal, CONNECT_ONE_SHOT)
+	var wait_callable: Callable = _gd_tools_on_wait_signal
+	var arg_count := _gd_tools_signal_arg_count(target_signal)
+	if arg_count > 0:
+		wait_callable = wait_callable.unbind(arg_count)
+	_gd_tools_wait_callable = wait_callable
+	_gd_tools_wait_signal.connect(_gd_tools_wait_callable, CONNECT_ONE_SHOT)
 	_gd_tools_wait_timer = get_tree().create_timer(max(timeout_seconds, 0.001))
 	_gd_tools_wait_timer.timeout.connect(_gd_tools_wait_resolved.emit, CONNECT_ONE_SHOT)
 	await _gd_tools_wait_resolved
@@ -1327,9 +1359,10 @@ func _gd_tools_disconnect_wait() -> void:
 	## test is not resolved by this one's leftover timer.
 	if (
 		_gd_tools_wait_signal != null
-		and _gd_tools_wait_signal.is_connected(_gd_tools_on_wait_signal)
+		and _gd_tools_wait_callable != null
+		and _gd_tools_wait_signal.is_connected(_gd_tools_wait_callable)
 	):
-		_gd_tools_wait_signal.disconnect(_gd_tools_on_wait_signal)
+		_gd_tools_wait_signal.disconnect(_gd_tools_wait_callable)
 	if (
 		_gd_tools_wait_timer != null
 		and _gd_tools_wait_timer.timeout.is_connected(_gd_tools_wait_resolved.emit)
@@ -1337,6 +1370,7 @@ func _gd_tools_disconnect_wait() -> void:
 		_gd_tools_wait_timer.timeout.disconnect(_gd_tools_wait_resolved.emit)
 	_gd_tools_wait_signal = null
 	_gd_tools_wait_timer = null
+	_gd_tools_wait_callable = null
 
 
 ## Assert that a value matches its stored snapshot, writing it on first run.
@@ -1503,11 +1537,11 @@ func _gd_tools_snapshot_diff(stored: String, rendered: String) -> String:
 			i += 1
 			j += 1
 		elif int(table[i + 1][j]) >= int(table[i][j + 1]):
-			out.append("+ " + str(new_lines[j]))
-			j += 1
-		else:
 			out.append("- " + str(old_lines[i]))
 			i += 1
+		else:
+			out.append("+ " + str(new_lines[j]))
+			j += 1
 	while i < rows:
 		out.append("- " + str(old_lines[i]))
 		i += 1

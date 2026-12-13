@@ -438,6 +438,38 @@ def test_parameterization_allows_empty_value_sets():
     parameters = NativeTestParameters(names=["value"], values=[])
 
     assert parameters.values == []
+    assert parameters.indices is None
+
+
+def test_parameterization_accepts_original_indices():
+    """Trimmed declarations record each value set's original index."""
+    parameters = NativeTestParameters(
+        names=["value"],
+        values=[["beta"]],
+        indices=[1],
+    )
+
+    assert parameters.indices == [1]
+
+
+def test_parameterization_rejects_indices_length_mismatch():
+    """Indices must supply exactly one original index per value set."""
+    with pytest.raises(ValidationError):
+        NativeTestParameters(
+            names=["value"],
+            values=[["alpha"], ["beta"]],
+            indices=[0],
+        )
+
+
+def test_parameterization_rejects_negative_indices():
+    """Original indices are zero-based positions in the full declaration."""
+    with pytest.raises(ValidationError):
+        NativeTestParameters(
+            names=["value"],
+            values=[["beta"]],
+            indices=[-1],
+        )
 
 
 def test_parameterization_allows_nested_value_structures():

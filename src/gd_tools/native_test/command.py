@@ -403,6 +403,12 @@ def _run_native_test_command(
         if failed_count and not no_exit_code
         else None
     )
+    # Capture the coverage-threshold failure instead of raising it here:
+    # test results, JUnit XML, the random seed, and the fail-fast warning
+    # must render first, or a threshold-gated run loses every other report.
+    # The error is re-raised below, after that output, with precedence
+    # infrastructure > TestFailureError > CoverageThresholdError.
+    coverage_error: CoverageThresholdError | None = None
     try:
         _generate_native_report(
             config,
@@ -414,13 +420,8 @@ def _run_native_test_command(
             show_uncovered=show_uncovered,
             no_cache=no_cache,
         )
-    except CoverageThresholdError:
-        if infrastructure_error:
-            pass
-        elif test_failure is not None:
-            raise test_failure
-        else:
-            raise
+    except CoverageThresholdError as error:
+        coverage_error = error
 
     result = _to_test_result(
         native_result,
@@ -449,6 +450,8 @@ def _run_native_test_command(
         # report the per-test breakdown without re-running anything.
         test_failure.result = result
         raise test_failure
+    if coverage_error is not None:
+        raise coverage_error
     return result
 
 
@@ -589,7 +592,9 @@ def _ensure_project_imported(
         except OSError as error:
             output.print_verbose(f"Import cache key failed: {error}")
         else:
-            if check_import_cache(cache_dir, cache_key).hit:
+            if check_import_cache(
+                cache_dir, cache_key, project_root=project_root
+            ).hit:
                 return
     _import_project(godot_info.path, project_root, timeout)
     if cache_key is not None:

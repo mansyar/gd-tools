@@ -94,12 +94,18 @@ class NativeTestParameters(BaseModel):
     ``names`` lists the parameter names a test method receives per case and
     ``values`` holds one value set per expanded case. An empty ``values``
     list is a valid declaration: the runtime reports the test as skipped.
+
+    ``indices`` optionally records, per value set, its position in the
+    full declaration. Preflight sets it when a ``name[case]`` selector
+    trims ``values`` so the runner can resolve the selected case's
+    original index (e.g. for ``use_parameters``).
     """
 
     model_config = ConfigDict(extra="forbid")
 
     names: list[str] = Field(min_length=1)
     values: list[list[Any]] = Field(default_factory=list)
+    indices: list[int] | None = None
 
     @model_validator(mode="after")
     def _validate_shape(self) -> NativeTestParameters:
@@ -114,6 +120,15 @@ class NativeTestParameters(BaseModel):
                     "parameter value set "
                     f"{index} has {len(row)} values; expected {len(self.names)}"
                 )
+        if self.indices is not None:
+            if len(self.indices) != len(self.values):
+                raise ValueError(
+                    "parameter indices must supply one original index per "
+                    f"value set; got {len(self.indices)} indices for "
+                    f"{len(self.values)} value sets"
+                )
+            if any(index < 0 for index in self.indices):
+                raise ValueError("parameter indices must be non-negative")
         return self
 
 

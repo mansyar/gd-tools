@@ -16,7 +16,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from gd_tools import output
 from gd_tools.native_test.preflight import run_native_preflight
@@ -27,7 +27,9 @@ from gd_tools.native_test.protocol import (
     write_json_atomic,
 )
 
-PREFLIGHT_CACHE_SCHEMA_VERSION = 1
+# v2 adds resolved ``INTEGRATION`` dependency hashes to the payload; v1
+# entries carry none and are rejected as incompatible (fail open).
+PREFLIGHT_CACHE_SCHEMA_VERSION = 2
 
 _ADDON_SCRIPT_GLOB = "addons/gd-tools-test/*.gd"
 
@@ -40,6 +42,11 @@ class _CachedPreflightPayload(BaseModel):
     schema_version: int = PREFLIGHT_CACHE_SCHEMA_VERSION
     cache_key: str
     result: NativePreflightResult
+    # Resolved ``INTEGRATION`` asset paths -> content hashes captured when
+    # the entry was stored. ``INTEGRATION`` is declared inside suite
+    # scripts, so it cannot enter the cache key (computed before the
+    # Godot preflight runs); it is validated here on lookup instead.
+    integration_dependencies: dict[str, str] = Field(default_factory=dict)
 
 
 def _hash_file(path: Path) -> str:
@@ -61,6 +68,69 @@ def _hash_file(path: Path) -> str:
 def _resolve_res_path(value: str, project_root: Path) -> Path:
     """Resolve a ``res://`` path against the project root."""
     return project_root / value.removeprefix("res://")
+
+
+def _integration_paths(suites: list[NativeSuite]) -> list[str]:
+    """Collect resolved ``INTEGRATION`` paths from a preflight result.
+
+    The Godot preflight merges suite defaults with per-test overrides
+    into each test's effective integration (a ``null`` scene removes the
+    suite scene, a ``null`` resource erases that logical name), so the
+    union over the suite defaults and every test's effective integration
+    is exactly the asset set the cached result depends on. Only non-null
+    ``res://`` paths are recorded.
+    """
+    paths: set[str] = set()
+    for suite in suites:
+        candidates: list[str | None] = []
+        if suite.integration is not None:
+            candidates.append(suite.integration.scene)
+            candidates.extend(suite.integration.resources.values())
+        for test in suite.tests:
+            if test.integration is None:
+                continue
+            candidates.append(test.integration.scene)
+            candidates.extend(test.integration.resources.values())
+        for path in candidates:
+            if path is not None and path.startswith("res://"):
+                paths.add(path)
+    return sorted(paths)
+
+
+def _collect_integration_dependencies(
+    suites: list[NativeSuite], project_root: Path
+) -> dict[str, str]:
+    """Hash every resolved ``INTEGRATION`` asset in ``suites``."""
+    return {
+        path: _hash_file(_resolve_res_path(path, project_root))
+        for path in _integration_paths(suites)
+    }
+
+
+def _infer_project_root(cache_dir: Path) -> Path | None:
+    """Find the project root above a cache directory, when recognizable.
+
+    Cache directories live under ``<root>/.gd-tools/...`` in real runs and
+    directly under the root in tests; walking up to ``project.godot``
+    covers both for callers that pass no explicit root.
+    """
+    for parent in (cache_dir, *cache_dir.parents):
+        if (parent / "project.godot").is_file():
+            return parent
+    return None
+
+
+def _dependencies_current(
+    dependencies: dict[str, str], project_root: Path
+) -> bool:
+    """Re-hash stored ``INTEGRATION`` dependencies against the project."""
+    for path, expected in sorted(dependencies.items()):
+        if not path.startswith("res://"):
+            return False
+        actual = _hash_file(_resolve_res_path(path, project_root))
+        if actual != expected:
+            return False
+    return True
 
 
 def compute_cache_key(
@@ -87,15 +157,11 @@ def compute_cache_key(
         components.append(suite.model_dump_json())
         source_hash = _hash_file(_resolve_res_path(suite.path, project_root))
         components.append(f"{suite.path}:{source_hash}")
-        integration = suite.integration
-        if integration is not None:
-            integration_inputs: list[str] = []
-            if integration.scene is not None:
-                integration_inputs.append(integration.scene)
-            integration_inputs.extend(integration.resources.values())
-            for resource_path in integration_inputs:
-                resolved = _resolve_res_path(resource_path, project_root)
-                components.append(f"{resource_path}:{_hash_file(resolved)}")
+        # ``INTEGRATION`` is deliberately absent: discovery suites carry
+        # no integration yet because it is resolved by the Godot
+        # preflight from constants inside the suite scripts. Resolved
+        # dependency hashes are stored with the cached result and
+        # re-validated on lookup (see ``_collect_integration_dependencies``).
     components.append(
         f"project.godot:{_hash_file(project_root / 'project.godot')}"
     )
@@ -108,17 +174,24 @@ def compute_cache_key(
 
 
 def load_cached_preflight(
-    cache_dir: Path, cache_key: str
+    cache_dir: Path,
+    cache_key: str,
+    project_root: Path | None = None,
 ) -> NativePreflightResult | None:
     """Load a cached preflight result, failing open as a miss.
 
     Args:
         cache_dir: Directory holding the preflight cache entries.
         cache_key: Key returned by ``compute_cache_key``.
+        project_root: Optional project root used to re-validate the
+            resolved ``INTEGRATION`` dependencies stored with the entry.
+            When omitted, the root is inferred from ``cache_dir``; when
+            neither yields a root, stored dependencies cannot be checked
+            and the entry is served as-is for backward compatibility.
 
     Returns:
         The cached result on a hit, or ``None`` on a miss, unreadable
-        entry, or incompatible schema.
+        entry, incompatible schema, or a changed ``INTEGRATION`` asset.
     """
     entry_path = cache_dir / f"{cache_key}.json"
     try:
@@ -137,6 +210,15 @@ def load_cached_preflight(
     ):
         output.print_verbose("Preflight cache miss (incompatible cache entry)")
         return None
+    if payload.integration_dependencies:
+        root = project_root or _infer_project_root(cache_dir)
+        if root is not None and not _dependencies_current(
+            payload.integration_dependencies, root
+        ):
+            output.print_verbose(
+                "Preflight cache miss (INTEGRATION dependency changed)"
+            )
+            return None
     output.print_verbose("Preflight cache hit")
     return payload.result
 
@@ -145,6 +227,7 @@ def store_cached_preflight(
     cache_dir: Path,
     cache_key: str,
     result: NativePreflightResult,
+    project_root: Path | None = None,
 ) -> bool:
     """Persist a preflight result atomically, failing open on errors.
 
@@ -152,11 +235,25 @@ def store_cached_preflight(
         cache_dir: Directory holding the preflight cache entries.
         cache_key: Key returned by ``compute_cache_key``.
         result: Successful preflight result to cache.
+        project_root: Optional project root used to hash the result's
+            resolved ``INTEGRATION`` assets. When omitted, the root is
+            inferred from ``cache_dir``; when neither yields a root, no
+            dependencies are recorded.
 
     Returns:
         ``True`` when the entry was stored, ``False`` when storing failed.
     """
-    payload = _CachedPreflightPayload(cache_key=cache_key, result=result)
+    root = project_root or _infer_project_root(cache_dir)
+    dependencies = (
+        _collect_integration_dependencies(result.suites, root)
+        if root is not None
+        else {}
+    )
+    payload = _CachedPreflightPayload(
+        cache_key=cache_key,
+        result=result,
+        integration_dependencies=dependencies,
+    )
     entry_path = cache_dir / f"{cache_key}.json"
     try:
         write_json_atomic(entry_path, payload)
@@ -216,7 +313,7 @@ def run_preflight_cached(
     cache_key = compute_cache_key(
         manifest.suites, project_root=project_root, godot_version=godot_version
     )
-    cached = load_cached_preflight(cache_dir, cache_key)
+    cached = load_cached_preflight(cache_dir, cache_key, project_root)
     if cached is not None:
         try:
             write_json_atomic(run_dir / "preflight.manifest.json", manifest)
@@ -235,5 +332,5 @@ def run_preflight_cached(
         timeout_seconds=timeout_seconds,
     )
     if result.status == "ok":
-        store_cached_preflight(cache_dir, cache_key, result)
+        store_cached_preflight(cache_dir, cache_key, result, project_root)
     return result

@@ -9,6 +9,7 @@ skipped (spec FR1.1-FR1.7).
 import itertools
 import json
 import threading
+import time
 from contextlib import ExitStack
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -270,21 +271,29 @@ def test_exitfirst_parallel_stops_dispatch_and_drains_inflight(tmp_path):
     ]
     calls = []
     lock = threading.Lock()
+    a_started = threading.Event()
+    b_finished = threading.Event()
+    abort_seen: dict[str, bool | None] = {}
 
     def fake_run(args, **fake_kwargs):
         name = fake_kwargs["env"]["GD_TOOLS_SUITE_NAME"]
         with lock:
             calls.append(name)
         abort = fake_kwargs.get("abort_event")
-        if name == "ASuite" and abort is not None:
-            # Stay in-flight until fail-fast signals the run-level abort
-            # event; the drain then collects A without ever spawning C/D/E.
-            # The sentinel makes a missing signal a failure, not a silent
-            # timeout.
-            if not abort.wait(timeout=5):
-                raise AssertionError(
-                    "fail-fast never signalled abort_event to ASuite"
-                )
+        if name == "ASuite":
+            a_started.set()
+            # Stay in-flight until BSuite has finished failing, then linger
+            # briefly so the orchestrator processes B's failure and drains.
+            # Fail-fast must NOT signal the run-level abort event: setting
+            # it kills suites whose spawn races the trigger (FR-7).
+            if not b_finished.wait(timeout=5):
+                raise AssertionError("BSuite never finished")
+            time.sleep(0.2)
+            abort_seen[name] = None if abort is None else abort.is_set()
+        if name == "BSuite":
+            if not a_started.wait(timeout=5):
+                raise AssertionError("ASuite never started")
+            b_finished.set()
         return _finish(
             fake_kwargs,
             _result_for(name, "failed" if name == "BSuite" else "passed"),
@@ -304,6 +313,7 @@ def test_exitfirst_parallel_stops_dispatch_and_drains_inflight(tmp_path):
         )
 
     assert sorted(calls) == ["ASuite", "BSuite"]
+    assert abort_seen["ASuite"] is False
     assert result.status == "failed"
     assert [test.suite for test in result.tests] == [
         "ASuite",

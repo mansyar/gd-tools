@@ -1,0 +1,31 @@
+{
+  "id": "20261214-native-runtime-orchestrator-cache-bugs",
+  "title": "Fix critical native test runtime, orchestrator, and cache bugs",
+  "type": "bug",
+  "status": "complete",
+  "priority": "high",
+  "depends_on": [],
+  "created_at": "2026-12-14T01:28:00+11:00",
+  "updated_at": "2026-12-14T03:15:00+11:00",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "fix/20261214-native-runtime-orchestrator-cache-bugs",
+  "base_branch": "main",
+  "base_sha": "9b5b1266e5c8f599acf0494c53d9bba95eba63e8",
+  "progress": {
+    "phases_total": 3,
+    "phases_verified": 3,
+    "tasks_total": 27,
+    "tasks_done": 27
+  },
+  "last_checkpoint": "bc8832cd",
+  "review_verdict": "PASS WITH FINDINGS",
+  "review_rounds": 2,
+  "doc_sync": "none",
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/59",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-14T03:15:00+11:00",
+  "archive_path": "conductor/archive/20261214-native-runtime-orchestrator-cache-bugs"
+}

@@ -15,6 +15,8 @@ from gd_tools.native_test.protocol import (
     NativePreflightResult,
     NativeSuite,
     NativeSuiteIntegration,
+    NativeTest,
+    NativeTestIntegration,
     RuntimeMode,
 )
 
@@ -97,29 +99,93 @@ def _integration_suite(path: str = "res://test/suite.gd") -> NativeSuite:
     )
 
 
-def test_cache_key_changes_when_integration_inputs_change(tmp_path):
-    """Integration scene/resource content changes invalidate the key."""
-    _write_project(tmp_path)
+def _write_scenes(tmp_path):
     scenes = tmp_path / "scenes"
-    scenes.mkdir()
+    scenes.mkdir(exist_ok=True)
     (scenes / "arena.tscn").write_text("[node]\n", encoding="utf-8")
     (scenes / "player.tscn").write_text("[node]\n", encoding="utf-8")
+    (scenes / "enemy.tscn").write_text("[node]\n", encoding="utf-8")
+    return scenes
+
+
+def _result_with_integration() -> NativePreflightResult:
     suite = _integration_suite()
-    base = compute_cache_key(
-        [suite], project_root=tmp_path, godot_version="4.5.2"
+    suite.tests = [
+        NativeTest(
+            name="test_arena",
+            integration=NativeTestIntegration(
+                scene="res://scenes/enemy.tscn",
+                resources={"Player": "res://scenes/player.tscn"},
+            ),
+        ),
+        # A per-test override that removes the scene records no scene path.
+        NativeTest(name="test_plain", integration=NativeTestIntegration()),
+    ]
+    return NativePreflightResult(status="ok", suites=[suite])
+
+
+def test_store_records_resolved_integration_dependencies(tmp_path):
+    """Stored entries carry SHA-256 hashes of every INTEGRATION asset.
+
+    The recorded map covers the suite-default scene/resources plus the
+    per-test override scene/resource; the override-null test contributes
+    nothing, and no null path is ever recorded (FR-9).
+    """
+    _write_project(tmp_path)
+    _write_scenes(tmp_path)
+    cache_dir = tmp_path / "preflight-cache"
+    key = compute_cache_key(
+        [_suite()], project_root=tmp_path, godot_version="4.5.2"
+    )
+
+    assert (
+        store_cached_preflight(
+            cache_dir, key, _result_with_integration(), project_root=tmp_path
+        )
+        is True
+    )
+
+    payload = json.loads((cache_dir / f"{key}.json").read_text("utf-8"))
+    assert payload["schema_version"] == PREFLIGHT_CACHE_SCHEMA_VERSION == 2
+    dependencies = payload["integration_dependencies"]
+    assert set(dependencies) == {
+        "res://scenes/arena.tscn",
+        "res://scenes/player.tscn",
+        "res://scenes/enemy.tscn",
+    }
+    assert all(len(digest) == 64 for digest in dependencies.values())
+
+
+def test_cached_preflight_invalidated_when_integration_inputs_change(tmp_path):
+    """Scene/resource edits or deletion force a cache miss on load (FR-9)."""
+    _write_project(tmp_path)
+    scenes = _write_scenes(tmp_path)
+    cache_dir = tmp_path / "preflight-cache"
+    key = compute_cache_key(
+        [_suite()], project_root=tmp_path, godot_version="4.5.2"
+    )
+    assert (
+        store_cached_preflight(
+            cache_dir, key, _result_with_integration(), project_root=tmp_path
+        )
+        is True
+    )
+    assert (
+        load_cached_preflight(cache_dir, key, project_root=tmp_path)
+        == _result_with_integration()
     )
 
     (scenes / "arena.tscn").write_text("[node]\n# changed\n", encoding="utf-8")
-    changed_scene = compute_cache_key(
-        [suite], project_root=tmp_path, godot_version="4.5.2"
+    assert load_cached_preflight(cache_dir, key, project_root=tmp_path) is None
+
+    (scenes / "arena.tscn").write_text("[node]\n", encoding="utf-8")
+    assert (
+        load_cached_preflight(cache_dir, key, project_root=tmp_path)
+        == _result_with_integration()
     )
-    assert changed_scene != base
 
     (scenes / "player.tscn").unlink()
-    missing_resource = compute_cache_key(
-        [suite], project_root=tmp_path, godot_version="4.5.2"
-    )
-    assert missing_resource != changed_scene
+    assert load_cached_preflight(cache_dir, key, project_root=tmp_path) is None
 
 
 def test_cache_key_changes_with_godot_version_or_suite_set(tmp_path):

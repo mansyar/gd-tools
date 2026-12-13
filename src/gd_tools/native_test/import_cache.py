@@ -101,7 +101,10 @@ def _iter_import_inputs(project_root: Path) -> Iterator[Path]:
         )
         for filename in sorted(filenames):
             path = Path(dirpath) / filename
-            if path.suffix in _IMPORT_FILE_SUFFIXES:
+            # Lowercase: Windows projects routinely carry uppercase
+            # extensions (``.PNG``, ``.GD``); a case-sensitive check
+            # silently dropped them from the import key.
+            if path.suffix.lower() in _IMPORT_FILE_SUFFIXES:
                 yield path
 
 
@@ -129,18 +132,29 @@ def compute_import_cache_key(project_root: Path, *, godot_version: str) -> str:
     return digest.hexdigest()
 
 
-def check_import_cache(cache_dir: Path, cache_key: str) -> ImportCacheStatus:
+def check_import_cache(
+    cache_dir: Path, cache_key: str, project_root: Path | None = None
+) -> ImportCacheStatus:
     """Check whether the last successful import matches the current key.
 
     Args:
         cache_dir: Directory holding the import-freshness entry.
         cache_key: Key returned by ``compute_import_cache_key``.
+        project_root: Optional project root used to verify the imported
+            outputs still exist. When given, a missing ``.godot/``
+            directory is a miss even if the entry matches, because the
+            import products themselves are gone.
 
     Returns:
-        A hit when the recorded freshness matches ``cache_key``; any
-        missing, unreadable, or mismatched entry is a miss with a
-        human-readable reason.
+        A hit when the recorded freshness matches ``cache_key`` and (when
+        ``project_root`` is given) ``.godot/`` exists; any missing,
+        unreadable, or mismatched entry is a miss with a human-readable
+        reason.
     """
+    if project_root is not None and not (project_root / ".godot").is_dir():
+        reason = ".godot directory missing"
+        output.print_verbose(f"Import cache miss: {reason}")
+        return ImportCacheStatus(hit=False, reason=reason)
     entry_path = cache_dir / _STATE_FILENAME
     try:
         payload = _CachedImportPayload.model_validate_json(

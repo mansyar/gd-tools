@@ -157,6 +157,60 @@ def test_native_cli_preserves_exact_file_selector(tmp_path, godot_bin):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_native_cli_selects_use_parameters_case_by_original_index(
+    tmp_path, godot_bin
+):
+    """Selecting the second ``use_parameters`` case runs that case (F1).
+
+    ``NativeUseParametersSuite.test_item`` asserts its parameter equals
+    ``"alpha"``: the first declared case passes and the second (``beta``)
+    fails when it is actually executed. Selecting ``test_item[beta]`` must
+    therefore fail; before the fix the runner resolved the trimmed value
+    list at index 0, ran ``alpha``, and wrongly passed while reporting
+    the case as ``test_item[beta]``.
+    """
+    project = _setup_project(tmp_path)
+    assert (
+        _run_cli(["init", "--non-interactive"], project, godot_bin).returncode
+        == 0
+    )
+
+    result = _run_cli(
+        [
+            "--quiet",
+            "test",
+            "--suite",
+            "NativeUseParametersSuite",
+            "--test",
+            "test_item[beta]",
+            "--junit-xml",
+            ".gd-tools/native-results.xml",
+        ],
+        project,
+        godot_bin,
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    content = (project / ".gd-tools" / "native-results.xml").read_text(
+        encoding="utf-8"
+    )
+    assert "test_item[beta]" in content
+    assert "test_item[alpha]" not in content
+
+    indexes = sorted(
+        (project / ".gd-tools" / "artifacts").glob("*/artifacts.json")
+    )
+    assert len(indexes) == 1
+    index = json.loads(indexes[0].read_text(encoding="utf-8"))
+    assert index["status"] == "failed"
+    native_results = [Path(entry["result"]) for entry in index["suites"]]
+    assert len(native_results) == 1
+    native_payload = json.loads(native_results[0].read_text(encoding="utf-8"))
+    assert [
+        (test["name"], test["status"]) for test in native_payload["tests"]
+    ] == [("test_item[beta]", "failed")]
+
+
 def test_native_cli_preserves_failure_and_no_exit_exit_codes(
     tmp_path, godot_bin
 ):
@@ -256,3 +310,98 @@ def test_native_cli_explicit_gut_runtime_is_rejected_with_guidance(
     assert "removed in v0.6.0" in output
     assert "gd-tools migrate" in output
     assert "docs/gut-migration.md" in output
+
+
+def _mixed_status_suite_source(class_name: str, *, failed_first: bool) -> str:
+    """Build a one-failure/one-error suite with a controlled test order.
+
+    The "error" test passes its body but fails ``after_each`` (armed by an
+    instance flag), which the runner reports as an infrastructure ``error``
+    rather than a test ``failed``. A script-error test would not isolate
+    FR-6: engine errors independently escalate the run status to ``error``
+    at finish time, masking the per-test precedence being pinned here.
+    """
+    failure_body = ('\tassert_true(false, "deliberate failure")',)
+    error_body = ("\tfail_cleanup = true",)
+
+    def test_source(name: str, body: tuple[str, ...]) -> str:
+        return "\n".join([f"func {name}() -> void:", *body])
+
+    bodies = (
+        [("test_a_fails", failure_body), ("test_b_errors", error_body)]
+        if failed_first
+        else [("test_a_errors", error_body), ("test_b_fails", failure_body)]
+    )
+    lines = [
+        "extends GdToolsTest",
+        f"class_name {class_name}",
+        "",
+        "var fail_cleanup := false",
+        "",
+        "func after_each() -> void:",
+        "\tif fail_cleanup:",
+        '\t\tassert_true(false, "deliberate cleanup failure")',
+        "",
+        *[test_source(name, body) for name, body in bodies],
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def test_native_cli_error_status_dominates_failed_in_both_orders(
+    tmp_path, godot_bin
+):
+    """An errored test makes the suite ``error`` regardless of order.
+
+    A suite holding one failed and one errored test must report
+    ``status == "error"`` (exit code 2) whether the failure or the error
+    runs first; ``error`` outranks ``failed``.
+    """
+    project = _setup_project(tmp_path)
+    (project / "test" / "mixed_failed_first_suite.gd").write_text(
+        _mixed_status_suite_source(
+            "NativeMixedFailedFirstSuite", failed_first=True
+        ),
+        encoding="utf-8",
+    )
+    (project / "test" / "mixed_error_first_suite.gd").write_text(
+        _mixed_status_suite_source(
+            "NativeMixedErrorFirstSuite", failed_first=False
+        ),
+        encoding="utf-8",
+    )
+    assert (
+        _run_cli(["init", "--non-interactive"], project, godot_bin).returncode
+        == 0
+    )
+
+    cases = [
+        (
+            "NativeMixedFailedFirstSuite",
+            {"test_a_fails": "failed", "test_b_errors": "error"},
+        ),
+        (
+            "NativeMixedErrorFirstSuite",
+            {"test_a_errors": "error", "test_b_fails": "failed"},
+        ),
+    ]
+    for suite_name, expected_statuses in cases:
+        result = _run_cli(
+            ["--quiet", "test", "--suite", suite_name],
+            project,
+            godot_bin,
+        )
+
+        assert result.returncode == 2, result.stdout + result.stderr
+        indexes = sorted(
+            (project / ".gd-tools" / "artifacts").glob("*/artifacts.json")
+        )
+        assert len(indexes) == 1
+        index = json.loads(indexes[0].read_text(encoding="utf-8"))
+        assert index["status"] == "error", index
+        native_results = [Path(entry["result"]) for entry in index["suites"]]
+        assert len(native_results) == 1
+        payload = json.loads(native_results[0].read_text(encoding="utf-8"))
+        assert payload["status"] == "error", payload
+        assert {test["name"]: test["status"] for test in payload["tests"]} == (
+            expected_statuses
+        )

@@ -388,12 +388,15 @@ def run_native_tests(
                                 if fail_fast_trigger is None and (
                                     outcome.has_failure or outcome.has_error
                                 ):
+                                    # Do NOT set abort_event here: it is the
+                                    # kill signal for spawns racing the
+                                    # interrupt path, and setting it on
+                                    # fail-fast kills suites that are still
+                                    # in flight during the drain below.
+                                    # Stopping dispatch (the break) plus
+                                    # collecting the pending futures is the
+                                    # whole fail-fast contract.
                                     fail_fast_trigger = suites[index].name
-                                    # Signal the run-level stop event so
-                                    # anything blocked on it (e.g. an
-                                    # in-flight suite finishing during the
-                                    # drain) unblocks deterministically.
-                                    context.abort_event.set()
                             if fail_fast_trigger is not None:
                                 break
                             _fill()
@@ -498,8 +501,11 @@ def run_native_tests(
 
     merged_coverage_path: Path | None = None
     if coverage and coverage.enabled:
-        merged_coverage_path = coverage_output
-        if not _merge_coverage_shards(coverage_shards, merged_coverage_path):
+        # Only claim the merged path when the merge actually wrote it; a
+        # failed merge leaves no output file for downstream reporting.
+        if _merge_coverage_shards(coverage_shards, coverage_output):
+            merged_coverage_path = coverage_output
+        else:
             has_error = True
             all_tests.append(
                 _process_error(
@@ -837,6 +843,7 @@ def _merge_coverage_shards(
     merged: dict[int, dict[int, int]] = {}
     generated_at = ""
     omitted: list[dict[str, Any]] = []
+    loaded_shards = 0
     for shard_path in shard_paths:
         if not shard_path.is_file():
             continue
@@ -846,6 +853,7 @@ def _merge_coverage_shards(
             return False
         if not isinstance(data, dict) or data.get("version") != 1:
             return False
+        loaded_shards += 1
         generated_at = str(data.get("generated_at", generated_at))
         # R5: carry the collector-reported omissions into the merged data so
         # the terminal report keeps the real reasons instead of generic
@@ -863,6 +871,11 @@ def _merge_coverage_shards(
                     count
                 )
 
+    if loaded_shards == 0:
+        # Every shard was missing: merging nothing must not masquerade as
+        # a successful (empty) coverage run. Report failure without
+        # writing a merged document so thresholds stay honest.
+        return False
     files = [
         {
             "file_id": file_id,

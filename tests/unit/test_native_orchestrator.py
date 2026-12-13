@@ -227,6 +227,21 @@ def test_merge_coverage_shards_unions_omitted_targets(tmp_path):
     assert merged["files"] == [{"file_id": 0, "hits": {"0": 1}}]
 
 
+def test_merge_coverage_shards_rejects_when_no_shard_loads(tmp_path):
+    """Zero loadable shards is a merge failure, not an empty success.
+
+    When every expected shard path is missing, the merged output must be
+    rejected (``False``) and no merged file written, so a threshold check
+    can never pass vacuously against empty coverage.
+    """
+    missing1 = tmp_path / "suite-0000.coverage.json"
+    missing2 = tmp_path / "suite-0001.coverage.json"
+    output = tmp_path / "merged.coverage.json"
+
+    assert not _merge_coverage_shards([missing1, missing2], output)
+    assert not output.exists()
+
+
 def test_run_native_tests_publishes_run_index_and_prunes_old_runs(tmp_path):
     """A completed run records suite paths before retaining the latest run."""
     old_run = tmp_path / ".gd-tools" / "artifacts" / "old-run"
@@ -624,6 +639,49 @@ def test_run_native_tests_merges_coverage_shards(tmp_path):
     merged = json.loads(final_coverage.read_text(encoding="utf-8"))
     assert merged["files"][0]["hits"]["0"] == 3
     assert result.coverage_data_path == final_coverage
+
+
+def test_run_native_tests_coverage_path_none_when_no_shards_load(tmp_path):
+    """A failed merge leaves no coverage path on the result (F2).
+
+    When no shard loads, ``_merge_coverage_shards`` writes no output file,
+    so the result must not claim the unwritten merged path; downstream
+    reporting would otherwise fail reading a nonexistent coverage file
+    before rendering results.
+    """
+    final_coverage = tmp_path / "coverage.json"
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text("{}", encoding="utf-8")
+
+    def fake_run(args, **kwargs):
+        result_path = Path(kwargs["env"]["GD_TOOLS_NATIVE_RESULT"])
+        _write_result(result_path)
+        return CompletedProcess(args, 0, "", "")
+
+    with patch(
+        "gd_tools.native_test.orchestrator._spawn_process",
+        side_effect=_spawn_adapter(fake_run),
+    ):
+        result = run_native_tests(
+            tmp_path,
+            [_suite("FirstSuite")],
+            godot_binary="godot",
+            coverage=NativeCoverage(
+                enabled=True,
+                plan_path=plan_path,
+                output_path=final_coverage,
+            ),
+        )
+
+    assert result.status == "error"
+    assert any(
+        test.suite == "<coverage>"
+        and test.status == "error"
+        and "Unable to merge native coverage shards" in (test.message or "")
+        for test in result.tests
+    )
+    assert result.coverage_data_path is None
+    assert not final_coverage.is_file()
 
 
 def test_run_native_tests_records_subprocess_timeout(tmp_path):
