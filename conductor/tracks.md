@@ -381,5 +381,6 @@ _Archived tracks live in `./archive/`._
 
 - [x] **Track: Fix critical CLI, file discovery, and config-generation bugs** — [20261214-cli-discovery-config-bugs](./archive/20261214-cli-discovery-config-bugs/index.md) — bug — high
 
-
 - [x] **Track: Prune unnecessary, dead-legacy, and brittle unit tests** — [20261214-prune-unnecessary-unit-tests](./archive/20261214-prune-unnecessary-unit-tests/index.md) — chore — high
+
+- [ ] **Track: Fix critical native test runtime, orchestrator, and cache bugs** — [20261214-native-runtime-orchestrator-cache-bugs](./tracks/20261214-native-runtime-orchestrator-cache-bugs/index.md) — bug — high
