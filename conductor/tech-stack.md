@@ -20,7 +20,7 @@
 | `tomli` | TOML config parsing | Backport for Python < 3.11; `tomllib` used natively on 3.11+ |
 | `tomli_w` | TOML config writing | Write companion to `tomli`/`tomllib`; used by `save_config()` |
 | `pydantic` | Config model validation (Pydantic v2) | Validates `gd-tools.toml` structure; `extra='forbid'` catches typo'd keys |
-| `pyyaml` | YAML config file generation | Used by `gd-tools init` and config to generate `gdlintrc` (YAML set format) |
+| `pyyaml` | YAML config file generation | Used by `gd-tools init` and config to generate `gdlintrc` and `gdformatrc` (YAML set format; `gdformatrc` fixed to emit YAML `excluded_directories` + `line_length`, 2026-12-14) |
 | `requests` | Query PyPI for update notifications | Used by the `gd-tools` update-check feature (`update_check.py`) |
 | `packaging` | Version comparison for PyPI update check | Used by `gd-tools` update notification feature |
 | `watchdog` | Cross-platform file-system event watching | Used by `gd-tools test --watch` (Watch Mode track, 2026-09-28); observes `.gd` files and feeds the debounce/run loop |
