@@ -385,9 +385,10 @@ func test_inject_trackers_if_false_injects_after_else():
 	]
 	var result = _GDTCoverage._inject_trackers(source, 0, lines)
 	var result_lines = result.split("\n")
-	# if_true tracker BEFORE the if line
-	assert_eq(result_lines[1], "\t_GDTCoverage.hit(0, 0)", "if_true tracker before if")
-	assert_eq(result_lines[2], "\tif x > 0:", "if line preserved")
+	# if_true tracker AFTER the if header, inside the if body — before the
+	# header it would record a hit even when the branch never runs.
+	assert_eq(result_lines[1], "\tif x > 0:", "if line preserved")
+	assert_eq(result_lines[2], "\t\t_GDTCoverage.hit(0, 0)", "if_true tracker after if")
 	assert_eq(result_lines[3], "\t\treturn 1", "if body preserved")
 	# if_false tracker AFTER the else: line (inside else body)
 	assert_eq(result_lines[4], "\telse:", "else line preserved")
@@ -414,9 +415,9 @@ func test_inject_trackers_elif_true_injects_after_elif():
 	]
 	var result = _GDTCoverage._inject_trackers(source, 0, lines)
 	var result_lines = result.split("\n")
-	# if_true tracker BEFORE the if line
-	assert_eq(result_lines[1], "\t_GDTCoverage.hit(0, 0)", "if_true tracker before if")
-	assert_eq(result_lines[2], "\tif x > 10:", "if line preserved")
+	# if_true tracker AFTER the if header, inside the if body
+	assert_eq(result_lines[1], "\tif x > 10:", "if line preserved")
+	assert_eq(result_lines[2], "\t\t_GDTCoverage.hit(0, 0)", "if_true tracker after if")
 	assert_eq(result_lines[3], "\t\treturn 1", "if body preserved")
 	# elif_true tracker AFTER the elif: line (inside elif body)
 	assert_eq(result_lines[4], "\telif x > 5:", "elif line preserved")
@@ -426,6 +427,47 @@ func test_inject_trackers_elif_true_injects_after_elif():
 	assert_eq(result_lines[7], "\telse:", "else line preserved")
 	assert_eq(result_lines[8], "\t\t_GDTCoverage.hit(0, 2)", "if_false tracker after else")
 	assert_eq(result_lines[9], "\t\treturn 0", "else body preserved")
+
+
+func test_inject_trackers_loop_body_injects_after_for_header():
+	# loop_body tracker must be injected AFTER the for header, inside the
+	# loop body — before the header it would record a hit on every entry
+	# to the loop statement, even with zero iterations.
+	var source = (
+		"func foo():\n"
+		+ "\tfor i in range(3):\n"
+		+ "\t\tprint(i)\n"
+		+ "\treturn\n"
+	)
+	var lines = [
+		{"line": 2, "id": 0, "type": "branch", "branch_type": "loop_body"},
+	]
+	var result = _GDTCoverage._inject_trackers(source, 0, lines)
+	var result_lines = result.split("\n")
+	assert_eq(result_lines[1], "\tfor i in range(3):", "for line preserved")
+	assert_eq(result_lines[2], "\t\t_GDTCoverage.hit(0, 0)", "loop_body tracker after for")
+	assert_eq(result_lines[3], "\t\tprint(i)", "loop body preserved")
+
+
+func test_inject_trackers_if_true_injects_after_multiline_header():
+	# A multiline if header resolves to its terminating colon line: the
+	# if_true tracker lands after that line, not inside the open parens.
+	var source = (
+		"func foo(a, b):\n"
+		+ "\tif (a and\n"
+		+ "\t\tb):\n"
+		+ "\t\treturn 1\n"
+		+ "\treturn 0\n"
+	)
+	var lines = [
+		{"line": 2, "id": 0, "type": "branch", "branch_type": "if_true"},
+	]
+	var result = _GDTCoverage._inject_trackers(source, 0, lines)
+	var result_lines = result.split("\n")
+	assert_eq(result_lines[1], "\tif (a and", "multiline if first line preserved")
+	assert_eq(result_lines[2], "\t\tb):", "multiline if terminator preserved")
+	assert_eq(result_lines[3], "\t\t_GDTCoverage.hit(0, 0)", "if_true tracker after header terminator")
+	assert_eq(result_lines[4], "\t\treturn 1", "if body preserved")
 
 
 # === _instrument_file() tests ===

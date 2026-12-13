@@ -259,27 +259,37 @@ static func _derive_short_arms(file_id: int, lines: Array) -> void:
 	## point ids so :meth:`write` can derive short-circuit hits.
 	##
 	## Short-circuit arms have no span of their own: the collector records
-	## the site whenever the whole expression evaluates and the right arm
-	## whenever the right operand evaluates, so ``short = site - right``
-	## counts the evaluations the operator skipped. The plan emits each
-	## right operand immediately followed by its short arm, so pairing by
-	## most recent same-operator right is exact, including for chains.
-	var site_by_operator: Dictionary = {}
+	## the site whenever the whole expression evaluates and each right arm
+	## whenever that right operand evaluates. The plan emits, per operator
+	## node, ``site -> right_0 -> short_0 -> right_1 -> short_1 -> ...``,
+	## so each short arm is the evaluations its preceding link reached but
+	## the next right operand never did: ``short_0 = site - right_0`` and,
+	## for ``k >= 1``, ``short_k = right_{k-1} - right_k``. Pairing every
+	## short with the site would overcount later links in a chain (with
+	## ``a`` false in ``a and b and c``, both shorts would fire although
+	## the second operator was never reached). So ``prev_arm`` starts at
+	## the site for a new operator node (reset on each ``<op>_site``,
+	## which also drops any stale right from a nested or mixed operator)
+	## and advances to each right operand after its short arm is paired.
+	var prev_arm_by_operator: Dictionary = {}
 	var last_right: Dictionary = {}
 	var pairs: Dictionary = {}
 	for entry in lines:
 		var branch_type := str(entry.get("branch_type", ""))
 		if branch_type.ends_with("_site"):
-			site_by_operator[branch_type.trim_suffix("_site")] = int(entry["id"])
+			var site_operator := branch_type.trim_suffix("_site")
+			prev_arm_by_operator[site_operator] = int(entry["id"])
+			last_right.erase(site_operator)
 		elif branch_type.ends_with("_right"):
 			last_right[branch_type.trim_suffix("_right")] = int(entry["id"])
 		elif branch_type.ends_with("_short"):
 			var operator := branch_type.trim_suffix("_short")
-			if site_by_operator.has(operator) and last_right.has(operator):
+			if prev_arm_by_operator.has(operator) and last_right.has(operator):
 				pairs[int(entry["id"])] = [
-					site_by_operator[operator],
+					prev_arm_by_operator[operator],
 					last_right[operator],
 				]
+				prev_arm_by_operator[operator] = last_right[operator]
 	if not pairs.is_empty():
 		_derived[file_id] = pairs
 
@@ -357,7 +367,7 @@ static func _inject_trackers(
 			continue
 		var branch_type = str(entry.get("branch_type", ""))
 		var insert_index := target_index
-		if branch_type in ["match_case", "if_false", "elif_true"]:
+		if branch_type in ["match_case", "if_false", "elif_true", "if_true", "loop_body"]:
 			var header_end := _find_header_end(source_lines, target_index)
 			if header_end >= 0:
 				insert_index = header_end + 1

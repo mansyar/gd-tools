@@ -72,7 +72,9 @@ PROJECT_FILE = (
 #: branch body, because the recorded line is a keyword or case label rather
 #: than the body itself. Mirrors the collector; guarded against drift by
 #: :func:`test_injection_port_tracks_the_collector`.
-_AFTER_LINE_BRANCH_TYPES = frozenset({"match_case", "if_false", "elif_true"})
+_AFTER_LINE_BRANCH_TYPES = frozenset(
+    {"match_case", "if_false", "elif_true", "if_true", "loop_body"}
+)
 
 _COLLECTOR = (
     Path(__file__).resolve().parents[2]

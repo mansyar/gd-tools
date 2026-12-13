@@ -38,7 +38,9 @@ COVERAGE_ADDON = (
 
 # The subject under instrumentation. Line numbers are load-bearing: the
 # plan below tracks exactly lines 5 (statement), 6 (if_true branch), and
-# 7 (statement) of this source.
+# 7 (statement) of this source. The methods appended after ``do_work``
+# are exercised by the unentered-branch regression tests, which build
+# their own plans against the line numbers below.
 SUBJECT_SOURCE = (
     "\n".join(
         [
@@ -50,6 +52,54 @@ SUBJECT_SOURCE = (
             "\tif value > 0:",
             "\t\tvalue = value + 1",
             "\treturn value",
+            "",
+            "",
+            "func not_entered_if() -> int:",
+            "\tvar value: int = 0",
+            "\tif value > 0:",
+            "\t\tvalue = value + 1",
+            "\treturn value",
+            "",
+            "",
+            "func empty_for() -> int:",
+            "\tvar total: int = 0",
+            "\tfor i in range(0):",
+            "\t\ttotal = total + i",
+            "\treturn total",
+            "",
+            "",
+            "func empty_while() -> int:",
+            "\tvar remaining: int = 0",
+            "\twhile remaining > 0:",
+            "\t\tremaining = remaining - 1",
+            "\treturn remaining",
+            "",
+            "",
+            "func not_entered_if_multiline() -> int:",
+            "\tvar value: int = 0",
+            "\tif (",
+            "\t\tvalue > 0",
+            "\t):",
+            "\t\tvalue = value + 1",
+            "\treturn value",
+            "",
+            "",
+            "func empty_for_multiline() -> int:",
+            "\tvar total: int = 0",
+            "\tfor i in range(",
+            "\t\t0",
+            "\t):",
+            "\t\ttotal = total + i",
+            "\treturn total",
+            "",
+            "",
+            "func empty_while_multiline() -> int:",
+            "\tvar remaining: int = 0",
+            "\twhile (",
+            "\t\tremaining > 0",
+            "\t):",
+            "\t\tremaining = remaining - 1",
+            "\treturn remaining",
         ]
     )
     + "\n"
@@ -72,7 +122,10 @@ DRIVER_SOURCE = (
             "\tawait process_frame",
             '\tvar Subject: Script = load("res://scripts/playtest_subject.gd")',
             "\tvar subject: Object = Subject.new()",
-            "\tsubject.do_work()",
+            '\tvar method: String = OS.get_environment("GD_TOOLS_PLAYTEST_SUBJECT_METHOD")',
+            "\tif method.is_empty():",
+            '\t\tmethod = "do_work"',
+            "\tsubject.call(method)",
             '\tvar tracker: Node = root.get_node("_GDTCoverage")',
             '\tvar mode: String = OS.get_environment("GD_TOOLS_PLAYTEST_DRIVER_MODE")',
             '\tvar output: String = OS.get_environment("GD_TOOLS_COVERAGE_OUTPUT")',
@@ -123,6 +176,40 @@ def _playtest_plan() -> dict:
                         "branch_type": None,
                     },
                 ],
+            }
+        ],
+    }
+
+
+def _statement_point(line: int, point_id: int) -> dict:
+    return {
+        "line": line,
+        "id": point_id,
+        "type": "statement",
+        "branch_type": None,
+    }
+
+
+def _branch_point(line: int, point_id: int, branch_type: str) -> dict:
+    return {
+        "line": line,
+        "id": point_id,
+        "type": "branch",
+        "branch_type": branch_type,
+    }
+
+
+def _plan_with_lines(lines: list[dict]) -> dict:
+    """Return a playtest plan tracking ``lines`` of the subject source."""
+    return {
+        "version": PLAN_VERSION,
+        "generated_by": "playtest-integration-test",
+        "files": [
+            {
+                "file_id": 0,
+                "path": "res://scripts/playtest_subject.gd",
+                "source_hash": "sha256:test",
+                "lines": lines,
             }
         ],
     }
@@ -282,3 +369,111 @@ def test_playtest_inactive_without_env(
     )
     assert result.returncode == 0, result.stderr
     assert not output_path.exists()
+
+
+# Each case runs one subject method whose branch/loop body never executes.
+# The plan tracks the enclosing statement, the branch point, the body
+# statement, and the trailing return statement (ids 0..3), so the
+# expected hits prove the method ran while the branch recorded nothing.
+_UNENTERED_CASES = [
+    pytest.param(
+        "not_entered_if",
+        [
+            _statement_point(12, 0),
+            _branch_point(13, 1, "if_true"),
+            _statement_point(14, 2),
+            _statement_point(15, 3),
+        ],
+        {0: 1, 1: 0, 2: 0, 3: 1},
+        id="if_false_single_line",
+    ),
+    pytest.param(
+        "empty_for",
+        [
+            _statement_point(19, 0),
+            _branch_point(20, 1, "loop_body"),
+            _statement_point(21, 2),
+            _statement_point(22, 3),
+        ],
+        {0: 1, 1: 0, 2: 0, 3: 1},
+        id="for_zero_iterations_single_line",
+    ),
+    pytest.param(
+        "empty_while",
+        [
+            _statement_point(26, 0),
+            _branch_point(27, 1, "loop_body"),
+            _statement_point(28, 2),
+            _statement_point(29, 3),
+        ],
+        {0: 1, 1: 0, 2: 0, 3: 1},
+        id="while_zero_iterations_single_line",
+    ),
+    pytest.param(
+        "not_entered_if_multiline",
+        [
+            _statement_point(33, 0),
+            _branch_point(34, 1, "if_true"),
+            _statement_point(37, 2),
+            _statement_point(38, 3),
+        ],
+        {0: 1, 1: 0, 2: 0, 3: 1},
+        id="if_false_multiline_header",
+    ),
+    pytest.param(
+        "empty_for_multiline",
+        [
+            _statement_point(42, 0),
+            _branch_point(43, 1, "loop_body"),
+            _statement_point(46, 2),
+            _statement_point(47, 3),
+        ],
+        {0: 1, 1: 0, 2: 0, 3: 1},
+        id="for_zero_iterations_multiline_header",
+    ),
+    pytest.param(
+        "empty_while_multiline",
+        [
+            _statement_point(51, 0),
+            _branch_point(52, 1, "loop_body"),
+            _statement_point(55, 2),
+            _statement_point(56, 3),
+        ],
+        {0: 1, 1: 0, 2: 0, 3: 1},
+        id="while_zero_iterations_multiline_header",
+    ),
+]
+
+
+@pytest.mark.parametrize("method,points,expected", _UNENTERED_CASES)
+def test_playtest_unentered_branches_record_no_hits(
+    godot_bin, imported_playtest_base, tmp_path, method, points, expected
+):
+    """Unentered if/loop bodies record 0 hits for their branch point.
+
+    Regression: ``if_true``/``loop_body`` trackers injected before the
+    header line fired whenever the enclosing statement ran, marking
+    untaken branches covered. The trackers now inject inside the body
+    after the header (resolving multiline headers to their colon line),
+    so a never-entered body leaves its branch point at 0 while the
+    statements around it still record.
+    """
+    project = _prepare_playtest_project(imported_playtest_base, tmp_path)
+    result, output_path = _run_playtest(
+        tmp_path,
+        project,
+        godot_bin,
+        _plan_with_lines(points),
+        {
+            "GD_TOOLS_COVERAGE_PLAYTEST": "1",
+            "GD_TOOLS_PLAYTEST_SUBJECT_METHOD": method,
+        },
+        driver_mode="notify_exit",
+    )
+    assert result.returncode == 0, result.stderr
+    assert "EXIT_FLUSH_OK" in result.stdout
+
+    data = json.loads(output_path.read_text(encoding="utf-8"))
+    hits = data["files"][0]["hits"]
+    for point_id, expected_hits in expected.items():
+        assert hits.get(str(point_id), 0) == expected_hits
