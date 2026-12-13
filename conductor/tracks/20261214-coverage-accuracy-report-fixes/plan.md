@@ -32,11 +32,15 @@
 - **Covers:** FR-2, NFR-2, AC-2
 - **Touches:** `src/gd_tools/coverage/plan_generator.py`, `tests/unit/test_plan_generator.py`, `tests/unit/test_plan_generator_boolops.py`, `tests/fixtures/coverage_plans/test_plan.json`, `tests/fixtures/plans/*.expected.json`
 - **Verification:** `pwsh -c "ruff check src/ tests/ && black --check src/ tests/ && $env:CI='true'; pytest tests/unit -q"`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P2.T1: Emit <op>_site points with type="site" in CoverageVisitor._add_boolop_points** — covers: FR-2
-- [ ] **P2.T2: Bump PLAN_VERSION to 10 with version history comment and update plan test fixtures** — covers: NFR-2
-- [ ] **P2.T3: Update and expand plan generator unit tests for site point type and schema v10** — covers: FR-2, NFR-2, AC-2
+- [x] **P2.T1: Emit <op>_site points with type="site" in CoverageVisitor._add_boolop_points** — covers: FR-2
+- [x] **P2.T2: Bump PLAN_VERSION to 10 with version history comment and update plan test fixtures** — covers: NFR-2
+- [x] **P2.T3: Update and expand plan generator unit tests for site point type and schema v10** — covers: FR-2, NFR-2, AC-2
+
+**Result:** verified
+**Checkpoint:** 46bc3d54
+**Evidence:** conductor/tracks/20261214-coverage-accuracy-report-fixes/verification/phase-2.md
 
 ## Phase 3: Reporters & Docs — Line Deduplication, Non-Clobbering JSON, LCOV/Cobertura & Format Polish
 
