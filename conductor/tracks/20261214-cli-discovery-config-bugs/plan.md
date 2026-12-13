@@ -63,21 +63,18 @@
 - **Covers:** FR-7, FR-8, FR-9, FR-10, NFR-1, NFR-2, NFR-3, AC-7, AC-8, AC-9, AC-10
 - **Touches:** `src/gd_tools/doctor.py`, `src/gd_tools/commands/migrate.py`, `src/gd_tools/migration/reporter.py`, `src/gd_tools/version.py`, `tests/unit/test_doctor.py`, `tests/unit/test_migration_reporter.py`, `tests/unit/test_cli_migrate.py`, `tests/unit/test_version.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_doctor.py tests/unit/test_migration_reporter.py tests/unit/test_cli_migrate.py tests/unit/test_version.py -k "not test_package_version_is_0_8_0" tests/integration -q`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P3.T1: Fix `doctor` critical-only exit code, Pydantic schema validation, and UTF-8 `project.godot` read** — covers: FR-7, FR-8, AC-7, AC-8
-  - [ ] **P3.T1.1: Update/add unit tests in `tests/unit/test_doctor.py` for warning-only exit `0`, critical failure exit `1`, invalid `gd-tools.toml` schema/keys, and non-ASCII UTF-8 `project.godot`**
-  - [ ] **P3.T1.2: Update `run_doctor()`, `check_gd_tools_toml()`, and `check_autoload()` in `src/gd_tools/doctor.py`**
-- [ ] **P3.T2: Catch `ConfigError` in `commands/migrate.py` and deduplicate alias rendering in `migration/reporter.py`** — covers: FR-9, AC-9
-  - [ ] **P3.T2.1: Add failing tests in `tests/unit/test_cli_migrate.py` (outside-project exit `2`, no traceback) and `tests/unit/test_migration_reporter.py` (multi-unsupported + alias suite)**
-  - [ ] **P3.T2.2: Move `find_project_root()` inside `try ... except` in `src/gd_tools/commands/migrate.py` and dedent `if suite.aliases:` in `src/gd_tools/migration/reporter.py`**
-- [ ] **P3.T3: Honor `[godot].binary` from `load_config()` in `version.collect_versions()`** — covers: FR-10, AC-10
-  - [ ] **P3.T3.1: Add failing unit tests in `tests/unit/test_version.py` verifying `[godot].binary` resolution and `ConfigError` fallback to `GodotConfig()`**
-  - [ ] **P3.T3.2: Update `collect_versions()` in `src/gd_tools/version.py` to load config via `load_config()` with fallback to `GodotConfig()`**
+- [x] **P3.T1: Fix `doctor` critical-only exit code, Pydantic schema validation, and UTF-8 `project.godot` read** — covers: FR-7, FR-8, AC-7, AC-8
+  - [x] **P3.T1.1: Update/add unit tests in `tests/unit/test_doctor.py` for warning-only exit `0`, critical failure exit `1`, invalid `gd-tools.toml` schema/keys, and non-ASCII UTF-8 `project.godot`**
+  - [x] **P3.T1.2: Update `run_doctor()`, `check_gd_tools_toml()`, and `check_autoload()` in `src/gd_tools/doctor.py`**
+- [x] **P3.T2: Catch `ConfigError` in `commands/migrate.py` and deduplicate alias rendering in `migration/reporter.py`** — covers: FR-9, AC-9
+  - [x] **P3.T2.1: Add failing tests in `tests/unit/test_cli_migrate.py` (outside-project exit `2`, no traceback) and `tests/unit/test_migration_reporter.py` (multi-unsupported + alias suite)**
+  - [x] **P3.T2.2: Move `find_project_root()` inside `try ... except` in `src/gd_tools/commands/migrate.py` and dedent `if suite.aliases:` in `src/gd_tools/migration/reporter.py`**
+- [x] **P3.T3: Honor `[godot].binary` from `load_config()` in `version.collect_versions()`** — covers: FR-10, AC-10
+  - [x] **P3.T3.1: Add failing unit tests in `tests/unit/test_version.py` verifying `[godot].binary` resolution and `ConfigError` fallback to `GodotConfig()`**
+  - [x] **P3.T3.2: Update `collect_versions()` in `src/gd_tools/version.py` to load config via `load_config()` with fallback to `GodotConfig()`**
 
-<!--
-The primary appends after acceptance:
 **Result:** verified
-**Checkpoint:** <short-sha>
+**Checkpoint:** 7ebbbe6
 **Evidence:** conductor/tracks/20261214-cli-discovery-config-bugs/verification/phase-3.md
--->
