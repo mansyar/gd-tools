@@ -28,7 +28,7 @@ from gd_tools.atomic_io import atomic_write_text
 from gd_tools.errors import CoveragePlanError
 from gd_tools.file_discovery import discover_gd_files
 
-PLAN_VERSION = 9
+PLAN_VERSION = 10
 """Current coverage plan JSON schema version.
 
 Bumped 1 -> 2 when ``excluded_lines`` was introduced (Track 30) so
@@ -70,6 +70,10 @@ inside ``elif`` guards and ``match`` pattern guards were re-anchored
 from the enclosing ``if``/``match`` line to the branch header line.
 Version 8 plans attribute those arms to the wrong line, so reusing one
 would misreport branch coverage for elif/match guards.
+
+Bumped 9 -> 10 when ``<op>_site`` points changed from ``"branch"``
+to ``"site"`` so stale v9 plans regenerate and do not inflate branch
+denominators with operator entry sites.
 """
 
 # --- Data structures (FR-1) ---
@@ -82,8 +86,9 @@ class LinePlan:
     Attributes:
         line: 1-indexed line number in the source file.
         id: Unique identifier within the file (sequential 0-indexed).
-        type: Either "statement" or "branch".
-        branch_type: Branch type string if type is "branch", else None.
+        type: Either "statement", "branch", or "site".
+        branch_type: Branch type string if type is "branch" or "site",
+            else None.
         operand_span: For ternary and expression branch points, the source
             span of the wrapped operand expression as a ``(start_line,
             start_col, end_line, end_col)`` tuple -- 1-based lines and
@@ -785,9 +790,9 @@ class CoverageVisitor(Visitor):
 
         Args:
             tree: The AST node being tracked.
-            point_type: Either "statement" or "branch".
+            point_type: Either "statement", "branch", or "site".
             branch_type: Branch type string if ``point_type`` is
-                "branch", otherwise ``None``.
+                "branch" or "site", otherwise ``None``.
             line: Explicit 1-indexed line to record, or ``None`` to use
                 the node's own line. Used by ternary branches, which are
                 anchored to their enclosing statement. The exclusion
@@ -993,15 +998,19 @@ class CoverageVisitor(Visitor):
         self._add_point(tree, "branch", "assert_false", operand_span=span)
 
     def _add_boolop_points(self, tree: Tree, operator: str) -> None:
-        """Track one boolean operator node as site/right/short branch points.
+        """Track one boolean operator node as site/right/short points.
 
         Short-circuit semantics mean the right operand may never evaluate:
         the ``<op>_right`` point carries the right operand's span so the
         collector can count actual evaluations with a value-preserving
         wrapper, while the ``<op>_site`` point carries the whole operator
-        expression's span. The ``<op>_short`` point has no span -- the
-        collector derives its hits as ``site - right`` (never line-injected,
-        since the short-circuit path executes no source text of its own).
+        expression's span. The ``<op>_site`` point uses ``type="site"``
+        (not ``"branch"``) so branch metrics measure conditional outcomes
+        only; ``<op>_right`` and ``<op>_short`` remain ``"branch"`` points.
+        The ``<op>_short`` point has no span -- the collector derives its
+        hits as ``site - right`` for the first chain link, then
+        ``right_{k-1} - right_k`` (never line-injected, since the
+        short-circuit path executes no source text of its own).
 
         Points are anchored to the nearest enclosing node whose line is a
         legal tracker insertion point (see :data:`ANCHOR_NODES`), matching
@@ -1019,7 +1028,7 @@ class CoverageVisitor(Visitor):
             return
         self._add_point(
             tree,
-            "branch",
+            "site",
             f"{operator}_site",
             line=anchor,
             operand_span=_node_span(tree),

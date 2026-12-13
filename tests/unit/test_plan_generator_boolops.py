@@ -5,7 +5,7 @@ generator.
 *wrapping* operand expressions with value-preserving tracker calls, exactly
 like ternary arms. Each boolean operator node contributes:
 
-* one ``<op>_site`` branch point whose span covers the whole operator
+* one ``<op>_site`` site point whose span covers the whole operator
   expression (the site counter used to derive the short-circuit arm),
 * one ``<op>_right`` branch point per right operand (operands sit at even
   child indices >= 2 in gdtoolkit's flat chains), and
@@ -79,6 +79,24 @@ def _count(points, branch_type):
     return len([1 for bt, _line, _span in points if bt == branch_type])
 
 
+def _types_by_branch_type(tmp_path, source, name="sample.gd"):
+    """Map expression ``branch_type`` to the ``type`` of its points.
+
+    Returns ``{branch_type: [type, ...]}`` for the ``and_*``/``or_*``
+    families so tests can pin ``<op>_site`` as ``"site"`` while
+    ``<op>_right``/``<op>_short`` stay ``"branch"``.
+    """
+    (tmp_path / name).write_text(source, encoding="utf-8")
+    plan = generate_plan(str(tmp_path))
+    assert len(plan.files) == 1, "expected exactly one planned file"
+    prefixes = ("and_", "or_")
+    types = {}
+    for point in plan.files[0].lines:
+        if point.branch_type and point.branch_type.startswith(prefixes):
+            types.setdefault(point.branch_type, []).append(point.type)
+    return types
+
+
 # --- FR-1: boolean-operator branch points ---
 
 
@@ -116,6 +134,48 @@ def test_simple_or_condition_produces_site_right_short(tmp_path):
     assert _by_type(points, "or_site") == (4, (4, 5, 4, 11))
     assert _by_type(points, "or_right") == (4, (4, 10, 4, 11))
     assert _count(points, "or_short") == 1
+
+
+def test_site_points_are_site_type_and_outcomes_are_branch(tmp_path):
+    """``<op>_site`` uses ``type="site"``; right/short stay ``"branch"``.
+
+    Branch metrics must measure conditional outcomes only, so the
+    operator entry site (``and_site``/``or_site``) is not a branch
+    point, while every ``<op>_right`` and ``<op>_short`` arm is.
+    """
+    source = (
+        "extends Node\n"
+        "\n"
+        "func f(a: bool, b: bool, c: bool, d: bool) -> void:\n"
+        "\tif a and b:\n"
+        "\t\tprint(1)\n"
+        "\tif c or d:\n"
+        "\t\tprint(2)\n"
+    )
+    types = _types_by_branch_type(tmp_path, source)
+
+    assert types["and_site"] == ["site"]
+    assert types["or_site"] == ["site"]
+    assert types["and_right"] == ["branch"]
+    assert types["and_short"] == ["branch"]
+    assert types["or_right"] == ["branch"]
+    assert types["or_short"] == ["branch"]
+
+
+def test_chained_site_is_site_type_and_outcomes_are_branch(tmp_path):
+    """A chained operator keeps one site point and branch outcomes only."""
+    source = (
+        "extends Node\n"
+        "\n"
+        "func f(a: bool, b: bool, c: bool) -> void:\n"
+        "\tif a and b and c:\n"
+        "\t\tprint(1)\n"
+    )
+    types = _types_by_branch_type(tmp_path, source)
+
+    assert types["and_site"] == ["site"]
+    assert types["and_right"] == ["branch", "branch"]
+    assert types["and_short"] == ["branch", "branch"]
 
 
 def test_chained_and_is_measured_per_operator(tmp_path):
@@ -342,6 +402,11 @@ def test_no_cover_annotation_suppresses_assert_points(tmp_path):
 # --- Cache invalidation (FR-2) ---
 
 
+def test_plan_version_is_10():
+    """PLAN_VERSION is 10 (``<op>_site`` moved from branch to site points)."""
+    assert PLAN_VERSION == 10
+
+
 def test_generate_plan_cached_miss_stale_plan_version(tmp_path):
     """A cached plan from a previous PLAN_VERSION is regenerated."""
     cache_path = tmp_path / "plan.json"
@@ -359,6 +424,40 @@ def test_generate_plan_cached_miss_stale_plan_version(tmp_path):
 
     assert status.hit is False, "stale plan version must force regeneration"
     assert plan.version == PLAN_VERSION
+
+
+def test_generate_plan_cached_regenerates_stale_v9_plan(tmp_path):
+    """A v9 cache (``<op>_site`` as branch) regenerates under v10.
+
+    Pins the v9 -> v10 bump: a cached v9 plan must miss, and the
+    regenerated plan must carry ``and_site`` as a ``"site"`` point.
+    """
+    cache_path = tmp_path / "plan.json"
+    (tmp_path / "player.gd").write_text(
+        "extends Node\n"
+        "\n"
+        "func f(a: bool, b: bool) -> void:\n"
+        "\tif a and b:\n"
+        "\t\tprint(1)\n",
+        encoding="utf-8",
+    )
+    stale = CoveragePlan(version=9, generated_by="gd-tools", files=[])
+    write_plan_json(stale, str(cache_path))
+
+    plan, status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+
+    assert status.hit is False, "stale v9 plan must force regeneration"
+    assert "9" in status.reason
+    assert plan.version == 10
+    assert plan.version == PLAN_VERSION
+    assert len(plan.files) == 1
+    site_points = [
+        p for p in plan.files[0].lines if p.branch_type == "and_site"
+    ]
+    assert len(site_points) == 1
+    assert site_points[0].type == "site"
 
 
 # --- Elif/match-guard boolop anchors (FR-3) ---
