@@ -379,4 +379,6 @@ _Archived tracks live in `./archive/`._
 - [x] **Track: Coverage Addon Version Gate** (`feature`, `medium`)
   *Link: [20261027-addon-version-mismatch](./tracks/20261027-addon-version-mismatch/index.md)*
 
+- [ ] **Track: Fix critical CLI, file discovery, and config-generation bugs** — [20261214-cli-discovery-config-bugs](./tracks/20261214-cli-discovery-config-bugs/index.md) — bug — high
+
 
