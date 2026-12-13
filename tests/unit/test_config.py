@@ -94,6 +94,28 @@ def test_load_config_rejects_removed_gutconfig_key(tmp_path):
         load_config(project_root=tmp_path)
 
 
+def test_test_config_rejects_gut_runtime_with_guidance():
+    """TestConfig rejects runtime='gut' with the v0.6.0 removal guidance."""
+    with pytest.raises(ValidationError) as excinfo:
+        TestConfig(runtime="gut")
+    message = str(excinfo.value)
+    assert "removed in v0.6.0" in message
+    assert "gd-tools migrate" in message
+
+
+def test_load_config_rejects_gut_runtime_with_guidance(tmp_path):
+    """A TOML with test.runtime='gut' fails loading with migration guidance."""
+    (tmp_path / "project.godot").touch()
+    (tmp_path / "gd-tools.toml").write_text(
+        '[test]\nruntime = "gut"\n', encoding="utf-8"
+    )
+    with pytest.raises(ConfigError) as excinfo:
+        load_config(project_root=tmp_path)
+    message = str(excinfo.value)
+    assert "removed in v0.6.0" in message
+    assert "gd-tools migrate" in message
+
+
 # --- LintConfig ---
 
 

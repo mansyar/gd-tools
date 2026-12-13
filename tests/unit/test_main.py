@@ -48,37 +48,9 @@ class TestPythonDashM:
         assert exc_info.value.code == 0
         assert "Usage:" in capsys.readouterr().out
 
-    def test_python_m_test_stub_exit_code_2(self, monkeypatch, capsys):
-        """Test python -m gd_tools test exits with code 2 (stub)."""
-        monkeypatch.setattr(sys, "argv", ["gd_tools", "test"])
-        with pytest.raises(SystemExit) as exc_info:
-            runpy.run_module("gd_tools", run_name="__main__", alter_sys=True)
-        assert exc_info.value.code == 2
-
 
 class TestMain:
     """Unit tests for the main() function."""
-
-    def test_main_version(self, monkeypatch):
-        """Test main() with --version exits 0."""
-        monkeypatch.setattr("sys.argv", ["gd-tools", "--version"])
-        with pytest.raises(SystemExit) as exc_info:
-            main()
-        assert exc_info.value.code == 0
-
-    def test_main_help(self, monkeypatch):
-        """Test main() with --help exits 0."""
-        monkeypatch.setattr("sys.argv", ["gd-tools", "--help"])
-        with pytest.raises(SystemExit) as exc_info:
-            main()
-        assert exc_info.value.code == 0
-
-    def test_main_test_stub_exit_code_2(self, monkeypatch):
-        """Test main() with test command exits 2 (stub)."""
-        monkeypatch.setattr("sys.argv", ["gd-tools", "test"])
-        with pytest.raises(SystemExit) as exc_info:
-            main()
-        assert exc_info.value.code == 2
 
     def test_main_catches_gd_tools_error(self, monkeypatch):
         """Test main() catches GdToolsError and exits with error code."""

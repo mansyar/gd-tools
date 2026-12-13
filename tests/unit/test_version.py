@@ -1,19 +1,11 @@
 """Unit tests for the version detection module."""
 
 import sys
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-try:
-    import tomllib
-except ModuleNotFoundError:  # Python 3.10
-    import tomli as tomllib  # type: ignore[no-redef]
-
 from gd_tools.version import collect_versions
-
-PYPROJECT = Path(__file__).resolve().parents[2] / "pyproject.toml"
 
 pytestmark = pytest.mark.unit
 
@@ -153,10 +145,3 @@ def test_collect_versions_falls_back_to_default_config_on_config_error():
     assert isinstance(passed_config, GodotConfig)
     assert passed_config.binary is None
     assert result["godot"] == "4.5.1-stable"
-
-
-def test_package_version_is_0_8_0():
-    """The package version matches the v0.8.0 release being prepared."""
-    with PYPROJECT.open("rb") as handle:
-        data = tomllib.load(handle)
-    assert data["project"]["version"] == "0.8.0"

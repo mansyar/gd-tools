@@ -1,6 +1,7 @@
 """Unit tests for the native test protocol models."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -191,9 +192,23 @@ def test_write_json_atomic_replaces_existing_file(tmp_path):
     assert sorted(item.name for item in tmp_path.iterdir()) == ["result.json"]
 
 
-def test_protocol_v4_is_current():
-    """Python and Godot share the intentionally incremented protocol version."""
-    assert NATIVE_PROTOCOL_VERSION == 4
+def test_protocol_version_matches_gdscript_runners():
+    """Python and GDScript declare the same native protocol version."""
+    addon_dir = (
+        Path(__file__).resolve().parents[2]
+        / "src"
+        / "gd_tools"
+        / "addons"
+        / "gd-tools-test"
+    )
+    for name in (
+        "gd_tools_test_runner.gd",
+        "gd_tools_test_preflight.gd",
+    ):
+        text = (addon_dir / name).read_text(encoding="utf-8")
+        match = re.search(r"const\s+PROTOCOL_VERSION\s*:=\s*(\d+)", text)
+        assert match is not None, f"{name} does not declare PROTOCOL_VERSION"
+        assert int(match.group(1)) == NATIVE_PROTOCOL_VERSION
 
 
 def test_integration_defaults_to_headless_without_assets():

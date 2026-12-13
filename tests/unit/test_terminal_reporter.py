@@ -17,6 +17,22 @@ _PARTIAL_COV = _FIXTURES_DIR / "coverage_data" / "partial_coverage.json"
 _ZERO_COV = _FIXTURES_DIR / "coverage_data" / "zero_coverage.json"
 
 
+@pytest.fixture(autouse=True)
+def _clean_terminal_env(monkeypatch):
+    """Isolate Rich rendering from ``NO_COLOR``/``TERM`` in the env.
+
+    ``generate_terminal_report()`` builds its own
+    ``Console(file=..., force_terminal=True, width=120)`` per call.
+    Rich consults the environment at construction: ``NO_COLOR``
+    strips the ANSI rate colors, and on Windows ``TERM=dumb``
+    clamps the table to 80 columns, truncating the column headers
+    and full ``res://`` paths. Clearing both variables before each
+    test makes the width-120 colored table deterministic.
+    """
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("TERM", raising=False)
+
+
 def test_terminal_report_returns_string():
     """generate_terminal_report returns a non-empty string."""
     plan = read_plan_json(_PLAN_FIXTURE)

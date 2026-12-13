@@ -1,6 +1,6 @@
 # Conductor Roadmap
 
-<!-- next-rm-id: 20 -->
+<!-- next-rm-id: 21 -->
 
 > Planned and future work. The roadmap stores **intent** — ordering, priority,
 > and dependencies — not live state. `conductor-status` joins every entry whose
@@ -20,7 +20,6 @@
 | RM-3 | Fix coverage line/branch accuracy, JSON clobbering, and LCOV/Cobertura compliance | bug | high | — | — | user |
 | RM-4 | Unify GDScript coverage collectors and fix playtest/addon parity | refactor | high | RM-3 | — | user |
 | RM-5 | Fix editor plugin coverage heatmap, output capture, and dock polish | bug | high | RM-3 | — | user |
-| RM-6 | Prune unnecessary, dead-legacy, and brittle unit tests | chore | high | — | — | user |
 | RM-7 | Prepare v1.0.0 release readiness, CI hardening, and docs truth pass | chore | high | RM-1, RM-2, RM-3, RM-6 | — | user |
 
 ## Next
@@ -35,6 +34,7 @@
 | RM-13 | Upgrade HTML coverage report with full source context and multi-format output | feature | medium | RM-3 | — | user |
 | RM-14 | Upgrade Godot Editor Plugin with test tree, click-to-jump, and lint/format actions | feature | medium | RM-5 | — | user |
 | RM-15 | Publish reusable cached GitHub Action (setup-gd-tools) | feature | medium | RM-7 | — | user |
+| RM-20 | Isolate tests/integration/test_coverage_playtest_cli.py from TERM=dumb Rich width clamping | bug | medium | 20261214-prune-unnecessary-unit-tests | — | implement:20261214-prune-unnecessary-unit-tests |
 
 ## Later
 

@@ -519,7 +519,7 @@ def test_show_coverage_summary_no_panels_when_full_coverage(mock_deps, capsys):
 # --- Coverage summary display ---
 
 
-# --- Coverage output color-coding and summary footer ---
+# --- Coverage summary footer ---
 
 
 @pytest.mark.unit
@@ -529,41 +529,6 @@ def test_show_coverage_summary_summary_footer(mock_deps, capsys):
 
     captured = capsys.readouterr()
     assert "80.0%" in captured.out  # line_rate = 0.8 = 80%
-
-
-@pytest.mark.unit
-def test_show_coverage_summary_color_coded_above_threshold(
-    mock_deps,
-    monkeypatch,
-    capsys,
-):
-    """show_coverage_summary() color-codes rate cells green when at or above threshold."""
-    from rich.console import Console
-
-    monkeypatch.setattr("gd_tools.output.console", Console(force_terminal=True))
-    show_coverage_summary(_make_config(), min_percent=80)
-
-    captured = capsys.readouterr()
-    # Green ANSI code for rates at or above threshold
-    assert "\x1b[32" in captured.out  # green
-
-
-@pytest.mark.unit
-def test_show_coverage_summary_color_coded_below_threshold(
-    mock_deps,
-    monkeypatch,
-    capsys,
-):
-    """show_coverage_summary() color-codes rate cells red when below threshold."""
-    from rich.console import Console
-
-    monkeypatch.setattr("gd_tools.output.console", Console(force_terminal=True))
-    with pytest.raises(CoverageThresholdError):
-        show_coverage_summary(_make_config(), min_percent=90)
-
-    captured = capsys.readouterr()
-    # Red ANSI code for rates below threshold
-    assert "\x1b[31" in captured.out  # red
 
 
 # --- _print_coverage_inline() with show_uncovered ---

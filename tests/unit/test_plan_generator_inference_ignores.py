@@ -16,7 +16,6 @@ Covered here:
 * annotations round-trip through plan JSON (FR-R2)
 * files with zero trackable points are excluded from the plan with a visible
   warning, instead of becoming silent omissions (FR-R1)
-* ``PLAN_VERSION`` is bumped 7 -> 8 so stale cached plans regenerate (FR-R1)
 """
 
 import re
@@ -24,7 +23,6 @@ import re
 import pytest
 
 from gd_tools.coverage.plan_generator import (
-    PLAN_VERSION,
     generate_plan,
     read_plan_json,
     write_plan_json,
@@ -246,14 +244,6 @@ def test_zero_point_exclusion_warns(tmp_path, capsys):
     unwrapped = combined.replace("\n", "")
     assert "track_waypoints.gd" in unwrapped
     assert re.search(r"no\s*trackable\s*coverage\s*points", unwrapped)
-
-
-# --- FR-R1: version bump ---
-
-
-def test_plan_version_bumped_to_eight():
-    """Stale cached plans (version 8) must regenerate, so bump to 9."""
-    assert PLAN_VERSION == 9
 
 
 # --- FR-R1: cache interaction ---

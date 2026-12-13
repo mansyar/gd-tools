@@ -11,7 +11,6 @@ import json
 from pydantic import BaseModel
 
 from .config import GdToolsConfig
-from . import __version__ as _gd_tools_version
 
 SCHEMA_DRAFT_URL = "https://json-schema.org/draft/2020-12/schema"
 SCHEMA_ID = (
@@ -30,17 +29,13 @@ def generate_schema(
             root :class:`GdToolsConfig`.
 
     Returns:
-        A JSON Schema (draft 2020-12) dict with ``$id`` set and a
-        description naming the gd-tools version that produced it.
+        A JSON Schema (draft 2020-12) dict with ``$id`` set.
     """
     schema = model.model_json_schema()
     schema["$schema"] = SCHEMA_DRAFT_URL
     schema["$id"] = SCHEMA_ID
     schema["title"] = "gd-tools configuration (gd-tools.toml)"
-    schema["description"] = (
-        f"Configuration schema for gd-tools.toml "
-        f"(gd-tools {_gd_tools_version})."
-    )
+    schema["description"] = "Configuration schema for gd-tools.toml."
     return schema
 
 

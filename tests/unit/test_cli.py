@@ -7,7 +7,6 @@ from unittest.mock import MagicMock, patch
 import click
 import pytest
 from click.testing import CliRunner
-from rich.console import Console
 
 from gd_tools.cli import cli
 from gd_tools.commands.test import _validate_durations
@@ -803,27 +802,6 @@ def test_format_diff_no_diffs():
     assert result.exit_code == 0
     assert "[OK]" in result.output
     assert "already formatted" in result.output
-
-
-def test_format_check_dim_file_paths(monkeypatch):
-    """Test format --check renders file paths with dim style."""
-    monkeypatch.setattr("gd_tools.output.console", Console(force_terminal=True))
-    runner = CliRunner()
-    mock_config = MagicMock()
-    mock_result = FormatResult(
-        files_checked=2,
-        files_needing_format=1,
-        files_needing_format_paths=["test.gd"],
-    )
-    with (
-        patch("gd_tools.commands.format.load_config", return_value=mock_config),
-        patch("gd_tools.commands.format.run_format", return_value=mock_result),
-    ):
-        result = runner.invoke(cli, ["format", "--check", "some/path"])
-    assert result.exit_code == 1
-    assert "test.gd" in result.output
-    # ANSI dim code (\x1b[2m) should be present when terminal is forced
-    assert "\x1b[2m" in result.output
 
 
 def _invoke_cli_resetting_project(args):

@@ -1,0 +1,31 @@
+{
+  "id": "20261214-prune-unnecessary-unit-tests",
+  "title": "Prune unnecessary, dead-legacy, and brittle unit tests",
+  "type": "chore",
+  "status": "complete",
+  "priority": "high",
+  "depends_on": [],
+  "created_at": "2026-12-13T15:06:00Z",
+  "updated_at": "2026-12-14T02:34:00+11:00",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "chore/20261214-prune-unnecessary-unit-tests",
+  "base_branch": "main",
+  "base_sha": "1a372c7230d50fb7fb37afef603d30c48fa21053",
+  "progress": {
+    "phases_total": 2,
+    "phases_verified": 2,
+    "tasks_total": 18,
+    "tasks_done": 18
+  },
+  "last_checkpoint": "5a9e275",
+  "review_verdict": "PASS",
+  "review_rounds": 1,
+  "doc_sync": "none",
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/58",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-14T02:34:00+11:00",
+  "archive_path": "conductor/archive/20261214-prune-unnecessary-unit-tests"
+}

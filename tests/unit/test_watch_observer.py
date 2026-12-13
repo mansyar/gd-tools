@@ -202,7 +202,7 @@ def test_adapter_stop_terminates_event_stream(tmp_path):
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows path prefix")
 def test_relative_posix_handles_extended_length_prefix(tmp_path):
-    """Windows \\?\ paths resolve to project-relative posix paths."""
+    r"""Windows \\?\ paths resolve to project-relative posix paths."""
     extended = "\\\\?\\" + str(tmp_path / "src" / "enemy.gd")
     assert _relative_posix(extended, tmp_path) == "src/enemy.gd"
 

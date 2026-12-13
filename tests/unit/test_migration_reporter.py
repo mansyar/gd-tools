@@ -139,6 +139,17 @@ class TestRenderMigrationReport:
 
         assert "No GUT suites found" in rendered
 
+    def test_report_is_v060_aware(self):
+        """The report names the v0.6.0 removal and the migrate command."""
+
+        report = MigrationReport(suites=(_dirty_suite(), _clean_suite()))
+        rendered = render_migration_report(report)
+
+        assert "removed in v0.6.0" in rendered
+        assert "gd-tools migrate" in rendered
+        assert "works now" not in rendered
+        assert "the bridge cannot run these" not in rendered
+
 
 class TestRenderProposedRewrites:
     def _report(self):

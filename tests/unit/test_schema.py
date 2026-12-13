@@ -30,14 +30,6 @@ def test_generate_schema_has_id():
     )
 
 
-def test_generate_schema_description_names_version():
-    """The schema description mentions the gd-tools version that made it."""
-    from gd_tools import __version__
-
-    schema = generate_schema()
-    assert __version__ in schema["description"]
-
-
 def test_generate_schema_has_config_sections():
     """Top-level properties match the five config sections."""
     schema = generate_schema()

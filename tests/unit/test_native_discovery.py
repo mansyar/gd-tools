@@ -143,8 +143,12 @@ def test_discovery_rejects_guttest_suite_with_removal_guidance(tmp_path):
     (tmp_path / "project.godot").touch()
     _gut_suite(tmp_path / "test" / "legacy_test.gd")
 
-    with pytest.raises(NativeDiscoveryError, match=r"legacy_test\.gd"):
+    with pytest.raises(NativeDiscoveryError, match=r"legacy_test\.gd") as exc:
         discover_native_suites(tmp_path, test_dirs=["test"])
+
+    message = str(exc.value)
+    assert "removed in v0.6.0" in message
+    assert "gd-tools migrate" in message
 
 
 def test_discovery_marks_native_suites_with_native_runtime(tmp_path):

@@ -23,6 +23,7 @@ from gd_tools.doctor import (
     check_coverage_addon,
     check_gd_tools_toml,
     check_autoload,
+    check_legacy_gut,
     run_doctor,
     format_doctor_table,
 )
@@ -523,6 +524,8 @@ def test_check_autoload_fails_when_not_registered(tmp_path):
     assert result.passed is False
     assert "_GDTCoverage" in result.message
     assert "gd-tools init" in result.fix_hint
+    assert "`gd-tools init`" in result.fix_hint
+    assert "--with-gut" not in result.fix_hint
 
 
 @pytest.mark.unit
@@ -553,6 +556,44 @@ def test_check_autoload_reads_non_ascii_utf8(tmp_path):
     result = check_autoload(tmp_path)
     assert result.passed is True
     assert "_GDTCoverage" in result.message
+
+
+# --- check_legacy_gut ---
+
+
+@pytest.mark.unit
+def test_check_legacy_gut_reports_artifacts_informationally(tmp_path):
+    """Legacy GUT artifacts produce a passing, non-blocking advisory."""
+    gut_dir = tmp_path / "addons" / "gut"
+    gut_dir.mkdir(parents=True)
+    (gut_dir / "gut.gd").write_text("extends Node\n", encoding="utf-8")
+    (tmp_path / ".gutconfig.json").write_text('{"dirs": ["res://test/"]}')
+    test_dir = tmp_path / "test"
+    test_dir.mkdir()
+    (test_dir / "legacy_suite.gd").write_text(
+        "extends GutTest\n\n\nfunc test_something() -> void:\n\tpass\n",
+        encoding="utf-8",
+    )
+
+    result = check_legacy_gut(tmp_path)
+
+    assert result.name == "Legacy GUT"
+    assert result.passed
+    assert "addons/gut" in result.message
+    assert ".gutconfig.json" in result.message
+    assert "legacy_suite.gd" in result.message
+    assert "gd-tools migrate" in result.fix_hint or (
+        "gd-tools migrate" in result.message
+    )
+
+
+@pytest.mark.unit
+def test_check_legacy_gut_clean_when_no_artifacts(tmp_path):
+    """A project without GUT artifacts reports a neutral pass."""
+    result = check_legacy_gut(tmp_path)
+
+    assert result.name == "Legacy GUT"
+    assert result.passed
 
 
 # --- run_doctor ---

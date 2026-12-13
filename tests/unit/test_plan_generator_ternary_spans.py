@@ -13,14 +13,12 @@ Covered here (Ternary Branch Separation track):
 * multi-line ternaries produce spans that cross lines correctly (FR-1)
 * a nested ternary's outer false operand spans the whole inner expression (FR-1)
 * non-ternary points carry no operand span (FR-1)
-* ``PLAN_VERSION`` is bumped 3 -> 4 so stale cached plans regenerate (FR-1)
 * spans round-trip through plan JSON (FR-5)
 """
 
 import pytest
 
 from gd_tools.coverage.plan_generator import (
-    PLAN_VERSION,
     generate_plan,
     read_plan_json,
     write_plan_json,
@@ -146,15 +144,6 @@ def test_non_ternary_points_have_no_operand_span(tmp_path):
     ]
     assert non_ternary, "expected statement and if-branch points to exist"
     assert all(p.operand_span is None for p in non_ternary)
-
-
-# --- FR-1: plan version bump ---
-
-
-def test_plan_version_is_8_with_expression_branch_points():
-    """PLAN_VERSION bumps past span-less and expression-less plans (3-8)
-    so they regenerate."""
-    assert PLAN_VERSION == 9
 
 
 # --- FR-5: JSON round-trip ---
