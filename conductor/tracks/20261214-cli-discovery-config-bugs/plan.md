@@ -40,24 +40,21 @@
 - **Covers:** FR-3, FR-4, FR-5, FR-6, NFR-1, NFR-2, NFR-3, AC-3, AC-4, AC-5, AC-6
 - **Touches:** `src/gd_tools/commands/clean.py`, `src/gd_tools/commands/lint.py`, `src/gd_tools/lint_runner.py`, `src/gd_tools/commands/format.py`, `src/gd_tools/format_runner.py`, `tests/unit/test_cli_clean.py`, `tests/unit/test_lint_runner.py`, `tests/unit/test_format_runner.py`, `tests/unit/test_cli.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_cli_clean.py tests/unit/test_lint_runner.py tests/unit/test_format_runner.py tests/unit/test_cli.py tests/integration -q`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P2.T1: Fix `clean --snapshots` inventory flag** — covers: FR-3, AC-3
-  - [ ] **P2.T1.1: Write failing CLI regression tests in `tests/unit/test_cli_clean.py` for `clean --snapshots` and `clean --snapshots --dry-run`**
-  - [ ] **P2.T1.2: Include `snapshots` in the `inventory` check in `src/gd_tools/commands/clean.py`**
-- [ ] **P2.T2: Resolve `--project` root in `lint`/`format` defaults and route `lint_runner` warnings to `stderr`** — covers: FR-4, FR-5, AC-4, AC-5
-  - [ ] **P2.T2.1: Write failing unit/CLI tests for `--project <dir> lint`, `--project <dir> format --check`, single-file CLI invocations, and `lint --report-format json` stdout cleanliness on unreadable files**
-  - [ ] **P2.T2.2: Default empty `paths` to `find_project_root()` (fallback `["."]`) in `lint`/`format` and send `lint_runner.py` skip warnings to `stderr`**
-- [ ] **P2.T3: Enforce `check_formatting_safety()` and exit `1` on parse/safety/I/O errors in `format`** — covers: FR-6, AC-6
-  - [ ] **P2.T3.1: Write failing unit/CLI tests for parse errors, `gdtoolkit` safety violations, and I/O errors across default, `--check`, and `--diff` modes (including all-files-skipped case)**
-  - [ ] **P2.T3.2: Invoke `gdtoolkit.formatter.check_formatting_safety()` in `src/gd_tools/format_runner.py` and update `src/gd_tools/commands/format.py` to exit `1` whenever `files_skipped > 0` without printing `"No .gd files found."`**
+- [x] **P2.T1: Fix `clean --snapshots` inventory flag** — covers: FR-3, AC-3
+  - [x] **P2.T1.1: Write failing CLI regression tests in `tests/unit/test_cli_clean.py` for `clean --snapshots` and `clean --snapshots --dry-run`**
+  - [x] **P2.T1.2: Include `snapshots` in the `inventory` check in `src/gd_tools/commands/clean.py`**
+- [x] **P2.T2: Resolve `--project` root in `lint`/`format` defaults and route `lint_runner` warnings to `stderr`** — covers: FR-4, FR-5, AC-4, AC-5
+  - [x] **P2.T2.1: Write failing unit/CLI tests for `--project <dir> lint`, `--project <dir> format --check`, single-file CLI invocations, and `lint --report-format json` stdout cleanliness on unreadable files**
+  - [x] **P2.T2.2: Default empty `paths` to `find_project_root()` (fallback `["."]`) in `lint`/`format` and send `lint_runner.py` skip warnings to `stderr`**
+- [x] **P2.T3: Enforce `check_formatting_safety()` and exit `1` on parse/safety/I/O errors in `format`** — covers: FR-6, AC-6
+  - [x] **P2.T3.1: Write failing unit/CLI tests for parse errors, `gdtoolkit` safety violations, and I/O errors across default, `--check`, and `--diff` modes (including all-files-skipped case)**
+  - [x] **P2.T3.2: Invoke `gdtoolkit.formatter.check_formatting_safety()` in `src/gd_tools/format_runner.py` and update `src/gd_tools/commands/format.py` to exit `1` whenever `files_skipped > 0` without printing `"No .gd files found."`**
 
-<!--
-The primary appends after acceptance:
 **Result:** verified
-**Checkpoint:** <short-sha>
+**Checkpoint:** b40b5cd
 **Evidence:** conductor/tracks/20261214-cli-discovery-config-bugs/verification/phase-2.md
--->
 
 ## Phase 3: `doctor`, `migrate`, and `version` Reliability
 

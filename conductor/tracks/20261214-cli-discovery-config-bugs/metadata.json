@@ -6,7 +6,7 @@
   "priority": "high",
   "depends_on": [],
   "created_at": "2026-12-14T01:05:00+11:00",
-  "updated_at": "2026-12-14T01:17:45+11:00",
+  "updated_at": "2026-12-14T01:28:00+11:00",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "fix/20261214-cli-discovery-config-bugs",
@@ -14,11 +14,11 @@
   "base_sha": "9b5b1266e5c8f599acf0494c53d9bba95eba63e8",
   "progress": {
     "phases_total": 3,
-    "phases_verified": 1,
+    "phases_verified": 2,
     "tasks_total": 24,
-    "tasks_done": 6
+    "tasks_done": 15
   },
-  "last_checkpoint": "53092f5",
+  "last_checkpoint": "b40b5cd",
   "review_verdict": null,
   "review_rounds": 0,
   "doc_sync": "pending",
