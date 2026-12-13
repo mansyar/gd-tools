@@ -392,6 +392,38 @@ def test_unknown_branch_type_label_falls_back_to_raw():
     assert lines[40]["branches"][0]["label"] == "future_kind"
 
 
+def test_branch_line_all_arms_covered_is_covered_not_partial():
+    """AC-6: branch line with every arm covered renders covered."""
+    from gd_tools.coverage.html_reporter import build_line_views
+
+    plan = _view_model_plan()
+    data = _view_model_data({"1": 1, "2": 1, "12": 3})
+    plan.files[0].lines.insert(0, LinePlan(line=10, id=12, type="statement"))
+
+    lines = {
+        entry["number"]: entry
+        for entry in build_line_views(plan.files[0], data)
+    }
+    assert lines[10]["hits"] == 3
+    assert lines[10]["css_class"] == "covered"
+
+
+def test_branch_line_site_hit_counts_toward_line_max():
+    """Line hits are max across points incl. uncovered statement."""
+    from gd_tools.coverage.html_reporter import build_line_views
+
+    plan = _view_model_plan()
+    plan.files[0].lines.insert(0, LinePlan(line=10, id=12, type="statement"))
+    data = _view_model_data({"12": 0, "1": 2, "2": 0})
+
+    lines = {
+        entry["number"]: entry
+        for entry in build_line_views(plan.files[0], data)
+    }
+    assert lines[10]["hits"] == 2
+    assert lines[10]["css_class"] == "partial"
+
+
 def test_statement_and_branch_on_same_line_merge():
     """A line hosting both a statement and branch points yields one merged entry."""
     from gd_tools.coverage.html_reporter import build_line_views

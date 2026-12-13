@@ -242,16 +242,30 @@ def build_line_views(
                     "covered": arm_hits > 0,
                 }
             )
+        # Line hits = max across all points on the line (statement,
+        # branch, site), matching compute_file_summary deduplication.
+        all_points = [lp] + branch_points.get(line, [])
+        # lp may duplicate first branch point when no statement point.
+        seen_ids: set[int] = set()
+        uniq_points = []
+        for _p in all_points:
+            if _p.id not in seen_ids:
+                seen_ids.add(_p.id)
+                uniq_points.append(_p)
+        hits = max(
+            (file_data.hits.get(str(p.id), 0) for p in uniq_points),
+            default=0,
+        )
         is_excluded = line in excluded
         if is_excluded:
             css_class = "excluded"
             hits = None
-        elif arms and hits > 0:
-            css_class = "partial"
-        elif hits > 0:
-            css_class = "covered"
-        else:
+        elif hits == 0:
             css_class = "uncovered"
+        elif arms and not all(a["covered"] for a in arms):
+            css_class = "partial"
+        else:
+            css_class = "covered"
         views[line] = {
             "number": line,
             "hits": hits,

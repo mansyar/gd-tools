@@ -311,7 +311,7 @@ GDScript files.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `version` | int | Schema version (currently 1) |
+| `version` | int | Schema version (currently 10; `PLAN_VERSION = 10`) |
 | `generated_by` | string | Tool name (`"gd-tools"`) |
 | `files` | array | One entry per discovered `.gd` file |
 | `files[].file_id` | int | Sequential 0-indexed identifier |
@@ -320,8 +320,8 @@ GDScript files.
 | `files[].lines` | array | Trackable points in this file |
 | `files[].lines[].line` | int | 1-indexed line number in source |
 | `files[].lines[].id` | int | Unique identifier within the file (0-indexed) |
-| `files[].lines[].type` | string | `"statement"` or `"branch"` |
-| `files[].lines[].branch_type` | string\|null | Branch type if `type` is `"branch"`; `null` otherwise |
+| `files[].lines[].type` | string | `"statement"`, `"branch"`, or `"site"` |
+| `files[].lines[].branch_type` | string\|null | Branch/site type if `type` is `"branch"` or `"site"`; `null` otherwise |
 
 ### Tracked Statement Types
 
@@ -350,8 +350,8 @@ nodes in the GDScript AST:
 | `for_stmt_typed` | `loop_body` | Typed `for` loop body |
 | `match_branch` | `match_case` | `match` case body |
 | `test_expr` | `ternary_true`, `ternary_false` | Ternary expression (`a if cond else b`) — both value-branches |
-| `and_test`, `asless_and_test` | `and_site`, `and_right`, `and_short` | Boolean `and` chain — whole-expression site, each right operand, and the derived short-circuit arm |
-| `or_test`, `asless_or_test` | `or_site`, `or_right`, `or_short` | Boolean `or` chain — same shape as `and` |
+| `and_test`, `asless_and_test` | `and_site` (`type="site"`), `and_right`, `and_short` (`type="branch"`) | Boolean `and` chain — whole-expression site, each right operand, and the derived short-circuit arm |
+| `or_test`, `asless_or_test` | `or_site` (`type="site"`), `or_right`, `or_short` (`type="branch"`) | Boolean `or` chain — same shape as `and` |
 | `standalone_call` (`assert`) | `assert_true`, `assert_false` | `assert(cond)` — condition held / would have aborted |
 
 #### Line placement: a tracker must land on a statement
@@ -360,10 +360,12 @@ A recorded line is not merely where a construct was found — it is where a
 coverage tracker call can be **inserted**.
 `gd_tools_native_coverage.gd` inserts
 `GdToolsNativeCoverage.hit(file_id, point_id)` *before* the recorded line,
-so that line must be one where a GDScript statement may begin. Three tracked
-branch types — `match_case`, `if_false`, `elif_true` — are the exception:
-their recorded line is a keyword or case label rather than a body, so their
-tracker is injected *after* the line, into the body.
+so that line must be one where a GDScript statement may begin. Five tracked
+branch types — `match_case`, `if_false`, `elif_true`, `if_true`, `loop_body`
+— are the exception: their recorded line is a header (keyword or case label)
+rather than a body, so their tracker is injected *after* the header line,
+into the body. Injecting `if_true`/`loop_body` before the header would mark
+an untaken `if` body or a zero-iteration loop as covered.
 
 Every tracked node either begins with a keyword (`if`, `elif`, `else`,
 `while`, `for`, `match`, `return`, `var`, `break`, `continue`) or is a `match`
@@ -463,7 +465,9 @@ Because the meaning of a recorded line changed, `PLAN_VERSION` was bumped
 2 → 3 so stale cached plans are regenerated rather than reused. It was
 bumped again 4 → 5 to drop points on illegal insertion/continuation
 lines, and 5 → 6 when the arms gained `operand_span`s: a plan without
-span data falls back to the old anchor-line insertion.
+span data falls back to the old anchor-line insertion. It reached
+`PLAN_VERSION = 10` when the whole-expression `*_site` points became
+`type="site"` (no longer counted as branches in any denominator).
 `tests/integration/test_coverage_instrumentation_parses.py` compiles the
 instrumented output against a real Godot to hold this invariant.
 
@@ -677,7 +681,15 @@ metrics, and dispatches to format-specific reporters.
 | `html` | `index.html` (in output dir) | `html_reporter.py` |
 | `lcov` | `coverage.info` | `lcov_reporter.py` |
 | `cobertura` | `cobertura.xml` | `cobertura_reporter.py` |
-| `text` | `coverage_report.txt` | `terminal_reporter.py` |
+| `text` | `coverage_report.txt` (plain text, no ANSI) | `terminal_reporter.py` |
+| `json` | `coverage_report.json` | `reporter.py` (never overwrites raw `coverage.json`) |
+| `github-actions` | `coverage.github-actions.txt` | `reporter.py` |
+
+Line totals count each distinct source line once (max hits across
+statement/branch/site points on it); branch totals count every
+`type="branch"` point. LCOV emits one `BRDA` per branch arm and Cobertura
+emits per-arm `condition-coverage` with `res://`-free class filenames, so
+`BRF`/`BRH`/`LF`/`LH` and Cobertura counts match `compute_file_summary()`.
 
 **Threshold enforcement:** If `min_threshold` is set (0.0--1.0) and
 `line_rate < min_threshold`, the report file is still written, then

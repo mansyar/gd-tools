@@ -83,7 +83,7 @@ def _build_class_element(
         A tuple of (total_lines, hit_lines, total_branches, hit_branches).
     """
     cls_elem = ET.SubElement(classes_elem, "class")
-    cls_elem.set("filename", file_plan.path)
+    cls_elem.set("filename", file_plan.path.removeprefix("res://"))
 
     lines_elem = ET.SubElement(cls_elem, "lines")
 
@@ -96,19 +96,14 @@ def _build_class_element(
     # when multiple tracking points (e.g. if_branch + else_branch)
     # share the same source line.
     line_to_hit: dict[int, int] = {}
-    line_to_branch: dict[int, bool] = {}
+    line_branches: dict[int, list[int]] = {}
 
     for line_plan in file_plan.lines:
         hit_count = file_data.hits.get(str(line_plan.id), 0)
         ln = line_plan.line
-        if ln in line_to_hit:
-            line_to_hit[ln] = max(line_to_hit[ln], hit_count)
-            line_to_branch[ln] = line_to_branch[ln] or (
-                line_plan.type == "branch"
-            )
-        else:
-            line_to_hit[ln] = hit_count
-            line_to_branch[ln] = line_plan.type == "branch"
+        line_to_hit[ln] = max(line_to_hit.get(ln, 0), hit_count)
+        if line_plan.type == "branch":
+            line_branches.setdefault(ln, []).append(hit_count)
 
     for ln in sorted(line_to_hit):
         hit_count = line_to_hit[ln]
@@ -120,15 +115,17 @@ def _build_class_element(
         if hit_count > 0:
             hit_lines += 1
 
-        if line_to_branch[ln]:
+        arms = line_branches.get(ln, [])
+        if arms:
             line_elem.set("branch", "true")
-            total_branches += 1
-            if hit_count > 0:
-                hit_branches += 1
-            coverage_pct = 100 if hit_count > 0 else 0
+            arm_total = len(arms)
+            arm_covered = sum(1 for h in arms if h > 0)
+            total_branches += arm_total
+            hit_branches += arm_covered
+            coverage_pct = round(arm_covered / arm_total * 100)
             line_elem.set(
                 "condition-coverage",
-                f"{coverage_pct}% ({1 if hit_count > 0 else 0}/1)",
+                f"{coverage_pct}% ({arm_covered}/{arm_total})",
             )
         else:
             line_elem.set("branch", "false")

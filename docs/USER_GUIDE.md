@@ -1154,6 +1154,15 @@ gd-tools coverage report [OPTIONS]
 > Prefer `--report-format`, which is the canonical flag across all
 > `coverage` subcommands (`report`, `run`, `diff`).
 
+**Output files** (in `--output-dir`): `html` → `index.html` (+ per-file
+pages); `lcov` → `coverage.info` (one `BRDA` record per branch arm);
+`cobertura` → `cobertura.xml` (class filenames have the `res://` prefix
+stripped, per-arm `condition-coverage`); `text` → `coverage_report.txt`
+(plain text with no ANSI color codes); `json` → `coverage_report.json`
+(the raw `coverage.json` data file is left intact); `github-actions` →
+`coverage.github-actions.txt`. Lines shared by several tracking points
+count once, with the maximum hits across those points, in every format.
+
 **Examples:**
 
 ```bash

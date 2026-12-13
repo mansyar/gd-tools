@@ -366,9 +366,9 @@ def test_build_patch_annotations_coalesces_runs():
     lines = text.strip().splitlines()
     assert lines == [
         "::warning file=player.gd,line=3,end_line=4,"
-        "title=Uncovered in patch",
+        "title=Uncovered in patch::Lines 3-4 not covered",
         "::warning file=player.gd,line=7,end_line=7,"
-        "title=Uncovered in patch",
+        "title=Uncovered in patch::Lines 7-7 not covered",
     ]
 
 
@@ -408,7 +408,7 @@ def test_build_patch_annotations_from_result_uncovered_lines():
 
     assert build_patch_annotations(_result()) == (
         "::warning file=player.gd,line=10,end_line=10,"
-        "title=Uncovered in patch\n"
+        "title=Uncovered in patch::Lines 10-10 not covered\n"
     )
 
 
