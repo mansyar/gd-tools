@@ -61,3 +61,17 @@
 **Result:** verified
 **Checkpoint:** 179ed153
 **Evidence:** conductor/tracks/20261214-coverage-accuracy-report-fixes/verification/phase-3.md
+
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve Round 1 review findings MED-1, MED-2, MED-3, LOW-1, LOW-2, and LOW-3.
+- **Depends on:** Phase 3
+- **Covers:** MED-1, MED-2, MED-3, LOW-1, LOW-2, LOW-3
+- **Touches:** `src/gd_tools/addons/gd-tools-test/gd_tools_native_coverage.gd`, `src/gd_tools/addons/gd-tools-coverage/coverage.gd`, `src/gd_tools/coverage/html_reporter.py`, `src/gd_tools/coverage/terminal_reporter.py`, `tests/integration/test_coverage_instrumentation_parses.py`, `tests/integration/test_coverage_playtest.py`, `tests/integration/test_coverage_playtest_cli.py`, `tests/unit/test_html_reporter.py`, `docs/USER_GUIDE.md`
+- **Verification:** `$env:CI='true'; $env:TERM=''; ruff check src/ tests/ && black --check src/ tests/ && pytest tests/unit -q; pytest tests/integration -q --no-cov; pytest -m e2e_smoke -q --no-cov`
+- **Status:** pending
+
+- [ ] **R1.T1: Resolve MED-1 — require trailing header colon in _find_header_end and add multiline for_stmt_typed test** — covers: MED-1
+- [ ] **R1.T2: Resolve MED-2 — port _detect_body_indent to gd_tools_native_coverage.gd and test blank line after header colon** — covers: MED-2
+- [ ] **R1.T3: Resolve MED-3 — aggregate all plan points per line in html_reporter.build_line_views and add multi-statement-point test** — covers: MED-3
+- [ ] **R1.T4: Resolve LOW-1, LOW-2, and LOW-3 — update terminal_reporter docstring, USER_GUIDE branch-arm lists, and playtest CLI docstring** — covers: LOW-1, LOW-2, LOW-3
