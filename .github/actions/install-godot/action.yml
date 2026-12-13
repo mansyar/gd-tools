@@ -40,7 +40,15 @@ runs:
 
         echo "Downloading ${url}"
         curl -fsSL --retry 3 -o godot.zip "$url"
-        unzip -q godot.zip -d godot-dist
+        if [ "$RUNNER_OS" = "Windows" ]; then
+          if command -v 7z >/dev/null 2>&1; then
+            7z x -y -ogodot-dist godot.zip >/dev/null
+          else
+            powershell.exe -NoProfile -Command "Expand-Archive -Path godot.zip -DestinationPath godot-dist -Force"
+          fi
+        else
+          unzip -q godot.zip -d godot-dist
+        fi
 
         # Glob for the extracted binary rather than hardcoding its name, so a
         # change in Godot's packaging cannot silently break CI. The macOS
