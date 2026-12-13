@@ -102,7 +102,7 @@ All three phases in `plan.md` record `Result: verified`, a `Checkpoint` SHA (`53
 
 ## Doc sync
 
-`pending`
+`none` — F1 and F2 align internal path-prefix scoping and `FormatResult.files_skipped` docstring with existing `spec.md` contracts; no doc changes needed after review.
 
 ## History
 
