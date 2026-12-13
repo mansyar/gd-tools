@@ -1,6 +1,6 @@
 # Conductor Roadmap
 
-<!-- next-rm-id: 1 -->
+<!-- next-rm-id: 20 -->
 
 > Planned and future work. The roadmap stores **intent** — ordering, priority,
 > and dependencies — not live state. `conductor-status` joins every entry whose
@@ -16,16 +16,35 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
+| RM-1 | Fix critical CLI, file discovery, and config-generation bugs | bug | high | — | — | user |
+| RM-2 | Fix critical native test runtime, orchestrator, and cache bugs | bug | high | — | — | user |
+| RM-3 | Fix coverage line/branch accuracy, JSON clobbering, and LCOV/Cobertura compliance | bug | high | — | — | user |
+| RM-4 | Unify GDScript coverage collectors and fix playtest/addon parity | refactor | high | RM-3 | — | user |
+| RM-5 | Fix editor plugin coverage heatmap, output capture, and dock polish | bug | high | RM-3 | — | user |
+| RM-6 | Prune unnecessary, dead-legacy, and brittle unit tests | chore | high | — | — | user |
+| RM-7 | Prepare v1.0.0 release readiness, CI hardening, and docs truth pass | chore | high | RM-1, RM-2, RM-3, RM-6 | — | user |
 
 ## Next
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
+| RM-8 | Add orphan node/leak detection, autofree helpers, and expect_push_error | feature | high | RM-2 | — | user |
+| RM-9 | Add unified check command, doctor --fix, addons update, and JSON/SARIF parity | feature | high | RM-1 | — | user |
+| RM-10 | Implement true hash-first incremental plan cache and parallel/cached lint & format | feature | high | RM-3 | — | user |
+| RM-11 | Upgrade assertions, Doubler, and snapshot serializer for Godot types & CI check mode | feature | high | RM-2 | — | user |
+| RM-12 | Build GDScript/scene dependency graph for --changed and interactive --watch v2 | feature | medium | RM-2 | — | user |
+| RM-13 | Upgrade HTML coverage report with full source context and multi-format output | feature | medium | RM-3 | — | user |
+| RM-14 | Upgrade Godot Editor Plugin with test tree, click-to-jump, and lint/format actions | feature | medium | RM-5 | — | user |
+| RM-15 | Publish reusable cached GitHub Action (setup-gd-tools) | feature | medium | RM-7 | — | user |
 
 ## Later
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
+| RM-16 | Support inline-block and multi-line lambda coverage plus function coverage & globs | feature | medium | RM-4 | — | user |
+| RM-17 | Add scene/input simulation helpers, custom test base classes, and flexible parameterization | feature | medium | RM-8 | — | user |
+| RM-18 | Add working-tree patch coverage, shift-aware diffs, playtest merge, and hotspots/badges | feature | low | RM-3 | — | user |
+| RM-19 | Add managed Godot binary installer (gd-tools godot install) | feature | low | — | — | user |
 
 ## Dropped
 
