@@ -150,6 +150,23 @@ func get_resource(logical_name: String) -> Resource:
 	return resource
 
 
+static func _signal_arg_count(target_signal: Signal) -> int:
+	## Return the declared argument count of a signal, or 0 when unknown.
+	##
+	## Falls back to 0 (connect directly, without `.unbind()`) when the
+	## signal's object is missing or freed, or when the signal is not listed
+	## by `get_signal_list()`, so dynamic signals keep working instead of
+	## crashing the wait. Built-in signals are listed with accurate arity.
+	var target_object := target_signal.get_object()
+	if target_object == null or not is_instance_valid(target_object):
+		return 0
+	for entry in target_object.get_signal_list():
+		if str(entry.get("name", "")) == str(target_signal.get_name()):
+			var args: Array = entry.get("args", [])
+			return args.size()
+	return 0
+
+
 func wait_for_signal(target_signal: Signal, timeout_seconds: float) -> bool:
 	## Wait for a signal with a bounded timeout owned by this context.
 	if _test == null:
@@ -164,7 +181,11 @@ func wait_for_signal(target_signal: Signal, timeout_seconds: float) -> bool:
 	_wait_signal_received = false
 	_wait_timed_out = false
 	_wait_signal = target_signal
-	_wait_signal_callback = _on_wait_signal
+	var wait_callback: Callable = _on_wait_signal
+	var arg_count := _signal_arg_count(target_signal)
+	if arg_count > 0:
+		wait_callback = wait_callback.unbind(arg_count)
+	_wait_signal_callback = wait_callback
 	_wait_timer_callback = _on_wait_timeout
 	target_signal.connect(_wait_signal_callback, CONNECT_ONE_SHOT)
 	_wait_signal_connected = true
@@ -172,6 +193,7 @@ func wait_for_signal(target_signal: Signal, timeout_seconds: float) -> bool:
 	_wait_timer.timeout.connect(_wait_timer_callback, CONNECT_ONE_SHOT)
 	_wait_timer_connected = true
 	await wait_resolved
+	var signal_name := str(target_signal.get_name())
 	_disconnect_wait()
 	if _wait_timed_out:
 		_record_failure(
@@ -179,7 +201,7 @@ func wait_for_signal(target_signal: Signal, timeout_seconds: float) -> bool:
 			(
 				"Signal %s timed out after %.3f seconds"
 				% [
-					_wait_signal.get_name(),
+					signal_name,
 					timeout_seconds,
 				]
 			),

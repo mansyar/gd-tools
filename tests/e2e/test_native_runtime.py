@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from textwrap import dedent
 from xml.etree import ElementTree as ET
 
 import pytest
@@ -3160,3 +3161,237 @@ def test_native_signal_watch_in_before_each_is_captured(godot_bin, tmp_path):
     assert len(payload["tests"]) == len(HOOK_SCOPE_METHODS)
     for entry in payload["tests"]:
         assert entry["status"] == "passed", (entry["name"], entry["message"])
+
+
+PARAMETERIZED_WAIT_METHODS = [
+    "test_wait_for_signal_zero_arg_resolves",
+    "test_wait_for_signal_one_arg_resolves",
+    "test_wait_for_signal_multi_arg_resolves",
+    "test_assert_signal_emitted_after_one_arg_resolves",
+    "test_wait_for_signal_timeout_disconnects",
+]
+
+
+def test_native_wait_for_signal_supports_parameterized_signals(
+    godot_bin, tmp_path
+):
+    """wait_for_signal resolves for 0/1/multi-arg signals and cleans up (FR-1)."""
+    project = _prepare_project(tmp_path, godot_bin)
+    suite_path = project / "test" / "parameterized_wait_suite.gd"
+    suite_path.write_text(
+        dedent("""\
+            extends GdToolsTest
+
+            signal hit0
+            signal hit1(amount: int)
+            signal hit2(amount: int, label: String)
+
+            func _emit_hit0() -> void:
+                await get_tree().create_timer(0.05).timeout
+                hit0.emit()
+
+            func _emit_hit1() -> void:
+                await get_tree().create_timer(0.05).timeout
+                hit1.emit(42)
+
+            func _emit_hit2() -> void:
+                await get_tree().create_timer(0.05).timeout
+                hit2.emit(42, "started")
+
+            func test_wait_for_signal_zero_arg_resolves() -> void:
+                _emit_hit0()
+                assert_true(await wait_for_signal(hit0, 1.0))
+
+            func test_wait_for_signal_one_arg_resolves() -> void:
+                _emit_hit1()
+                assert_true(await wait_for_signal(hit1, 1.0))
+
+            func test_wait_for_signal_multi_arg_resolves() -> void:
+                _emit_hit2()
+                assert_true(await wait_for_signal(hit2, 1.0))
+
+            func test_assert_signal_emitted_after_one_arg_resolves() -> void:
+                _emit_hit1()
+                await assert_signal_emitted_after(hit1, 1.0)
+
+            func test_wait_for_signal_timeout_disconnects() -> void:
+                var received: bool = await wait_for_signal(hit1, 0.1)
+                assert_false(received)
+                assert_true(get_signal_connection_list("hit1").is_empty())
+            """),
+        encoding="utf-8",
+    )
+    result_path = tmp_path / "parameterized-wait.json"
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/parameterized_wait_suite.gd",
+            PARAMETERIZED_WAIT_METHODS,
+            "NativeParameterizedWaitSuite",
+        ),
+        result_path,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert len(payload["tests"]) == len(PARAMETERIZED_WAIT_METHODS)
+    for entry in payload["tests"]:
+        assert entry["status"] == "passed", (entry["name"], entry["message"])
+
+
+STRICT_ARGS_METHODS = [
+    "test_empty_pattern_rejects_call_with_arguments",
+    "test_empty_pattern_matches_zero_arg_call",
+    "test_any_pattern_matches_one_arg_call",
+    "test_default_stub_fallback_matches_call_with_arguments",
+    "test_signal_empty_pattern_rejects_emission_with_args",
+    "test_signal_empty_pattern_matches_zero_arg_emission",
+    "test_signal_any_pattern_matches_emission_with_args",
+    "test_unwatched_target_fails_cleanly",
+]
+
+
+def test_native_empty_argument_pattern_is_strict(godot_bin, tmp_path):
+    """An explicit [] pattern matches only zero-arg calls/emissions (FR-2/FR-4).
+
+    The stub() default stays a fallback for calls with arguments, and an
+    assertion on an unwatched target records a clean guidance failure
+    instead of crashing the suite with a script error.
+    """
+    project = _prepare_project(tmp_path, godot_bin)
+    (project / "scripts" / "strict_args_subject.gd").write_text(
+        dedent("""\
+            extends RefCounted
+
+            func ping() -> int:
+                return 1
+
+            func greet(name):
+                return name
+            """),
+        encoding="utf-8",
+    )
+    suite_path = project / "test" / "strict_args_suite.gd"
+    suite_path.write_text(
+        dedent("""\
+            extends GdToolsTest
+
+            const SUBJECT := preload("res://scripts/strict_args_subject.gd")
+
+            class Emitter:
+                signal ping(value)
+                signal pong
+
+            func _emitter() -> Emitter:
+                return Emitter.new()
+
+            func test_empty_pattern_rejects_call_with_arguments() -> void:
+                var d = double(SUBJECT)
+                d.greet("world")
+                assert_call_arguments(d, "greet", [])
+                var failures := get_failures()
+                clear_failures()
+                assert_eq(
+                    failures.size(),
+                    1,
+                    "empty pattern must reject a 1-arg call: " + str(failures)
+                )
+                if failures.size() == 1:
+                    var message := str(failures[0]["message"])
+                    assert_true("greet" in message, "names method: " + message)
+                    assert_true("[]" in message, "shows expected: " + message)
+                    assert_true(
+                        '["world"]' in message, "shows actual: " + message
+                    )
+
+            func test_empty_pattern_matches_zero_arg_call() -> void:
+                var d = double(SUBJECT)
+                d.ping()
+                assert_call_arguments(d, "ping", [])
+                assert_eq(
+                    get_failures().size(),
+                    0,
+                    "empty pattern matches a 0-arg call: " + str(get_failures())
+                )
+                clear_failures()
+
+            func test_any_pattern_matches_one_arg_call() -> void:
+                var d = double(SUBJECT)
+                d.greet("world")
+                assert_call_arguments(d, "greet", ["any"])
+                assert_eq(get_failures().size(), 0, str(get_failures()))
+                clear_failures()
+
+            func test_default_stub_fallback_matches_call_with_arguments() -> void:
+                var d = double(SUBJECT)
+                stub(d, "greet").to_return("stubbed")
+                assert_eq(d.greet("world"), "stubbed")
+
+            func test_signal_empty_pattern_rejects_emission_with_args() -> void:
+                var emitter := _emitter()
+                watch_signals(emitter)
+                emitter.ping.emit(7)
+                assert_signal_emitted_with_args(emitter, "ping", [])
+                var failures := get_failures()
+                clear_failures()
+                assert_eq(
+                    failures.size(),
+                    1,
+                    "empty pattern must reject a 1-arg emission: " + str(failures)
+                )
+
+            func test_signal_empty_pattern_matches_zero_arg_emission() -> void:
+                var emitter := _emitter()
+                watch_signals(emitter)
+                emitter.pong.emit()
+                assert_signal_emitted_with_args(emitter, "pong", [])
+                assert_eq(get_failures().size(), 0, str(get_failures()))
+                clear_failures()
+
+            func test_signal_any_pattern_matches_emission_with_args() -> void:
+                var emitter := _emitter()
+                watch_signals(emitter)
+                emitter.ping.emit(7)
+                assert_signal_emitted_with_args(emitter, "ping", ["any"])
+                assert_eq(get_failures().size(), 0, str(get_failures()))
+                clear_failures()
+
+            func test_unwatched_target_fails_cleanly() -> void:
+                assert_signal_emitted(_emitter(), "ping")
+            """),
+        encoding="utf-8",
+    )
+    result_path = tmp_path / "strict-args.json"
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/strict_args_suite.gd",
+            STRICT_ARGS_METHODS,
+            "NativeStrictArgsSuite",
+        ),
+        result_path,
+    )
+
+    # Exactly one intentional failure: exit 1, never an engine/script error.
+    assert result.returncode == 1, result.stdout + result.stderr
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert payload["engine_errors"] == [], payload["engine_errors"]
+    assert len(payload["tests"]) == len(STRICT_ARGS_METHODS)
+    for entry in payload["tests"]:
+        if entry["name"] == "test_unwatched_target_fails_cleanly":
+            assert entry["status"] == "failed", (entry["name"], entry["status"])
+        else:
+            assert entry["status"] == "passed", (
+                entry["name"],
+                entry["message"],
+            )
+    failure = _single_failure(payload, "test_unwatched_target_fails_cleanly")
+    assert failure["assertion"] == "assert_signal_emitted", failure
+    message = failure["message"]
+    assert "assert_signal_emitted()" in message, message
+    assert "not watched" in message, message
+    assert "watch_signals(" in message, message

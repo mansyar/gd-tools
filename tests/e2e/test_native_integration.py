@@ -1235,3 +1235,102 @@ def test_native_screenshot_failure_keeps_original_failure_message(
     assert test.status == "error"
     assert "windowed failure" in test.message, test.message
     assert "screenshot capture failed" in test.message.lower(), test.message
+
+
+def _parameterized_signal_files() -> dict[str, str]:
+    """Return a scene/suite fixture exercising parameterized context waits."""
+    return {
+        "scripts/parameterized_subject.gd": """
+            extends Node
+            class_name ParameterizedSubject
+
+            signal pulse0
+            signal pulse1(amount: int)
+            signal pulse2(amount: int, label: String)
+
+            func emit_pulse0_after_delay() -> void:
+                await get_tree().create_timer(0.05).timeout
+                pulse0.emit()
+
+            func emit_pulse1_after_delay() -> void:
+                await get_tree().create_timer(0.05).timeout
+                pulse1.emit(42)
+
+            func emit_pulse2_after_delay() -> void:
+                await get_tree().create_timer(0.05).timeout
+                pulse2.emit(42, "started")
+        """,
+        "scenes/parameterized_main.tscn": """
+            [gd_scene load_steps=2 format=3]
+
+            [ext_resource type="Script" path="res://scripts/parameterized_subject.gd" id="1"]
+
+            [node name="Main" type="Node"]
+            script = ExtResource("1")
+        """,
+        "test/parameterized_context_suite.gd": """
+            extends GdToolsTest
+            class_name ParameterizedContextSuite
+
+            const INTEGRATION := {
+                "scene": "res://scenes/parameterized_main.tscn",
+                "tests": {
+                    "test_context_wait_zero_arg_resolves": {},
+                    "test_context_wait_one_arg_resolves": {},
+                    "test_context_wait_multi_arg_resolves": {},
+                    "test_context_wait_timeout_disconnects": {}
+                }
+            }
+
+            func test_context_wait_zero_arg_resolves() -> void:
+                var context = get_test_context()
+                var root = context.get_scene_root()
+                root.call("emit_pulse0_after_delay")
+                assert_true(await context.wait_for_signal(root.pulse0, 1.0))
+
+            func test_context_wait_one_arg_resolves() -> void:
+                var context = get_test_context()
+                var root = context.get_scene_root()
+                root.call("emit_pulse1_after_delay")
+                assert_true(await context.wait_for_signal(root.pulse1, 1.0))
+
+            func test_context_wait_multi_arg_resolves() -> void:
+                var context = get_test_context()
+                var root = context.get_scene_root()
+                root.call("emit_pulse2_after_delay")
+                assert_true(await context.wait_for_signal(root.pulse2, 1.0))
+
+            func test_context_wait_timeout_disconnects() -> void:
+                var context = get_test_context()
+                var root = context.get_scene_root()
+                var received: bool = await context.wait_for_signal(root.pulse1, 0.1)
+                assert_false(received)
+                assert_true(root.get_signal_connection_list("pulse1").is_empty())
+                clear_failures()
+        """,
+    }
+
+
+def test_native_context_wait_for_signal_supports_parameterized_signals(
+    tmp_path, godot_bin
+):
+    """Context waits resolve for 0/1/multi-arg signals and time out cleanly."""
+    project = _prepare_project(
+        tmp_path, godot_bin, _parameterized_signal_files()
+    )
+
+    _, result = _run_native(
+        project,
+        godot_bin,
+        project / "test" / "parameterized_context_suite.gd",
+    )
+
+    assert result.status == "passed", result.tests
+    for test in result.tests:
+        assert test.status == "passed", (test.name, test.diagnostics)
+    assert {test.name for test in result.tests} == {
+        "test_context_wait_zero_arg_resolves",
+        "test_context_wait_one_arg_resolves",
+        "test_context_wait_multi_arg_resolves",
+        "test_context_wait_timeout_disconnects",
+    }

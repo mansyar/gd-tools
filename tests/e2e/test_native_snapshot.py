@@ -305,8 +305,11 @@ def test_native_snapshot_assert_flow(godot_bin, tmp_path):
     assert len(failures) == 1
     assert failures[0]["assertion"] == "assert_snapshot"
     assert "the rendered output differs" in failures[0]["message"]
-    assert "- " in failures[0]["message"]
-    assert "+ " in failures[0]["message"]
+    assert '- "tampered"' in failures[0]["message"]
+    assert "+ {" in failures[0]["message"]
+    assert failures[0]["message"].index('- "tampered"') < failures[0][
+        "message"
+    ].index("+ {")
 
 
 def test_native_snapshot_parallel_and_selection_compat(godot_bin, tmp_path):
@@ -462,3 +465,72 @@ def test_native_snapshot_store_round_trip(godot_bin, tmp_path):
     payload = json.loads(result_path.read_text(encoding="utf-8"))
     for entry in payload["tests"]:
         assert entry["status"] == "passed", (entry["name"], entry["message"])
+
+
+def test_native_snapshot_diff_direction_on_replacement_and_deletion(
+    godot_bin, tmp_path
+):
+    """Diff lines mark stored lines as removed and rendered lines as added.
+
+    A replaced line appears as `- <stored>` before `+ <rendered>`; a line
+    present only in the stored snapshot is removed (`-`), never added.
+    """
+    project = _prepare_project(tmp_path, godot_bin)
+    manifest = _snapshot_manifest(
+        project,
+        ["test_first_run_writes_and_passes"],
+        suite_name="NativeSnapshotAssertSuite",
+        suite_path="res://test/snapshot_assert_suite.gd",
+    )
+    snapshot_file = (
+        project
+        / ".gd-tools"
+        / "snapshots"
+        / "NativeSnapshotAssertSuite"
+        / "test_first_run_writes_and_passes"
+        / "test_first_run_writes_and_passes_1.snap"
+    )
+
+    def run_and_message(label):
+        result_path = tmp_path / f"snapshot-diff-{label}.json"
+        result = _run_native_manifest(project, godot_bin, manifest, result_path)
+        assert result.returncode == 1, result.stdout + result.stderr
+        payload = json.loads(result_path.read_text(encoding="utf-8"))
+        entry = payload["tests"][0]
+        assert entry["status"] == "failed", (entry["name"], entry["status"])
+        failures = entry["diagnostics"]["failures"]
+        assert len(failures) == 1, failures
+        assert failures[0]["assertion"] == "assert_snapshot", failures[0]
+        return failures[0]["message"]
+
+    # Prime the stored snapshot, then replace its content with one line.
+    prime_path = tmp_path / "snapshot-diff-prime.json"
+    prime = _run_native_manifest(project, godot_bin, manifest, prime_path)
+    assert prime.returncode == 0, prime.stdout + prime.stderr
+    content = snapshot_file.read_text(encoding="utf-8")
+    dict_block = '{\n  "a": 1\n}'
+    assert dict_block in content, content
+    snapshot_file.write_text(
+        content.replace(dict_block, '"tampered"'),
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    # Replacement: the stored line is removed before the rendered block.
+    message = run_and_message("replacement")
+    assert '- "tampered"' in message, message
+    assert "+ {" in message, message
+    assert message.index('- "tampered"') < message.index("+ {"), message
+
+    # Deletion: stored-only lines are removals, rendered lines additions.
+    snapshot_file.write_text(
+        content.replace(dict_block, "[\n  1,\n  2,\n  3\n]"),
+        encoding="utf-8",
+        newline="\n",
+    )
+    message = run_and_message("deletion")
+    assert "-   2," in message, message
+    assert "+   2," not in message, message
+    assert '+   "a": 1' in message, message
+    assert '-   "a": 1' not in message, message
+    assert message.index("- [") < message.index("+ {"), message
