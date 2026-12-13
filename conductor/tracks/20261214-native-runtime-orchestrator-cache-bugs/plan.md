@@ -75,20 +75,23 @@ The primary appends after acceptance:
 - **Covers:** FR-7, FR-8, FR-9, FR-10, NFR-2, NFR-3, AC-7, AC-8, AC-9, AC-10
 - **Touches:** `src/gd_tools/native_test/orchestrator.py`, `src/gd_tools/native_test/command.py`, `src/gd_tools/native_test/preflight_cache.py`, `src/gd_tools/native_test/import_cache.py`, `tests/unit/test_native_exitfirst.py`, `tests/unit/test_native_orchestrator.py`, `tests/unit/test_native_command.py`, `tests/unit/test_native_preflight_cache.py`, `tests/unit/test_native_preflight_cache_integration.py`, `tests/unit/test_native_import_cache.py`, `tests/unit/test_native_import_cache_pipeline.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_native_exitfirst.py tests/unit/test_native_orchestrator.py tests/unit/test_native_command.py tests/unit/test_native_preflight_cache.py tests/unit/test_native_preflight_cache_integration.py tests/unit/test_native_import_cache.py tests/unit/test_native_import_cache_pipeline.py tests/integration -q`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 2c948ed7
+- **Evidence:** conductor/tracks/20261214-native-runtime-orchestrator-cache-bugs/verification/phase-3.md
 
-- [ ] **P3.T1: Stop setting `abort_event` on `--exitfirst --parallel` and reject 0-shard coverage merges** — covers: FR-7, FR-8, AC-7, AC-8
-  - [ ] **P3.T1.1: Write failing unit tests in `tests/unit/test_native_exitfirst.py` and `tests/unit/test_native_orchestrator.py` verifying in-flight suites are not aborted on fail-fast and `_merge_coverage_shards()` returns `False` when 0 shard files exist**
-  - [ ] **P3.T1.2: Remove `context.abort_event.set()` from the fail-fast branch and require >= 1 loaded shard in `src/gd_tools/native_test/orchestrator.py`**
-- [ ] **P3.T2: Always render test results, JUnit XML, seed, and fail-fast notices before raising `CoverageThresholdError`** — covers: FR-8, AC-8
-  - [ ] **P3.T2.1: Write failing unit tests in `tests/unit/test_native_command.py` asserting test table rendering, JUnit XML creation, seed/fail-fast output, and error precedence (`infrastructure > TestFailureError > CoverageThresholdError`) on coverage threshold failure**
-  - [ ] **P3.T2.2: Reorder reporting and exception handling in `src/gd_tools/native_test/command.py`**
-- [ ] **P3.T3: Persist and re-verify resolved `INTEGRATION` scene/resource hashes in `preflight_cache.py`** — covers: FR-9, AC-9
-  - [ ] **P3.T3.1: Write failing unit/integration tests in `tests/unit/test_native_preflight_cache.py` and `tests/unit/test_native_preflight_cache_integration.py` verifying cache invalidation when an `INTEGRATION` scene or resource (suite default or per-test override) is modified or deleted**
-  - [ ] **P3.T3.2: Remove dead `suite.integration` loop, bump `PREFLIGHT_CACHE_SCHEMA_VERSION`, store resolved dependency hashes in `_CachedPreflightPayload`, and validate them on lookup in `src/gd_tools/native_test/preflight_cache.py`**
-- [ ] **P3.T4: Match uppercase extensions and check `.godot/` existence in `import_cache.py`** — covers: FR-10, AC-10
-  - [ ] **P3.T4.1: Write failing unit tests in `tests/unit/test_native_import_cache.py` and `tests/unit/test_native_import_cache_pipeline.py` for uppercase extensions (`.PNG`, `.TSCN`, `.GD`) and `.godot/` deletion invalidation**
-  - [ ] **P3.T4.2: Lowercase `path.suffix` in `_iter_import_inputs()`, validate `(project_root / ".godot").is_dir()` in `import_cache.py`, and pass `project_root` from `src/gd_tools/native_test/command.py`**
+- [x] **P3.T1: Stop setting `abort_event` on `--exitfirst --parallel` and reject 0-shard coverage merges** — covers: FR-7, FR-8, AC-7, AC-8
+  - [x] **P3.T1.1: Write failing unit tests in `tests/unit/test_native_exitfirst.py` and `tests/unit/test_native_orchestrator.py` verifying in-flight suites are not aborted on fail-fast and `_merge_coverage_shards()` returns `False` when 0 shard files exist**
+  - [x] **P3.T1.2: Remove `context.abort_event.set()` from the fail-fast branch and require >= 1 loaded shard in `src/gd_tools/native_test/orchestrator.py`**
+- [x] **P3.T2: Always render test results, JUnit XML, seed, and fail-fast notices before raising `CoverageThresholdError`** — covers: FR-8, AC-8
+  - [x] **P3.T2.1: Write failing unit tests in `tests/unit/test_native_command.py` asserting test table rendering, JUnit XML creation, seed/fail-fast output, and error precedence (`infrastructure > TestFailureError > CoverageThresholdError`) on coverage threshold failure**
+  - [x] **P3.T2.2: Reorder reporting and exception handling in `src/gd_tools/native_test/command.py`**
+- [x] **P3.T3: Persist and re-verify resolved `INTEGRATION` scene/resource hashes in `preflight_cache.py`** — covers: FR-9, AC-9
+  - [x] **P3.T3.1: Write failing unit/integration tests in `tests/unit/test_native_preflight_cache.py` and `tests/unit/test_native_preflight_cache_integration.py` verifying cache invalidation when an `INTEGRATION` scene or resource (suite default or per-test override) is modified or deleted**
+  - [x] **P3.T3.2: Remove dead `suite.integration` loop, bump `PREFLIGHT_CACHE_SCHEMA_VERSION`, store resolved dependency hashes in `_CachedPreflightPayload`, and validate them on lookup in `src/gd_tools/native_test/preflight_cache.py`**
+- [x] **P3.T4: Match uppercase extensions and check `.godot/` existence in `import_cache.py`** — covers: FR-10, AC-10
+  - [x] **P3.T4.1: Write failing unit tests in `tests/unit/test_native_import_cache.py` and `tests/unit/test_native_import_cache_pipeline.py` for uppercase extensions (`.PNG`, `.TSCN`, `.GD`) and `.godot/` deletion invalidation**
+  - [x] **P3.T4.2: Lowercase `path.suffix` in `_iter_import_inputs()`, validate `(project_root / ".godot").is_dir()` in `import_cache.py`, and pass `project_root` from `src/gd_tools/native_test/command.py`**
 
 <!--
 The primary appends after acceptance:
