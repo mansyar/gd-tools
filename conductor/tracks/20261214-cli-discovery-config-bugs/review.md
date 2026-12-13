@@ -5,11 +5,11 @@
 - **Branch:** `fix/20261214-cli-discovery-config-bugs`
 - **Range:** `9b5b1266e5c8f599acf0494c53d9bba95eba63e8..0dc681a`
 - **Date:** `2026-12-14`
-- **Verdict:** `PASS WITH FINDINGS`
+- **Verdict:** `PASS`
 
 ## Summary
 
-All ten functional requirements (`FR-1`..`FR-10`), three non-functional requirements (`NFR-1`..`NFR-3`), and ten acceptance criteria (`AC-1`..`AC-10`) are implemented and covered by behavioral unit and integration tests across Phases 1–3 and `docs/USER_GUIDE.md`. Volume strategy was **Large** (24 files, 919 insertions, 58 deletions excluding `conductor/`); reviewed per phase checkpoint (`53092f5`, `b40b5cd`, `7ebbbe6`) plus the doc sync (`0dc681a`). Zero Critical, High, or Medium findings were identified; two Low findings (`F1`, `F2`) are queued for trivial-fix resolution.
+All ten functional requirements (`FR-1`..`FR-10`), three non-functional requirements (`NFR-1`..`NFR-3`), and ten acceptance criteria (`AC-1`..`AC-10`) are implemented and covered by behavioral unit and integration tests across Phases 1–3 and `docs/USER_GUIDE.md`. Volume strategy was **Large** (24 files, 919 insertions, 58 deletions excluding `conductor/`); reviewed per phase checkpoint (`53092f5`, `b40b5cd`, `7ebbbe6`) plus the doc sync (`0dc681a`). Zero Critical, High, or Medium findings were identified; both Low findings (`F1`, `F2`) were resolved and verified in `verification/phase-R1.md`.
 
 ## Verification
 
@@ -68,7 +68,7 @@ All ten functional requirements (`FR-1`..`FR-10`), three non-functional requirem
 
 ### Low
 
-- **F1 — Segment-sequence fallback runs on absolute paths inside `cwd`**
+- **F1 — Segment-sequence fallback runs on absolute paths inside `cwd` [RESOLVED — `verification/phase-R1.md`]**
   - **File:** `src/gd_tools/file_discovery.py:140`
   - **What:** `_is_excluded_single_file` runs `_contains_segment_sequence(dir_segments, prefix_segments)` for any `_is_absolute_path(path)`, even when `path` is inside `os.getcwd()`.
   - **Why:** Contradicts the helper's docstring ("for absolute paths outside the cwd the prefix is matched as a contiguous segment sequence") and causes an absolute path like `<cwd>/other/scripts/generated/x.gd` to be excluded by `scripts/generated`, whereas relative `other/scripts/generated/x.gd` and directory walks from `cwd` keep it.
@@ -76,7 +76,7 @@ All ten functional requirements (`FR-1`..`FR-10`), three non-functional requirem
   - **Requirement:** `FR-1`
   - **Test gap:** No unit test passes an absolute path inside `cwd` whose subdirectory matches a path-prefix exclude (e.g. `<tmp_path>/other/scripts/generated/x.gd` with `cwd=tmp_path` and `excludes=["scripts/generated"]`).
 
-- **F2 — `FormatResult.files_skipped` docstring omits safety violations**
+- **F2 — `FormatResult.files_skipped` docstring omits safety violations [RESOLVED — `verification/phase-R1.md`]**
   - **File:** `src/gd_tools/format_runner.py:40`
   - **What:** `FormatResult.files_skipped` docstring still states `"Number of files skipped due to I/O or syntax errors."`
   - **Why:** `FR-6` extended `files_skipped` to also count `gdtoolkit` formatting safety violations (`TreeInvariantViolation`, `FormattingStabilityViolation`, `CommentPersistenceViolation`).
@@ -108,4 +108,5 @@ All three phases in `plan.md` record `Result: verified`, a `Checkpoint` SHA (`53
 
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | PASS WITH FINDINGS | 0 | 0 | 0 | 2 | 0 |
+| 1 | PASS WITH FINDINGS | 0 | 0 | 0 | 2 | 2 |
+| 1 (post-fix) | PASS | 0 | 0 | 0 | 0 | 0 |

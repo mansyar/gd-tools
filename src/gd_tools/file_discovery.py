@@ -132,14 +132,19 @@ def _is_excluded_single_file(
     except ValueError:
         # Windows raises ValueError when path and cwd are on different drives.
         cwd_relative = []
+    outside_cwd = not cwd_relative or cwd_relative[0] == ".."
     for prefix_segments in prefix_segment_lists:
         if not prefix_segments:
             continue
         if cwd_relative[: len(prefix_segments)] == prefix_segments:
             return True
-        if _is_absolute_path(path) and _contains_segment_sequence(
-            dir_segments,
-            prefix_segments,
+        if (
+            _is_absolute_path(path)
+            and outside_cwd
+            and _contains_segment_sequence(
+                dir_segments,
+                prefix_segments,
+            )
         ):
             return True
     return False

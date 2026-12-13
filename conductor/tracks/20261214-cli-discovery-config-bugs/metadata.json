@@ -6,7 +6,7 @@
   "priority": "high",
   "depends_on": [],
   "created_at": "2026-12-14T01:05:00+11:00",
-  "updated_at": "2026-12-14T01:35:30+11:00",
+  "updated_at": "2026-12-14T01:43:30+11:00",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "fix/20261214-cli-discovery-config-bugs",
@@ -19,7 +19,7 @@
     "tasks_done": 24
   },
   "last_checkpoint": "7ebbbe6",
-  "review_verdict": "PASS WITH FINDINGS",
+  "review_verdict": "PASS",
   "review_rounds": 1,
   "doc_sync": "pending",
   "pr_url": null,

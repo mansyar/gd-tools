@@ -37,8 +37,8 @@ class FormatResult:
             and --diff modes.
         files_needing_format_paths: List of file paths that need
             formatting. Only populated in --check mode.
-        files_skipped: Number of files skipped due to I/O or
-            syntax errors.
+        files_skipped: Number of files skipped due to I/O, syntax, or
+            formatting safety errors.
         diffs: List of unified diff strings for files that differ.
             Only populated in --diff mode.
     """

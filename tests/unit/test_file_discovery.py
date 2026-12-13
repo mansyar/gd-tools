@@ -263,6 +263,21 @@ def test_discover_single_nonexistent_path_returns_empty(tmp_path):
     assert result == []
 
 
+def test_discover_single_gd_file_absolute_inside_cwd_prefix_not_matched(
+    tmp_path, monkeypatch
+):
+    """An absolute path inside cwd only excludes when prefix anchors at cwd."""
+    nested = tmp_path / "other" / "scripts" / "generated"
+    nested.mkdir(parents=True)
+    file = nested / "gen.gd"
+    file.write_text("extends Node\n")
+    monkeypatch.chdir(tmp_path)
+
+    result = discover_gd_files(str(file), excludes=["scripts/generated"])
+
+    assert result == [str(file)]
+
+
 def test_discover_gd_files_exclude_path_prefix_cross_platform(tmp_path):
     """Test that `/` and `\\` separators normalize equivalently."""
     (tmp_path / "scripts").mkdir()
