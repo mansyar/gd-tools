@@ -501,8 +501,11 @@ def run_native_tests(
 
     merged_coverage_path: Path | None = None
     if coverage and coverage.enabled:
-        merged_coverage_path = coverage_output
-        if not _merge_coverage_shards(coverage_shards, merged_coverage_path):
+        # Only claim the merged path when the merge actually wrote it; a
+        # failed merge leaves no output file for downstream reporting.
+        if _merge_coverage_shards(coverage_shards, coverage_output):
+            merged_coverage_path = coverage_output
+        else:
             has_error = True
             all_tests.append(
                 _process_error(

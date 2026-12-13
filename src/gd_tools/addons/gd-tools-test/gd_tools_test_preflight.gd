@@ -291,15 +291,18 @@ func _apply_case_selectors(
 			return _error("Suite '%s' test method '%s' is not parameterized" % [suite_path, base])
 		var values: Array = test["parameters"]["values"]
 		var selected: Array = []
+		var selected_indices: Array = []
 		for case_index in values.size():
 			var suffix := PARAMETER_NAMING.case_suffix(values[case_index], case_index)
 			if suffix == "[%s]" % selector["case"]:
 				selected.append(values[case_index])
+				selected_indices.append(case_index)
 		if selected.is_empty():
 			return _error(
 				"Suite '%s' test '%s' has no case '[%s]'" % [suite_path, base, selector["case"]]
 			)
 		test["parameters"]["values"] = selected
+		test["parameters"]["indices"] = selected_indices
 		test["name"] = base
 	return {}
 

@@ -641,6 +641,49 @@ def test_run_native_tests_merges_coverage_shards(tmp_path):
     assert result.coverage_data_path == final_coverage
 
 
+def test_run_native_tests_coverage_path_none_when_no_shards_load(tmp_path):
+    """A failed merge leaves no coverage path on the result (F2).
+
+    When no shard loads, ``_merge_coverage_shards`` writes no output file,
+    so the result must not claim the unwritten merged path; downstream
+    reporting would otherwise fail reading a nonexistent coverage file
+    before rendering results.
+    """
+    final_coverage = tmp_path / "coverage.json"
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text("{}", encoding="utf-8")
+
+    def fake_run(args, **kwargs):
+        result_path = Path(kwargs["env"]["GD_TOOLS_NATIVE_RESULT"])
+        _write_result(result_path)
+        return CompletedProcess(args, 0, "", "")
+
+    with patch(
+        "gd_tools.native_test.orchestrator._spawn_process",
+        side_effect=_spawn_adapter(fake_run),
+    ):
+        result = run_native_tests(
+            tmp_path,
+            [_suite("FirstSuite")],
+            godot_binary="godot",
+            coverage=NativeCoverage(
+                enabled=True,
+                plan_path=plan_path,
+                output_path=final_coverage,
+            ),
+        )
+
+    assert result.status == "error"
+    assert any(
+        test.suite == "<coverage>"
+        and test.status == "error"
+        and "Unable to merge native coverage shards" in (test.message or "")
+        for test in result.tests
+    )
+    assert result.coverage_data_path is None
+    assert not final_coverage.is_file()
+
+
 def test_run_native_tests_records_subprocess_timeout(tmp_path):
     """A subprocess timeout becomes an infrastructure result."""
 

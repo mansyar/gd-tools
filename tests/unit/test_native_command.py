@@ -848,6 +848,83 @@ def test_run_native_command_renders_results_before_coverage_threshold(
     assert "Stopped early: fail-fast after suite ExampleSuite" in out
 
 
+def test_run_native_command_failed_coverage_merge_renders_and_raises(
+    tmp_path,
+):
+    """A failed coverage merge renders results, then raises the coverage error.
+
+    The native result carries ``coverage_data_path=None`` (no merged file
+    was written) plus a ``<coverage>`` infrastructure error. The real
+    ``_generate_native_report`` must not mask that error by failing to read
+    a nonexistent coverage file: JUnit XML and formatted results are
+    written first, and the raised error is ``GdToolsError`` naming the
+    merge failure, not a ``CoveragePlanError``.
+    """
+    suite = NativeSuite(name="ExampleSuite", path="res://test/example.gd")
+    native = _native_result(
+        "error",
+        [
+            NativeTestResult(
+                suite="ExampleSuite", name="test_ok", status="passed"
+            ),
+            NativeTestResult(
+                suite="<coverage>",
+                name="<process>",
+                status="error",
+                message="Unable to merge native coverage shards",
+                diagnostics={
+                    "kind": "coverage",
+                    "expected": "valid protocol v1 coverage shards",
+                    "found": "missing or invalid shard",
+                    "remedy": (
+                        "re-run with --coverage and --no-cache, or "
+                        "run without --coverage"
+                    ),
+                },
+            ),
+        ],
+    )
+    assert native.coverage_data_path is None
+    with (
+        patch(
+            "gd_tools.native_test.command.find_project_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "gd_tools.native_test.command.find_godot",
+            return_value=SimpleNamespace(
+                path="godot", version="4.7", is_valid=True
+            ),
+        ),
+        patch("gd_tools.native_test.command._import_project"),
+        patch(
+            "gd_tools.native_test.command.discover_native_suites",
+            return_value=[suite],
+        ),
+        patch(
+            "gd_tools.native_test.command._prepare_coverage",
+            return_value=(None, None),
+        ),
+        patch(
+            "gd_tools.native_test.command.run_preflight_cached",
+            return_value=_preflight([suite]),
+        ),
+        patch(
+            "gd_tools.native_test.command.run_native_tests", return_value=native
+        ),
+        patch(
+            "gd_tools.native_test.command.format_test_results"
+        ) as format_results,
+    ):
+        with pytest.raises(
+            GdToolsError, match="Unable to merge native coverage shards"
+        ):
+            run_native_test_command(_config(), coverage=True)
+
+    assert (tmp_path / ".gd-tools" / "results.xml").is_file()
+    format_results.assert_called_once()
+
+
 def test_run_native_command_raises_infrastructure_error(tmp_path):
     """A native runtime error maps to the configuration exit class."""
     suite = NativeSuite(name="ExampleSuite", path="res://test/example.gd")

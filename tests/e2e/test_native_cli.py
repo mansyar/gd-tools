@@ -157,6 +157,60 @@ def test_native_cli_preserves_exact_file_selector(tmp_path, godot_bin):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_native_cli_selects_use_parameters_case_by_original_index(
+    tmp_path, godot_bin
+):
+    """Selecting the second ``use_parameters`` case runs that case (F1).
+
+    ``NativeUseParametersSuite.test_item`` asserts its parameter equals
+    ``"alpha"``: the first declared case passes and the second (``beta``)
+    fails when it is actually executed. Selecting ``test_item[beta]`` must
+    therefore fail; before the fix the runner resolved the trimmed value
+    list at index 0, ran ``alpha``, and wrongly passed while reporting
+    the case as ``test_item[beta]``.
+    """
+    project = _setup_project(tmp_path)
+    assert (
+        _run_cli(["init", "--non-interactive"], project, godot_bin).returncode
+        == 0
+    )
+
+    result = _run_cli(
+        [
+            "--quiet",
+            "test",
+            "--suite",
+            "NativeUseParametersSuite",
+            "--test",
+            "test_item[beta]",
+            "--junit-xml",
+            ".gd-tools/native-results.xml",
+        ],
+        project,
+        godot_bin,
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    content = (project / ".gd-tools" / "native-results.xml").read_text(
+        encoding="utf-8"
+    )
+    assert "test_item[beta]" in content
+    assert "test_item[alpha]" not in content
+
+    indexes = sorted(
+        (project / ".gd-tools" / "artifacts").glob("*/artifacts.json")
+    )
+    assert len(indexes) == 1
+    index = json.loads(indexes[0].read_text(encoding="utf-8"))
+    assert index["status"] == "failed"
+    native_results = [Path(entry["result"]) for entry in index["suites"]]
+    assert len(native_results) == 1
+    native_payload = json.loads(native_results[0].read_text(encoding="utf-8"))
+    assert [
+        (test["name"], test["status"]) for test in native_payload["tests"]
+    ] == [("test_item[beta]", "failed")]
+
+
 def test_native_cli_preserves_failure_and_no_exit_exit_codes(
     tmp_path, godot_bin
 ):
