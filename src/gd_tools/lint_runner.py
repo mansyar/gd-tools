@@ -197,7 +197,7 @@ def run_lint(
     warnings: list[LintIssue] = []
     files_skipped = 0
 
-    console = Console(stderr=True)
+    console = Console(stderr=True, soft_wrap=True)
 
     start_time = time.perf_counter()
     for file_path in gd_files:
@@ -206,7 +206,7 @@ def run_lint(
                 code = f.read()
         except (OSError, UnicodeDecodeError) as e:
             console.print(
-                f"[yellow]Warning: Skipping {file_path}: {e}[/yellow]"
+                Text(f"Warning: Skipping {file_path}: {e}", style="yellow")
             )
             files_skipped += 1
             continue

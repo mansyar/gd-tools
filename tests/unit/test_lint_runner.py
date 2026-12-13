@@ -819,3 +819,20 @@ def test_run_lint_unreadable_file_warning_goes_to_stderr(tmp_path, capsys):
     assert "Skipping" in captured.err
     assert "Skipping" not in captured.out
     assert "unreadable.gd" not in captured.out
+
+
+def test_run_lint_unreadable_file_long_path_not_wrapped_on_stderr(
+    tmp_path, capsys, monkeypatch
+):
+    """Long file paths in stderr skip warnings are not wrapped at 80 columns."""
+    monkeypatch.setenv("COLUMNS", "80")
+    nested = tmp_path / ("a" * 30) / ("b" * 30) / ("c" * 30)
+    nested.mkdir(parents=True)
+    (nested / "unreadable.gd").write_bytes(b"\xff\xfe not utf-8 \x80")
+    config = GdToolsConfig()
+    result = run_lint(config, [str(nested)])
+    assert result.files_checked == 0
+    captured = capsys.readouterr()
+    target = nested / "unreadable.gd"
+    assert str(target) in captured.err
+    assert "Skipping" in captured.err
