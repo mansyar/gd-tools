@@ -76,7 +76,7 @@ Independent read-only review verified all 28 non-conductor/non-spike file change
 
 ## Doc sync
 
-pending
+none — no review fixes were required; no behavior or contract changes.
 
 ## History
 
