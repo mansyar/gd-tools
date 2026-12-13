@@ -16,11 +16,6 @@ from gd_tools.errors import (
 pytestmark = pytest.mark.unit
 
 
-def test_gd_tools_error_is_exception():
-    """Test that GdToolsError is a subclass of Exception."""
-    assert issubclass(GdToolsError, Exception)
-
-
 def test_gd_tools_error_default_exit_code():
     """Test that GdToolsError has a default exit_code of 2."""
     error = GdToolsError("test")

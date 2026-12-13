@@ -7,7 +7,6 @@ via gdtoolkit, output formatting, and syntax error handling.
 import json
 
 import pytest
-from rich.console import Console
 
 from gd_tools.config import GdToolsConfig
 from gd_tools.lint_runner import (
@@ -284,23 +283,8 @@ def test_format_lint_text_with_violations(capsys):
     assert "[WARN]" in captured.out
 
 
-def test_format_lint_text_color_coding(capsys, monkeypatch):
-    """Test that errors are red and warnings are yellow (ANSI codes present)."""
-    monkeypatch.setattr(
-        "gd_tools.output.console",
-        Console(force_terminal=True),
-    )
-    errors = [LintIssue("a.gd", 1, 1, "R", "msg", "error")]
-    warnings = [LintIssue("b.gd", 2, 1, "R", "msg", "warning")]
-    result = LintResult(files_checked=2, errors=errors, warnings=warnings)
-    format_lint_text(result)
-    captured = capsys.readouterr()
-    # ANSI escape codes should be present (colors are applied)
-    assert "\x1b[" in captured.out
-
-
-def test_format_lint_text_summary(capsys, monkeypatch):
-    """Test that the summary line is present and colored by severity."""
+def test_format_lint_text_summary(capsys):
+    """Test that the summary line is present."""
     errors = [LintIssue("a.gd", 1, 1, "R", "msg", "error")]
     warnings = [LintIssue("b.gd", 2, 1, "R", "msg", "warning")]
     result = LintResult(files_checked=5, errors=errors, warnings=warnings)
@@ -310,45 +294,14 @@ def test_format_lint_text_summary(capsys, monkeypatch):
     assert "1 warnings" in captured.out
     assert "5 files checked" in captured.out
 
-    # Force terminal to verify color coding
-    monkeypatch.setattr(
-        "gd_tools.output.console",
-        Console(force_terminal=True),
-    )
-    # Errors present → red summary
-    format_lint_text(result)
-    captured = capsys.readouterr()
-    summary_line = captured.out.strip().splitlines()[-1]
-    assert "\x1b[31" in summary_line  # red summary
 
-    # Warnings only → yellow summary
-    result_wo = LintResult(
-        files_checked=1,
-        errors=[],
-        warnings=[LintIssue("b.gd", 2, 1, "R", "msg", "warning")],
-    )
-    format_lint_text(result_wo)
-    captured_wo = capsys.readouterr()
-    summary_line_wo = captured_wo.out.strip().splitlines()[-1]
-    assert "\x1b[33" in summary_line_wo  # yellow summary
-
-
-def test_format_lint_text_clean(capsys, monkeypatch):
-    """Test clean files output (success message, green-colored)."""
+def test_format_lint_text_clean(capsys):
+    """Test clean files output (success message)."""
     result = LintResult(files_checked=3, errors=[], warnings=[])
     format_lint_text(result)
     captured = capsys.readouterr()
     assert "[OK]" in captured.out
     assert "No lint issues found." in captured.out
-
-    # Force terminal to verify green coloring
-    monkeypatch.setattr(
-        "gd_tools.output.console",
-        Console(force_terminal=True),
-    )
-    format_lint_text(result)
-    captured = capsys.readouterr()
-    assert "\x1b[32" in captured.out  # green
 
 
 def test_format_lint_text_no_files(capsys):

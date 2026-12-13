@@ -25,6 +25,27 @@ from gd_tools.verbosity import Verbosity, set_verbosity
 pytestmark = pytest.mark.unit
 
 
+def _install_forced_console(monkeypatch):
+    """Install a color-forced console isolated from the runner env.
+
+    Rich honours ``NO_COLOR`` and, on Windows, ``TERM=dumb`` when it
+    constructs a console: both strip ANSI codes even with
+    ``force_terminal=True``. Clearing both variables before the
+    console is built — and passing explicit color options — makes
+    the ANSI assertions below deterministic in any environment.
+    """
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("TERM", raising=False)
+    monkeypatch.setattr(
+        "gd_tools.output.console",
+        Console(
+            force_terminal=True,
+            no_color=False,
+            color_system="standard",
+        ),
+    )
+
+
 # --- print_success ---
 
 
@@ -38,7 +59,7 @@ def test_print_success_contains_ok_marker(capsys):
 
 def test_print_success_green_color(capsys, monkeypatch):
     """print_success() renders in green (ANSI codes present when forced)."""
-    monkeypatch.setattr("gd_tools.output.console", Console(force_terminal=True))
+    _install_forced_console(monkeypatch)
     print_success("All good")
     captured = capsys.readouterr()
     assert "\x1b[32" in captured.out  # green
@@ -57,7 +78,7 @@ def test_print_error_contains_fail_marker(capsys):
 
 def test_print_error_red_color(capsys, monkeypatch):
     """print_error() renders in red (ANSI codes present when forced)."""
-    monkeypatch.setattr("gd_tools.output.console", Console(force_terminal=True))
+    _install_forced_console(monkeypatch)
     print_error("Something broke")
     captured = capsys.readouterr()
     assert "\x1b[31" in captured.out  # red
@@ -75,7 +96,7 @@ def test_print_warning_contains_message(capsys):
 
 def test_print_warning_yellow_color(capsys, monkeypatch):
     """print_warning() renders in yellow (ANSI codes present when forced)."""
-    monkeypatch.setattr("gd_tools.output.console", Console(force_terminal=True))
+    _install_forced_console(monkeypatch)
     print_warning("Heads up")
     captured = capsys.readouterr()
     assert "\x1b[33" in captured.out  # yellow
@@ -93,7 +114,7 @@ def test_print_info_contains_message(capsys):
 
 def test_print_info_cyan_color(capsys, monkeypatch):
     """print_info() renders in cyan (ANSI codes present when forced)."""
-    monkeypatch.setattr("gd_tools.output.console", Console(force_terminal=True))
+    _install_forced_console(monkeypatch)
     print_info("FYI")
     captured = capsys.readouterr()
     assert "\x1b[36" in captured.out  # cyan
@@ -112,7 +133,7 @@ def test_print_summary_contains_counts(capsys):
 
 def test_print_summary_pass_green(capsys, monkeypatch):
     """print_summary() with status='pass' renders in green."""
-    monkeypatch.setattr("gd_tools.output.console", Console(force_terminal=True))
+    _install_forced_console(monkeypatch)
     print_summary("pass", "5 passed", 5)
     captured = capsys.readouterr()
     assert "\x1b[32" in captured.out  # green
@@ -120,7 +141,7 @@ def test_print_summary_pass_green(capsys, monkeypatch):
 
 def test_print_summary_fail_red(capsys, monkeypatch):
     """print_summary() with status='fail' renders in red."""
-    monkeypatch.setattr("gd_tools.output.console", Console(force_terminal=True))
+    _install_forced_console(monkeypatch)
     print_summary("fail", "3 errors", 5)
     captured = capsys.readouterr()
     assert "\x1b[31" in captured.out  # red
@@ -128,7 +149,7 @@ def test_print_summary_fail_red(capsys, monkeypatch):
 
 def test_print_summary_warning_yellow(capsys, monkeypatch):
     """print_summary() with status='warning' renders in yellow."""
-    monkeypatch.setattr("gd_tools.output.console", Console(force_terminal=True))
+    _install_forced_console(monkeypatch)
     print_summary("warning", "2 warnings", 3)
     captured = capsys.readouterr()
     assert "\x1b[33" in captured.out  # yellow

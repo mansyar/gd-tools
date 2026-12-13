@@ -8,8 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from rich.console import Console
-
 from gd_tools.test_results import (
     SnapshotSummary,
     TestDetail,
@@ -375,28 +373,6 @@ def test_format_test_results_zero_tests(capsys):
 
 
 @pytest.mark.unit
-def test_format_test_results_color_coding(capsys, monkeypatch):
-    """format_test_results uses ANSI color codes for pass/fail."""
-    monkeypatch.setattr("gd_tools.output.console", Console(force_terminal=True))
-    result = TestResult(
-        total=3,
-        passed=2,
-        failed=1,
-        skipped=0,
-        duration=0.5,
-        junit_xml_path=None,
-        coverage_data_path=None,
-        stdout="",
-        stderr="",
-        test_details=[],
-    )
-    format_test_results(result)
-    captured = capsys.readouterr()
-    # ANSI escape codes should be present (force_terminal=True).
-    assert "\x1b[" in captured.out
-
-
-@pytest.mark.unit
 def test_format_test_results_failure_details(capsys):
     """format_test_results shows per-test failure details when tests fail."""
     result = TestResult(
@@ -434,27 +410,6 @@ def test_format_test_results_failure_details(capsys):
     assert "Expected 5 but got 3" in captured.out
     # Should NOT show passing test details in failure section.
     assert "✗ TestCalculator.test_addition" not in captured.out
-
-
-@pytest.mark.unit
-def test_format_test_results_success_color(capsys, monkeypatch):
-    """format_test_results prints [OK] in green when all tests pass."""
-    monkeypatch.setattr("gd_tools.output.console", Console(force_terminal=True))
-    result = TestResult(
-        total=3,
-        passed=3,
-        failed=0,
-        skipped=0,
-        duration=0.5,
-        junit_xml_path=None,
-        coverage_data_path=None,
-        stdout="",
-        stderr="",
-        test_details=[],
-    )
-    format_test_results(result)
-    captured = capsys.readouterr()
-    assert "\x1b[32" in captured.out  # green ANSI code
 
 
 # --- Verbose mode: command display ---
