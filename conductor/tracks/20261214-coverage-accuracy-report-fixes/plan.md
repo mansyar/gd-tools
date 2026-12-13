@@ -14,19 +14,16 @@
 - **Covers:** FR-1, FR-2, AC-1, AC-2
 - **Touches:** `src/gd_tools/addons/gd-tools-test/gd_tools_native_coverage.gd`, `src/gd_tools/addons/gd-tools-coverage/coverage.gd`, `tests/fixtures/gdscript/test_coverage_instrumentation.gd`, `tests/e2e/test_boolop_coverage_e2e.py`, `tests/integration/test_coverage_playtest.py`
 - **Verification:** `pwsh -c "ruff check src/ tests/ && black --check src/ tests/ && $env:CI='true'; pytest tests/unit -q"` (plus Godot E2E/playtest coverage suites when `godot` is available)
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P1.T1: Move if_true and loop_body injection after headers in both collectors** — covers: FR-1
-- [ ] **P1.T2: Add _find_header_end multiline header helper to playtest coverage.gd** — covers: FR-1
-- [ ] **P1.T3: Fix chained boolop _short arm derivation to chain prev_arm -> right_k in both collectors** — covers: FR-2
-- [ ] **P1.T4: Update GDScript instrumentation tests, boolop chained E2E tests, and add unentered if/loop regression tests** — covers: FR-1, FR-2, AC-1, AC-2
+- [x] **P1.T1: Move if_true and loop_body injection after headers in both collectors** — covers: FR-1
+- [x] **P1.T2: Add _find_header_end multiline header helper to playtest coverage.gd** — covers: FR-1
+- [x] **P1.T3: Fix chained boolop _short arm derivation to chain prev_arm -> right_k in both collectors** — covers: FR-2
+- [x] **P1.T4: Update GDScript instrumentation tests, boolop chained E2E tests, and add unentered if/loop regression tests** — covers: FR-1, FR-2, AC-1, AC-2
 
-<!--
-The primary appends after acceptance:
 **Result:** verified
-**Checkpoint:** <short-sha>
+**Checkpoint:** deeda850
 **Evidence:** conductor/tracks/20261214-coverage-accuracy-report-fixes/verification/phase-1.md
--->
 
 ## Phase 2: Plan Generator — Exclude Boolop Sites from Branches & Bump Schema Version
 
