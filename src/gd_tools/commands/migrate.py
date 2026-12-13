@@ -41,8 +41,8 @@ def migrate(path, apply, config_only):
     docs/gut-migration.md.
     """
     ctx = click.get_current_context()
-    project_root = Path(path) if path is not None else find_project_root()
     try:
+        project_root = Path(path) if path is not None else find_project_root()
         config = load_config(project_root)
         suites = discover_native_suites(
             project_root,

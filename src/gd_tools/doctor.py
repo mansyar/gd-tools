@@ -17,6 +17,7 @@ else:  # pragma: no cover
     import tomli as tomllib
 
 from packaging.version import parse as parse_version
+from pydantic import ValidationError
 from rich.table import Table
 
 from . import __version__
@@ -59,7 +60,7 @@ class DoctorResult:
 
     Attributes:
         checks: List of individual check results.
-        all_passed: True if every check passed.
+        all_passed: True if every critical check passed.
     """
 
     checks: list[CheckResult]
@@ -434,14 +435,14 @@ def check_editor_plugin(project_root: Path) -> CheckResult:
 
 
 def check_gd_tools_toml(project_root: Path) -> CheckResult:
-    """Check that gd-tools.toml exists and is parseable TOML.
+    """Check that gd-tools.toml exists and validates against the schema.
 
     Args:
         project_root: Path to the Godot project root.
 
     Returns:
         CheckResult indicating whether gd-tools.toml exists and
-        is valid TOML.
+        is valid TOML that satisfies ``GdToolsConfig``.
     """
     toml_path = project_root / "gd-tools.toml"
     if not toml_path.exists():
@@ -454,13 +455,26 @@ def check_gd_tools_toml(project_root: Path) -> CheckResult:
         )
     try:
         with open(toml_path, "rb") as f:
-            tomllib.load(f)
+            data = tomllib.load(f)
     except tomllib.TOMLDecodeError as exc:
         return CheckResult(
             name="gd-tools.toml",
             passed=False,
             message=f"gd-tools.toml is invalid TOML: {exc}",
             fix_hint="Fix the TOML syntax in gd-tools.toml or run `gd-tools init`.",
+            severity="critical",
+        )
+    try:
+        GdToolsConfig.model_validate(data)
+    except ValidationError as exc:
+        return CheckResult(
+            name="gd-tools.toml",
+            passed=False,
+            message=f"gd-tools.toml is invalid: {exc}",
+            fix_hint=(
+                "Fix the values in gd-tools.toml or run `gd-tools init` "
+                "to regenerate it."
+            ),
             severity="critical",
         )
     return CheckResult(
@@ -496,7 +510,7 @@ def check_autoload(
             ),
             required,
         )
-    content = project_godot.read_text()
+    content = project_godot.read_text(encoding="utf-8")
     in_autoload = False
     for line in content.splitlines():
         stripped = line.strip()
@@ -586,7 +600,7 @@ def run_doctor() -> DoctorResult:
                 )
             )
 
-    all_passed = all(c.passed for c in checks)
+    all_passed = all(c.passed or c.severity != "critical" for c in checks)
     return DoctorResult(checks=checks, all_passed=all_passed)
 
 

@@ -59,6 +59,17 @@ class TestRenderMigrationReport:
         assert "[FAIL] res://test/legacy_test.gd (3 tests)" in rendered
         assert "[FAIL] res://test/legacy_test.gd (3 tests, " not in rendered
 
+    def test_alias_section_rendered_once_for_multi_unsupported_suite(self):
+        """Aliases render once per suite, not once per unsupported hit."""
+
+        report = MigrationReport(suites=(_dirty_suite(),))
+        rendered = render_migration_report(report)
+
+        assert rendered.count("Legacy aliases") == 1
+        assert rendered.count("line 7: assert_in") == 1
+        assert "line 4: double" in rendered
+        assert "line 5: stub" in rendered
+
     def test_clean_suite_aliases_are_still_reported(self):
         """Alias-only clean suites still get the rename-later guidance."""
 

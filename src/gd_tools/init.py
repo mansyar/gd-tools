@@ -380,7 +380,7 @@ def generate_lint_format_rcs(project_root: Path, config: GdToolsConfig) -> None:
             "regenerate.[/yellow]"
         )
 
-    # gdformatrc — one exclude per line (via shared helper)
+    # gdformatrc — YAML mapping compatible with bare gdformat (via shared helper)
     expected_format = gdformatrc_content(config)
     format_file = project_root / "gdformatrc"
     if not format_file.exists():

@@ -60,11 +60,11 @@ def _render_suite(console: Console, suite: SuiteReport) -> None:
     )
     for hit in suite.unsupported:
         console.print(f"      line {hit.line}: {hit.name}")
-        if suite.aliases:
-            console.print("    Legacy aliases (rename during migration):")
-            for hit in suite.aliases:
-                console.print(f"      line {hit.line}: {hit.name}")
-        console.print()
+    if suite.aliases:
+        console.print("    Legacy aliases (rename during migration):")
+        for hit in suite.aliases:
+            console.print(f"      line {hit.line}: {hit.name}")
+    console.print()
 
 
 def _render_config(

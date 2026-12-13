@@ -10,11 +10,16 @@ import time
 from dataclasses import dataclass, field
 
 import click
-from gdtoolkit.formatter import format_code
+from gdtoolkit.formatter import check_formatting_safety, format_code
+from gdtoolkit.formatter.exceptions import (
+    CommentPersistenceViolation,
+    FormattingStabilityViolation,
+    TreeInvariantViolation,
+)
 from lark.exceptions import LarkError
 
 from gd_tools import output
-from gd_tools.config import GdToolsConfig
+from gd_tools.config import ConfigError, GdToolsConfig, find_project_root
 from gd_tools.errors import FormatError
 from gd_tools.file_discovery import discover_gd_files
 
@@ -32,8 +37,8 @@ class FormatResult:
             and --diff modes.
         files_needing_format_paths: List of file paths that need
             formatting. Only populated in --check mode.
-        files_skipped: Number of files skipped due to I/O or
-            syntax errors.
+        files_skipped: Number of files skipped due to I/O, syntax, or
+            formatting safety errors.
         diffs: List of unified diff strings for files that differ.
             Only populated in --diff mode.
     """
@@ -57,7 +62,8 @@ def run_format(
     Args:
         config: Project configuration with format excludes.
         paths: Root directories to search for .gd files. Defaults to
-            ``["."]``.
+            the resolved project root (``find_project_root()``),
+            falling back to ``["."]`` outside a Godot project.
         check: If True, report files needing format without modifying.
         diff: If True, show unified diffs without modifying.
 
@@ -68,7 +74,10 @@ def run_format(
         FormatError: If both check and diff are True (mutually exclusive).
     """
     if not paths:
-        paths = ["."]
+        try:
+            paths = [str(find_project_root())]
+        except ConfigError:
+            paths = ["."]
 
     if check and diff:
         raise FormatError(
@@ -105,6 +114,11 @@ def run_format(
             )
 
             if formatted_code != original_code:
+                check_formatting_safety(
+                    original_code,
+                    formatted_code,
+                    max_line_length=config.format.max_line_length,
+                )
                 if check:
                     files_needing_format += 1
                     files_needing_format_paths.append(file_path)
@@ -124,6 +138,16 @@ def run_format(
                     files_formatted += 1
         except LarkError as e:
             # Syntax error: report file path and description, then skip
+            click.echo(f"Warning: Skipping {file_path}: {e}", err=True)
+            files_skipped += 1
+            continue
+        except (
+            TreeInvariantViolation,
+            FormattingStabilityViolation,
+            CommentPersistenceViolation,
+        ) as e:
+            # Safety violation: never write a format gdtoolkit cannot
+            # prove safe; report and skip, leaving the file untouched.
             click.echo(f"Warning: Skipping {file_path}: {e}", err=True)
             files_skipped += 1
             continue

@@ -5,11 +5,18 @@ Covers FormatResult dataclass, run_format function with all modes
 and no-files-found edge case.
 """
 
+from unittest.mock import patch
+
+import pytest
+from gdtoolkit.formatter.exceptions import (
+    CommentPersistenceViolation,
+    FormattingStabilityViolation,
+    TreeInvariantViolation,
+)
+
 from gd_tools.config import GdToolsConfig
 from gd_tools.errors import FormatError
 from gd_tools.format_runner import FormatResult, run_format
-
-import pytest
 
 pytestmark = pytest.mark.unit
 
@@ -385,3 +392,143 @@ def test_run_format_default_mode_no_timing_shown(tmp_path, capsys):
 
     captured = capsys.readouterr()
     assert "Elapsed:" not in captured.out
+
+
+# --- Default path resolution (FR-4) ---
+
+
+def test_run_format_default_paths_uses_project_root(tmp_path, monkeypatch):
+    """Empty paths discover from the project root, not the cwd."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "project.godot").write_text("", encoding="utf-8")
+    (project / "player.gd").write_text("extends Node\n", encoding="utf-8")
+    subdir = project / "scripts"
+    subdir.mkdir()
+    monkeypatch.chdir(subdir)
+    config = GdToolsConfig()
+    result = run_format(config, [])
+    assert result.files_checked == 1
+
+
+def test_run_format_default_paths_falls_back_to_cwd_outside_project(
+    tmp_path, monkeypatch
+):
+    """Outside a Godot project, empty paths fall back to '.'."""
+    (tmp_path / "player.gd").write_text("extends Node\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    config = GdToolsConfig()
+    result = run_format(config, [])
+    assert result.files_checked == 1
+
+
+def test_run_format_single_file_path(tmp_path):
+    """A single .gd file path is formatted (single-file discovery)."""
+    target = tmp_path / "player.gd"
+    target.write_text("extends Node\n", encoding="utf-8")
+    config = GdToolsConfig()
+    result = run_format(config, [str(target)])
+    assert result.files_checked == 1
+
+
+# --- Formatting safety checks and error skipping (FR-6) ---
+
+
+_SAFETY_VIOLATIONS = [
+    TreeInvariantViolation(diff="tree changed"),
+    FormattingStabilityViolation(diff="unstable"),
+    CommentPersistenceViolation(missing_comment="# hi"),
+]
+_MODES = [{}, {"check": True}, {"diff": True}]
+
+
+@pytest.mark.parametrize("mode_kwargs", _MODES)
+@pytest.mark.parametrize("violation", _SAFETY_VIOLATIONS)
+def test_run_format_safety_violation_skips_file(
+    tmp_path, capsys, mode_kwargs, violation
+):
+    """A gdtoolkit safety violation skips the file, leaving it untouched."""
+    original = "extends Node\nfunc _ready():\n    pass\n"
+    formatted = "extends Node\n\nfunc _ready():\n\tpass\n"
+    target = tmp_path / "player.gd"
+    target.write_text(original, encoding="utf-8")
+    config = GdToolsConfig()
+
+    with (
+        patch(
+            "gd_tools.format_runner.format_code", return_value=formatted
+        ) as mock_format,
+        patch(
+            "gd_tools.format_runner.check_formatting_safety",
+            side_effect=violation,
+        ) as mock_safety,
+    ):
+        result = run_format(config, [str(tmp_path)], **mode_kwargs)
+
+    assert result.files_skipped == 1
+    assert result.files_checked == 0
+    assert result.files_formatted == 0
+    assert result.files_needing_format == 0
+    assert result.diffs == []
+    assert target.read_text(encoding="utf-8") == original
+    mock_format.assert_called_once()
+    mock_safety.assert_called_once_with(
+        original,
+        formatted,
+        max_line_length=config.format.max_line_length,
+    )
+    captured = capsys.readouterr()
+    assert "player.gd" in captured.err
+    assert "Warning" in captured.err
+    assert type(violation).__name__ in captured.err
+
+
+def test_run_format_safety_check_not_called_when_unchanged(tmp_path):
+    """Safety check is skipped when formatted output equals the input."""
+    original = "extends Node\n"
+    (tmp_path / "player.gd").write_text(original, encoding="utf-8")
+    config = GdToolsConfig()
+
+    with (
+        patch("gd_tools.format_runner.format_code", return_value=original),
+        patch("gd_tools.format_runner.check_formatting_safety") as mock_safety,
+    ):
+        result = run_format(config, [str(tmp_path)])
+
+    mock_safety.assert_not_called()
+    assert result.files_checked == 1
+    assert result.files_skipped == 0
+
+
+@pytest.mark.parametrize("mode_kwargs", _MODES)
+def test_run_format_undecodable_file_skipped(tmp_path, capsys, mode_kwargs):
+    """A non-UTF-8 .gd file is skipped with a stderr warning, untouched."""
+    raw = b"\xff\xfe not utf-8 \x80"
+    target = tmp_path / "undecodable.gd"
+    target.write_bytes(raw)
+    config = GdToolsConfig()
+
+    result = run_format(config, [str(tmp_path)], **mode_kwargs)
+
+    assert result.files_skipped == 1
+    assert result.files_checked == 0
+    assert target.read_bytes() == raw
+    captured = capsys.readouterr()
+    assert "undecodable.gd" in captured.err
+    assert "Warning" in captured.err
+
+
+def test_run_format_syntax_error_in_diff_mode(tmp_path, capsys):
+    """A syntax-error file is skipped in --diff mode (no diff emitted)."""
+    (tmp_path / "broken.gd").write_text(
+        "extends Node\nfunc ():\n    pass\n", encoding="utf-8"
+    )
+    config = GdToolsConfig()
+
+    result = run_format(config, [str(tmp_path)], diff=True)
+
+    assert result.files_skipped == 1
+    assert result.files_checked == 0
+    assert result.diffs == []
+    captured = capsys.readouterr()
+    assert "broken.gd" in captured.err

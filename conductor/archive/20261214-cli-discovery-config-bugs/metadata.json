@@ -1,0 +1,31 @@
+{
+  "id": "20261214-cli-discovery-config-bugs",
+  "title": "Fix critical CLI, file discovery, and config-generation bugs",
+  "type": "bug",
+  "status": "complete",
+  "priority": "high",
+  "depends_on": [],
+  "created_at": "2026-12-14T01:05:00+11:00",
+  "updated_at": "2026-12-14T01:45:30+11:00",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "fix/20261214-cli-discovery-config-bugs",
+  "base_branch": "main",
+  "base_sha": "9b5b1266e5c8f599acf0494c53d9bba95eba63e8",
+  "progress": {
+    "phases_total": 3,
+    "phases_verified": 3,
+    "tasks_total": 24,
+    "tasks_done": 24
+  },
+  "last_checkpoint": "7ebbbe6",
+  "review_verdict": "PASS",
+  "review_rounds": 1,
+  "doc_sync": "none",
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/57",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-14T01:45:30+11:00",
+  "archive_path": "conductor/archive/20261214-cli-discovery-config-bugs"
+}

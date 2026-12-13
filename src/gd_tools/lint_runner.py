@@ -156,7 +156,9 @@ def run_lint(
 
     Args:
         config: Project configuration with lint excludes.
-        paths: Root directories to lint. Defaults to ``["."]``.
+        paths: Root directories to lint. Defaults to the resolved
+            project root (``find_project_root()``), falling back to
+            ``["."]`` outside a Godot project.
         report_format: Output format hint (unused here; formatting
             is handled by :func:`format_lint_text` /
             :func:`format_lint_json`).
@@ -170,7 +172,10 @@ def run_lint(
         :class:`LintResult` with file count and issue lists.
     """
     if not paths:
-        paths = ["."]
+        try:
+            paths = [str(find_project_root())]
+        except ConfigError:
+            paths = ["."]
 
     if lint_config_path is not None:
         lint_config = load_gdlint_config(config_path=lint_config_path)
@@ -192,7 +197,7 @@ def run_lint(
     warnings: list[LintIssue] = []
     files_skipped = 0
 
-    console = Console()
+    console = Console(stderr=True, soft_wrap=True)
 
     start_time = time.perf_counter()
     for file_path in gd_files:
@@ -201,7 +206,7 @@ def run_lint(
                 code = f.read()
         except (OSError, UnicodeDecodeError) as e:
             console.print(
-                f"[yellow]Warning: Skipping {file_path}: {e}[/yellow]"
+                Text(f"Warning: Skipping {file_path}: {e}", style="yellow")
             )
             files_skipped += 1
             continue

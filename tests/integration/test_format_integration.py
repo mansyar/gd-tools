@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml
 from click.testing import CliRunner
 
 from gd_tools.cli import cli
@@ -176,7 +177,8 @@ def test_format_syntax_error_skipped(tmp_path):
     ):
         result = runner.invoke(cli, ["format", str(tmp_path)])
 
-    assert result.exit_code == 0
+    # A skipped (syntax-error) file fails the run with exit 1 (FR-6).
+    assert result.exit_code == 1
     # 1 file checked (1 skipped), 1 formatted
     assert "Formatted 1 of 1 file(s)" in result.output
     # Syntax error reported with file path
@@ -216,10 +218,9 @@ def test_gdformatrc_generated_matches_config_excludes(tmp_path):
     assert rc_file.is_file()
 
     content = rc_file.read_text(encoding="utf-8")
-    excludes_in_file = [
-        line for line in content.strip().split("\n") if line.strip()
-    ]
-    assert excludes_in_file == list(DEFAULT_EXCLUDES)
+    parsed = yaml.load(content, Loader=yaml.Loader)
+    assert parsed["excluded_directories"] == set(DEFAULT_EXCLUDES)
+    assert parsed["line_length"] == config.format.max_line_length
 
 
 def test_format_respects_same_excludes_as_gdformatrc(tmp_path):

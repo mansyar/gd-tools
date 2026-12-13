@@ -500,14 +500,14 @@ def test_generate_gdlintrc_custom_excludes_yaml(tmp_path):
 
 
 def test_generate_gdformatrc_creates_file(tmp_path):
-    """Test generate_gdformatrc creates file with exclude entries."""
+    """Test generate_gdformatrc creates a YAML file with exclude entries."""
     config = GdToolsConfig()
     generate_gdformatrc(config, project_root=tmp_path)
     rc_file = tmp_path / "gdformatrc"
     assert rc_file.is_file()
-    content = rc_file.read_text()
-    for exclude in DEFAULT_EXCLUDES:
-        assert exclude in content
+    parsed = yaml.load(rc_file.read_text(), Loader=yaml.Loader)
+    assert parsed["excluded_directories"] == set(DEFAULT_EXCLUDES)
+    assert parsed["line_length"] == 100
 
 
 def test_generate_gdformatrc_overwrites_existing(tmp_path):
@@ -528,9 +528,44 @@ def test_generate_gdformatrc_custom_excludes(tmp_path):
     config = GdToolsConfig(format=FormatConfig(exclude=custom_excludes))
     generate_gdformatrc(config, project_root=tmp_path)
     content = (tmp_path / "gdformatrc").read_text()
-    for exclude in custom_excludes:
-        assert exclude in content
-    assert "addons" not in content
+    parsed = yaml.load(content, Loader=yaml.Loader)
+    assert parsed["excluded_directories"] == set(custom_excludes)
+    assert "addons" not in parsed["excluded_directories"]
+
+
+def test_generate_gdformatrc_line_length_follows_config(tmp_path):
+    """Test generate_gdformatrc emits ``line_length`` from format config."""
+    config = GdToolsConfig(
+        format=FormatConfig(exclude=["fmt_dir"], max_line_length=120)
+    )
+    generate_gdformatrc(config, project_root=tmp_path)
+    parsed = yaml.load(
+        (tmp_path / "gdformatrc").read_text(), Loader=yaml.Loader
+    )
+    assert parsed["line_length"] == 120
+    assert set(parsed.keys()) == {"excluded_directories", "line_length"}
+
+
+def test_generate_gdformatrc_empty_excludes(tmp_path):
+    """Test generate_gdformatrc with no excludes emits an empty YAML set."""
+    config = GdToolsConfig(format=FormatConfig(exclude=[]))
+    generate_gdformatrc(config, project_root=tmp_path)
+    parsed = yaml.load(
+        (tmp_path / "gdformatrc").read_text(), Loader=yaml.Loader
+    )
+    assert parsed["excluded_directories"] == set()
+    assert parsed["line_length"] == 100
+
+
+def test_generate_gdformatrc_loadable_by_bare_gdformat(tmp_path):
+    """Test the generated file loads via gdtoolkit's bare-gdformat loader."""
+    from gdtoolkit.formatter.__main__ import _load_config_file_or_default
+
+    config = GdToolsConfig()
+    generate_gdformatrc(config, project_root=tmp_path)
+    loaded = _load_config_file_or_default(str(tmp_path / "gdformatrc"))
+    assert loaded["excluded_directories"] == set(DEFAULT_EXCLUDES)
+    assert loaded["line_length"] == 100
 
 
 # --- Path Validation ---

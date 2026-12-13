@@ -350,7 +350,7 @@ gd-tools doctor
 | 4 | Legacy GUT | warning | Informational advisory: detects `addons/gut`, `.gutconfig.json`, and `extends GutTest` suites. Always passes; when artifacts are found they are reported as migration advice pointing at `gd-tools migrate`. |
 | 5 | Coverage Addon | warning | All `gd-tools-coverage` addon files are present and not stale. |
 | 6 | Editor Plugin | warning | The editor plugin is deployed (enable it in Godot's Project Settings → Plugins). |
-| 7 | gd-tools.toml | critical | `gd-tools.toml` exists and is valid TOML. |
+| 7 | gd-tools.toml | critical | `gd-tools.toml` exists, is valid TOML, and satisfies the `GdToolsConfig` schema. |
 | 8 | GD Toolkit | critical | `gdlint` and `gdformat` CLI tools are installed. |
 | 9 | Autoload | warning | `_GDTCoverage` is legacy; native coverage does not use an autoload. |
 
@@ -365,8 +365,8 @@ symbol.
 
 | Code | Condition |
 |---|---|
-| 0 | All checks passed. |
-| 1 | One or more checks failed. |
+| 0 | All critical checks passed (warning-severity checks may still warn). |
+| 1 | One or more critical checks failed. |
 
 ### 3.4 gd-tools test
 
@@ -1003,7 +1003,7 @@ gd-tools lint [PATHS]... [OPTIONS]
 
 | Argument | Required | Default | Description |
 |---|---|---|---|
-| `paths` | no | `.` | One or more files or directories to lint. Files are deduplicated across paths. |
+| `paths` | no | project root (or `.` outside a project) | One or more files or directories to lint. Files are deduplicated across paths. |
 
 **Flags:**
 
@@ -1078,7 +1078,7 @@ gd-tools format [PATHS]... [OPTIONS]
 
 | Argument | Required | Default | Description |
 |---|---|---|---|
-| `paths` | no | `.` | One or more files or directories to format. Files are deduplicated across paths. |
+| `paths` | no | project root (or `.` outside a project) | One or more files or directories to format. Files are deduplicated across paths. |
 
 **Flags:**
 
@@ -1123,7 +1123,7 @@ text preceding the diff output.
 | Code | Condition |
 |---|---|
 | 0 | All files are correctly formatted (with `--check`), or formatting completed successfully. |
-| 1 | One or more files need formatting (with `--check`). |
+| 1 | One or more files need formatting (with `--check`), or one or more files could not be parsed, failed safety checks, or could not be read. |
 | 2 | Configuration or environment error, or `--check` and `--diff` used together. |
 
 ### 3.7 gd-tools coverage

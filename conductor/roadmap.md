@@ -16,7 +16,6 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-1 | Fix critical CLI, file discovery, and config-generation bugs | bug | high | — | — | user |
 | RM-2 | Fix critical native test runtime, orchestrator, and cache bugs | bug | high | — | — | user |
 | RM-3 | Fix coverage line/branch accuracy, JSON clobbering, and LCOV/Cobertura compliance | bug | high | — | — | user |
 | RM-4 | Unify GDScript coverage collectors and fix playtest/addon parity | refactor | high | RM-3 | — | user |

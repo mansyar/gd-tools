@@ -390,11 +390,10 @@ def generate_gdformatrc(
     config: GdToolsConfig,
     project_root: Path,
 ) -> None:
-    """Generate a gdformatrc file from the format exclude list.
+    """Generate a gdformatrc file from the format configuration.
 
-    Writes one exclude path per line to ``gdformatrc`` in
-    the project root. Overwrites the file if it already
-    exists.
+    Writes bare-``gdformat``-compatible YAML to ``gdformatrc`` in
+    the project root. Overwrites the file if it already exists.
 
     Args:
         config: The configuration to read excludes from.
@@ -407,13 +406,25 @@ def generate_gdformatrc(
 def gdformatrc_content(config: GdToolsConfig) -> str:
     """Return the expected gdformatrc file content for a config.
 
+    Bare ``gdformat`` loads ``gdformatrc`` as YAML, so the content is
+    a YAML mapping with ``excluded_directories`` (a ``!!set``, matching
+    the ``gdlintrc`` format) and ``line_length`` taken from
+    ``config.format.max_line_length``. Other gdtoolkit options
+    (``use_spaces``, ``safety_checks``) have no gd-tools counterpart
+    and are omitted.
+
     Args:
         config: The configuration to read excludes from.
 
     Returns:
-        One exclude path per line, newline-terminated.
+        YAML string with the ``excluded_directories`` set and
+        ``line_length``, newline-terminated.
     """
-    return "\n".join(config.format.exclude) + "\n"
+    data = {
+        "excluded_directories": set(config.format.exclude),
+        "line_length": config.format.max_line_length,
+    }
+    return yaml.dump(data, default_flow_style=False, sort_keys=True)
 
 
 # --- Path Validation ---

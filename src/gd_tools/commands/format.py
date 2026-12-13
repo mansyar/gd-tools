@@ -29,9 +29,14 @@ def format(paths, check, diff):
     result = run_format(config, list(paths), check=check, diff=diff)
 
     ctx = click.get_current_context()
-    if result.files_checked == 0:
+    has_skipped = result.files_skipped > 0
+    if result.files_checked == 0 and not has_skipped:
         output.print_info("No .gd files found.")
         ctx.exit(0)
+    if result.files_checked == 0:
+        # Every discovered file was skipped; the runner already warned
+        # on stderr. Never misreport this as "No .gd files found."
+        ctx.exit(1)
 
     if check:
         if result.files_needing_format > 0:
@@ -47,7 +52,7 @@ def format(paths, check, diff):
             output.print_success(
                 f"All {result.files_checked} file(s) are formatted."
             )
-            ctx.exit(0)
+            ctx.exit(1 if has_skipped else 0)
     elif diff:
         if result.diffs:
             for diff_str in result.diffs:
@@ -57,7 +62,7 @@ def format(paths, check, diff):
             output.print_success(
                 f"All {result.files_checked} file(s) already formatted."
             )
-        ctx.exit(0)
+        ctx.exit(1 if has_skipped else 0)
     else:
         if result.files_formatted > 0:
             output.print_summary(
@@ -70,4 +75,4 @@ def format(paths, check, diff):
             output.print_success(
                 f"All {result.files_checked} file(s) already formatted."
             )
-        ctx.exit(0)
+        ctx.exit(1 if has_skipped else 0)
