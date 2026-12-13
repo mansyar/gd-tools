@@ -371,7 +371,7 @@ func _resolve_use_parameters(
 func _resolve_test_use_parameters(
 	suite_path: String, script: Script, arities: Dictionary, test: Dictionary
 ) -> Dictionary:
-	var method_name := str(test.get("name", ""))
+	var method_name: String = _parse_case_selector(str(test.get("name", "")))["method"]
 	var body := _method_body(script.get_source_code(), method_name)
 	var call_result := _extract_call_arguments(body, "use_parameters")
 	if call_result.has(ERROR_KEY):

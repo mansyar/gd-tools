@@ -766,10 +766,10 @@ func _record_test_result(
 	finished_at: String = "",
 	first_failure_message: String = ""
 ) -> void:
-	if status == "failed" or status == "timeout":
-		_run_status = "failed"
-	elif status == "error" and _run_status != "failed":
+	if status == "error":
 		_run_status = "error"
+	elif (status == "failed" or status == "timeout") and _run_status != "error":
+		_run_status = "failed"
 	(
 		_test_results
 		. append(

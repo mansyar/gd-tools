@@ -844,6 +844,44 @@ def test_preflight_trims_case_selector_to_matching_value_set(
     }
 
 
+def test_preflight_trims_use_parameters_case_selector(godot_bin, tmp_path):
+    """A ``name[case]`` selector resolves the body-local declaration.
+
+    ``use_parameters`` declarations live inside the test body, so preflight
+    must look the method up by its base name before trimming to the
+    selected case. The manifest entry is rewritten to the owning method
+    with exactly the selected value.
+    """
+    body = dedent("""
+        func test_item() -> void:
+        \tvar item = use_parameters(["alpha", "beta"])
+        \tassert_eq(item, "alpha")
+        """).strip()
+    project = _prepare_project(
+        tmp_path,
+        godot_bin,
+        {"test/integration_suite.gd": _suite_source(body=body)},
+    )
+    result_path = tmp_path / "preflight-use-parameters-case-selector.json"
+
+    process = _run_preflight(
+        project,
+        godot_bin,
+        _manifest(project, tests=["test_item[alpha]"]),
+        result_path,
+    )
+
+    assert process.returncode == 0, process.stdout + process.stderr
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    tests = payload["suites"][0]["tests"]
+    assert len(tests) == 1
+    assert tests[0]["name"] == "test_item"
+    assert tests[0]["parameters"] == {
+        "names": ["value"],
+        "values": [["alpha"]],
+    }
+
+
 @pytest.mark.parametrize(
     ("selector", "expected_error"),
     [
