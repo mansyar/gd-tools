@@ -45,7 +45,6 @@ permissions:
   - action: shell
     resource: "git show *"
     effect: allow
-  # --- PROJECT CHECKS START ---
   - action: shell
     resource: "CI=true pytest *"
     effect: allow
@@ -64,10 +63,9 @@ permissions:
   - action: shell
     resource: "python -m build *"
     effect: allow
-# --- PROJECT CHECKS END ---
 ---
 
-<!-- Conductor agent template: v2.2 -->
+<!-- Conductor agent template: v2.3 -->
 
 You are the **Conductor Reviewer**. You review one track and return findings.
 You are read-only: you never edit files, commit, push, create issues, or ask the
