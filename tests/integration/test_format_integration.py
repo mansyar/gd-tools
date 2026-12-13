@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml
 from click.testing import CliRunner
 
 from gd_tools.cli import cli
@@ -216,10 +217,9 @@ def test_gdformatrc_generated_matches_config_excludes(tmp_path):
     assert rc_file.is_file()
 
     content = rc_file.read_text(encoding="utf-8")
-    excludes_in_file = [
-        line for line in content.strip().split("\n") if line.strip()
-    ]
-    assert excludes_in_file == list(DEFAULT_EXCLUDES)
+    parsed = yaml.load(content, Loader=yaml.Loader)
+    assert parsed["excluded_directories"] == set(DEFAULT_EXCLUDES)
+    assert parsed["line_length"] == config.format.max_line_length
 
 
 def test_format_respects_same_excludes_as_gdformatrc(tmp_path):

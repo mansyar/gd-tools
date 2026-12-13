@@ -6,8 +6,9 @@ from unittest.mock import patch
 
 
 import pytest
+import yaml
 
-from gd_tools.config import GdToolsConfig
+from gd_tools.config import DEFAULT_EXCLUDES, GdToolsConfig
 from gd_tools.errors import GodotNotFoundError
 from gd_tools.godot import GodotInfo
 from gd_tools.init import (
@@ -508,6 +509,12 @@ def test_generate_rcs_generates_if_missing(tmp_path: Path):
     # Verify content is non-empty
     assert (tmp_path / "gdlintrc").read_text().strip()
     assert (tmp_path / "gdformatrc").read_text().strip()
+    # gdformatrc must be bare-gdformat-compatible YAML
+    parsed = yaml.load(
+        (tmp_path / "gdformatrc").read_text(), Loader=yaml.Loader
+    )
+    assert parsed["excluded_directories"] == set(DEFAULT_EXCLUDES)
+    assert parsed["line_length"] == config.format.max_line_length
 
 
 def test_generate_rcs_warns_if_differs(tmp_path: Path):

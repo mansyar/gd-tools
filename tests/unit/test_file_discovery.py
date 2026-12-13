@@ -126,6 +126,143 @@ def test_discover_gd_files_exclude_by_path_prefix(tmp_path):
     assert "autoload.gd" not in files  # scripts/autoload IS excluded
 
 
+def test_discover_single_gd_file_non_excluded(tmp_path):
+    """A single non-excluded .gd file is returned as-is."""
+    file = tmp_path / "player.gd"
+    file.write_text("extends Node\n")
+
+    result = discover_gd_files(str(file), excludes=[])
+
+    assert result == [str(file)]
+
+
+def test_discover_single_gd_file_uppercase_extension(tmp_path):
+    """A single .GD file (uppercase extension) is discovered."""
+    file = tmp_path / "player.GD"
+    file.write_text("extends Node\n")
+
+    result = discover_gd_files(str(file), excludes=[])
+
+    assert result == [str(file)]
+
+
+def test_discover_single_gd_file_bare_dir_excluded(tmp_path):
+    """A single .gd file under a bare-name excluded directory is skipped."""
+    addons = tmp_path / "addons" / "foo"
+    addons.mkdir(parents=True)
+    file = addons / "bar.gd"
+    file.write_text("extends Node\n")
+
+    result = discover_gd_files(str(file), excludes=["addons"])
+
+    assert result == []
+
+
+def test_discover_single_gd_file_bare_dir_excluded_at_depth(tmp_path):
+    """A bare exclude matches a parent directory component at any depth."""
+    nested = tmp_path / "src" / "addons" / "plugin.gd"
+    nested.parent.mkdir(parents=True)
+    nested.write_text("extends Node\n")
+
+    result = discover_gd_files(str(nested), excludes=["addons"])
+
+    assert result == []
+
+
+def test_discover_single_gd_file_default_excludes(tmp_path):
+    """A single .gd file under a default-excluded dir is skipped (None)."""
+    addons = tmp_path / "addons"
+    addons.mkdir()
+    file = addons / "plugin.gd"
+    file.write_text("extends Node\n")
+
+    result = discover_gd_files(str(file))
+
+    assert result == []
+
+
+def test_discover_single_gd_file_path_prefix_excluded_relative(
+    tmp_path, monkeypatch
+):
+    """A relative single file under a path-prefix exclude is skipped."""
+    generated = tmp_path / "scripts" / "generated"
+    generated.mkdir(parents=True)
+    (generated / "gen.gd").write_text("extends Node\n")
+    monkeypatch.chdir(tmp_path)
+
+    result = discover_gd_files(
+        "scripts/generated/gen.gd", excludes=["scripts/generated"]
+    )
+
+    assert result == []
+
+
+def test_discover_single_gd_file_path_prefix_excluded_absolute(tmp_path):
+    """An absolute single file under a path-prefix exclude is skipped."""
+    generated = tmp_path / "scripts" / "generated"
+    generated.mkdir(parents=True)
+    file = generated / "gen.gd"
+    file.write_text("extends Node\n")
+
+    result = discover_gd_files(str(file), excludes=["scripts/generated"])
+
+    assert result == []
+
+
+def test_discover_single_gd_file_path_prefix_backslash_exclude(tmp_path):
+    """Backslash path-prefix excludes match single files on any platform."""
+    generated = tmp_path / "scripts" / "generated"
+    generated.mkdir(parents=True)
+    file = generated / "gen.gd"
+    file.write_text("extends Node\n")
+
+    result = discover_gd_files(str(file), excludes=["scripts\\generated"])
+
+    assert result == []
+
+
+def test_discover_single_gd_file_relative_bare_excluded(tmp_path, monkeypatch):
+    """A relative single file under a bare excluded dir is skipped."""
+    addons = tmp_path / "addons" / "foo"
+    addons.mkdir(parents=True)
+    (addons / "bar.gd").write_text("extends Node\n")
+    monkeypatch.chdir(tmp_path)
+
+    result = discover_gd_files("addons/foo/bar.gd", excludes=["addons"])
+
+    assert result == []
+
+
+def test_discover_single_gd_file_forward_slash_path(tmp_path):
+    """A single file addressed with forward slashes is discovered."""
+    subdir = tmp_path / "scripts"
+    subdir.mkdir()
+    file = subdir / "main.gd"
+    file.write_text("extends Node\n")
+    slash_path = str(tmp_path).replace("\\", "/") + "/scripts/main.gd"
+
+    result = discover_gd_files(slash_path, excludes=[])
+
+    assert result == [slash_path]
+
+
+def test_discover_single_non_gd_file_returns_empty(tmp_path):
+    """A single non-.gd file returns an empty list."""
+    file = tmp_path / "readme.txt"
+    file.write_text("hello\n")
+
+    result = discover_gd_files(str(file), excludes=[])
+
+    assert result == []
+
+
+def test_discover_single_nonexistent_path_returns_empty(tmp_path):
+    """A nonexistent .gd path returns an empty list."""
+    result = discover_gd_files(str(tmp_path / "missing.gd"), excludes=[])
+
+    assert result == []
+
+
 def test_discover_gd_files_exclude_path_prefix_cross_platform(tmp_path):
     """Test that `/` and `\\` separators normalize equivalently."""
     (tmp_path / "scripts").mkdir()
