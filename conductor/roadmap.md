@@ -1,6 +1,6 @@
 # Conductor Roadmap
 
-<!-- next-rm-id: 21 -->
+<!-- next-rm-id: 24 -->
 
 > Planned and future work. The roadmap stores **intent** — ordering, priority,
 > and dependencies — not live state. `conductor-status` joins every entry whose
@@ -29,11 +29,13 @@
 | RM-9 | Add unified check command, doctor --fix, addons update, and JSON/SARIF parity | feature | high | RM-1 | — | user |
 | RM-10 | Implement true hash-first incremental plan cache and parallel/cached lint & format | feature | high | RM-3 | — | user |
 | RM-11 | Upgrade assertions, Doubler, and snapshot serializer for Godot types & CI check mode | feature | high | RM-2 | — | user |
+| RM-21 | Add universal --json CLI envelope, strict stdout/stderr hygiene, and compact agent failure & uncovered-coverage output | feature | high | RM-3 | — | user |
 | RM-12 | Build GDScript/scene dependency graph for --changed and interactive --watch v2 | feature | medium | RM-2 | — | user |
 | RM-13 | Upgrade HTML coverage report with full source context and multi-format output | feature | medium | RM-3 | — | user |
 | RM-14 | Upgrade Godot Editor Plugin with test tree, click-to-jump, and lint/format actions | feature | medium | RM-5 | — | user |
 | RM-15 | Publish reusable cached GitHub Action (setup-gd-tools) | feature | medium | RM-7 | — | user |
 | RM-20 | Isolate tests/integration/test_coverage_playtest_cli.py from TERM=dumb Rich width clamping | bug | medium | 20261214-prune-unnecessary-unit-tests | — | implement:20261214-prune-unnecessary-unit-tests |
+| RM-22 | Add agent onboarding scaffolding (AGENTS.md snippet and bundled gd-tools skill) in gd-tools init | feature | medium | RM-21 | — | user |
 
 ## Later
 
@@ -43,6 +45,7 @@
 | RM-17 | Add scene/input simulation helpers, custom test base classes, and flexible parameterization | feature | medium | RM-8 | — | user |
 | RM-18 | Add working-tree patch coverage, shift-aware diffs, playtest merge, and hotspots/badges | feature | low | RM-3 | — | user |
 | RM-19 | Add managed Godot binary installer (gd-tools godot install) | feature | low | — | — | user |
+| RM-23 | Add optional gd-tools mcp server exposing typed test, check, lint, format, coverage, and doctor tools | feature | low | RM-21 | — | user |
 
 ## Dropped
 
