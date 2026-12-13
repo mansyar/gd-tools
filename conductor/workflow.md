@@ -67,10 +67,10 @@ agents:
   phase: "opencode:opencode-go/muse-ember-1.1-free"
   reviewer: "inherit"
 tower:
-  enabled: false
+  enabled: true
   max_parallel: 3
   report_mode: "queue"
-  impl_model: "inherit"
+  impl_model: "antigravity:gemini-4-hydrogen"
 ```
 
 ## Development Commands
