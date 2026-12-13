@@ -9,8 +9,8 @@ import importlib.metadata
 import sys
 
 from . import __version__
-from .config import GodotConfig
-from .errors import GodotNotFoundError
+from .config import GodotConfig, load_config
+from .errors import ConfigError, GodotNotFoundError
 from .godot import find_godot
 
 
@@ -29,7 +29,11 @@ def collect_versions() -> dict[str, str | None]:
 
     # Godot version
     try:
-        godot_info = find_godot(GodotConfig())
+        godot_config = load_config().godot
+    except ConfigError:
+        godot_config = GodotConfig()
+    try:
+        godot_info = find_godot(godot_config)
         versions["godot"] = godot_info.version
     except GodotNotFoundError:
         versions["godot"] = None

@@ -477,6 +477,27 @@ def test_check_gd_tools_toml_critical_severity(tmp_path):
     assert result.severity == "critical"
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "content",
+    [
+        "unknown_key = true\n",
+        '[test]\nruntime = "gut"\n',
+        '[coverage]\nmin_percent = "high"\n',
+        "[godot]\nunknown_option = 1\n",
+    ],
+)
+def test_check_gd_tools_toml_fails_when_schema_invalid(tmp_path, content):
+    """Test check_gd_tools_toml rejects schema-invalid configs (FR-8)."""
+    toml_file = tmp_path / "gd-tools.toml"
+    toml_file.write_text(content, encoding="utf-8")
+    result = check_gd_tools_toml(tmp_path)
+    assert result.passed is False
+    assert result.severity == "critical"
+    assert "invalid" in result.message.lower()
+    assert result.fix_hint
+
+
 # --- check_autoload ---
 
 
@@ -517,6 +538,21 @@ def test_check_autoload_critical_severity(tmp_path):
     """Test check_autoload has critical severity on failure."""
     result = check_autoload(tmp_path)
     assert result.severity == "critical"
+
+
+@pytest.mark.unit
+def test_check_autoload_reads_non_ascii_utf8(tmp_path):
+    """Test check_autoload reads UTF-8 project.godot with non-ASCII (FR-8)."""
+    project_godot = tmp_path / "project.godot"
+    project_godot.write_text(
+        "; café \u65e5\u672c\u8a9e \u0601 comment\n"
+        "[autoload]\n\n"
+        '_GDTCoverage="*res://addons/gd-tools-coverage/coverage.gd"\n',
+        encoding="utf-8",
+    )
+    result = check_autoload(tmp_path)
+    assert result.passed is True
+    assert "_GDTCoverage" in result.message
 
 
 # --- run_doctor ---
@@ -600,7 +636,7 @@ def test_run_doctor_all_passed_when_no_failures(_mock_doctor_deps):
 
 @pytest.mark.unit
 def test_run_doctor_all_passed_false_when_any_fails(_mock_doctor_deps):
-    """Test all_passed is False when any check fails."""
+    """Test all_passed is False when any critical check fails (FR-7)."""
     _mock_doctor_deps["binary"].return_value = CheckResult(
         name="Godot Binary",
         passed=False,
@@ -609,6 +645,26 @@ def test_run_doctor_all_passed_false_when_any_fails(_mock_doctor_deps):
     )
     result = run_doctor()
     assert result.all_passed is False
+    assert any(not c.passed for c in result.checks)
+
+
+@pytest.mark.unit
+def test_run_doctor_all_passed_true_when_only_warnings_fail(_mock_doctor_deps):
+    """Test all_passed is True when only warning checks fail (FR-7)."""
+    _mock_doctor_deps["editor_addon"].return_value = CheckResult(
+        name="Editor Plugin",
+        passed=False,
+        message="Not deployed",
+        severity="warning",
+    )
+    _mock_doctor_deps["cov"].return_value = CheckResult(
+        name="Coverage Addon",
+        passed=False,
+        message="Not deployed",
+        severity="warning",
+    )
+    result = run_doctor()
+    assert result.all_passed is True
     assert any(not c.passed for c in result.checks)
 
 
