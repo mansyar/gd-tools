@@ -227,6 +227,21 @@ def test_merge_coverage_shards_unions_omitted_targets(tmp_path):
     assert merged["files"] == [{"file_id": 0, "hits": {"0": 1}}]
 
 
+def test_merge_coverage_shards_rejects_when_no_shard_loads(tmp_path):
+    """Zero loadable shards is a merge failure, not an empty success.
+
+    When every expected shard path is missing, the merged output must be
+    rejected (``False``) and no merged file written, so a threshold check
+    can never pass vacuously against empty coverage.
+    """
+    missing1 = tmp_path / "suite-0000.coverage.json"
+    missing2 = tmp_path / "suite-0001.coverage.json"
+    output = tmp_path / "merged.coverage.json"
+
+    assert not _merge_coverage_shards([missing1, missing2], output)
+    assert not output.exists()
+
+
 def test_run_native_tests_publishes_run_index_and_prunes_old_runs(tmp_path):
     """A completed run records suite paths before retaining the latest run."""
     old_run = tmp_path / ".gd-tools" / "artifacts" / "old-run"

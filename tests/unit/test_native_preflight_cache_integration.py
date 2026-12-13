@@ -14,6 +14,9 @@ from gd_tools.native_test.protocol import (
     NativeManifest,
     NativePreflightResult,
     NativeSuite,
+    NativeSuiteIntegration,
+    NativeTest,
+    NativeTestIntegration,
     RuntimeMode,
     write_json_atomic,
 )
@@ -248,3 +251,69 @@ def test_hit_with_failed_artifact_copy_falls_back_to_real_preflight(tmp_path):
             )
     assert run.call_count == 1
     assert result == _ok_result(manifest)
+
+
+def test_changed_integration_asset_invalidates_cached_preflight(tmp_path):
+    """Resolved INTEGRATION assets gate the cache hit across runs (FR-9).
+
+    The discovery manifest carries no resolved integration, so the cache
+    key is unchanged when a scene changes; the stored dependency hashes
+    from the first (real) preflight must force a fresh preflight instead
+    of serving the stale entry, then hit again once re-stored.
+    """
+    _project(tmp_path)
+    scenes = tmp_path / "scenes"
+    scenes.mkdir()
+    arena = scenes / "arena.tscn"
+    arena.write_text("[node]\n", encoding="utf-8")
+    manifest = _manifest(tmp_path)
+    cache_dir = tmp_path / ".gd-tools" / "native" / "preflight-cache"
+
+    def resolved():
+        suite = NativeSuite(
+            name="Suite",
+            path="res://test/suite.gd",
+            integration=NativeSuiteIntegration(scene="res://scenes/arena.tscn"),
+            tests=[
+                NativeTest(
+                    name="test_example",
+                    integration=NativeTestIntegration(
+                        scene="res://scenes/arena.tscn"
+                    ),
+                )
+            ],
+        )
+        return NativePreflightResult(status="ok", suites=[suite])
+
+    def fake_run(project_root, manifest, **kwargs):
+        result = resolved()
+        write_json_atomic(
+            Path(kwargs["run_dir"]) / "preflight.result.json", result
+        )
+        return result
+
+    def run_once(name):
+        return run_preflight_cached(
+            tmp_path,
+            manifest,
+            godot_binary="godot",
+            godot_version="4.5.2",
+            run_dir=tmp_path / "artifacts" / name / "preflight",
+            cache_dir=cache_dir,
+            timeout_seconds=30.0,
+        )
+
+    with patch(
+        "gd_tools.native_test.preflight_cache.run_native_preflight",
+        side_effect=fake_run,
+    ) as run:
+        assert run_once("cold") == resolved()
+        assert run_once("warm") == resolved()
+        assert run.call_count == 1
+
+        arena.write_text("[node]\n# changed\n", encoding="utf-8")
+        assert run_once("stale") == resolved()
+        assert run.call_count == 2
+
+        assert run_once("warm-again") == resolved()
+        assert run.call_count == 2

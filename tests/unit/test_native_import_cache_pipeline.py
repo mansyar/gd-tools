@@ -1,5 +1,6 @@
 """Unit tests for import-freshness gating in the native test pipeline."""
 
+import shutil
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -26,8 +27,15 @@ pytestmark = pytest.mark.unit
 
 
 def _write_project(root):
-    """Create a minimal Godot project with one import-relevant file."""
+    """Create a minimal Godot project with one import-relevant file.
+
+    The ``.godot/`` directory exists from the start: a real first import
+    creates it, and the fake ``_import_project`` mocks never do, so warm
+    hits in these tests rely on the setup having imported once already.
+    First-run tests still miss because no freshness entry exists yet.
+    """
     (root / "src").mkdir(parents=True, exist_ok=True)
+    (root / ".godot").mkdir(parents=True, exist_ok=True)
     (root / "project.godot").write_text("[application]\n", encoding="utf-8")
     (root / "src" / "player.gd").write_text("# player\n", encoding="utf-8")
 
@@ -58,6 +66,22 @@ def test_unchanged_second_run_skips_import(tmp_path):
         _ensure_project_imported(_godot(), tmp_path, None)
         _ensure_project_imported(_godot(), tmp_path, None)
     mock.assert_called_once()
+
+
+def test_deleted_godot_directory_imports_again(tmp_path):
+    """Deleting ``.godot/`` re-imports even with a matching cache entry.
+
+    The freshness entry certifies the import products, so when the
+    imported-output directory is gone the gate must import again rather
+    than skip straight to the suites (FR-10).
+    """
+    _write_project(tmp_path)
+    mock = MagicMock()
+    with patch("gd_tools.native_test.command._import_project", mock):
+        _ensure_project_imported(_godot(), tmp_path, None)
+        shutil.rmtree(tmp_path / ".godot")
+        _ensure_project_imported(_godot(), tmp_path, None)
+    assert mock.call_count == 2
 
 
 def test_changed_project_imports_again(tmp_path):

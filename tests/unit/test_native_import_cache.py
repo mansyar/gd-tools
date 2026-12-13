@@ -1,6 +1,7 @@
 """Unit tests for the native import-freshness content-hash cache."""
 
 import json
+import shutil
 from unittest.mock import patch
 
 import pytest
@@ -112,6 +113,28 @@ def test_import_cache_key_ignores_irrelevant_extensions(tmp_path):
     )
 
 
+def test_import_cache_key_tracks_uppercase_extensions(tmp_path):
+    """Import inputs with uppercase extensions participate in the key.
+
+    Windows projects routinely carry ``.PNG`` textures or ``.GD`` scripts;
+    a case-sensitive suffix check silently dropped them from the hash, so
+    editing one never invalidated the import cache (FR-10).
+    """
+    _write_project(tmp_path)
+    texture = tmp_path / "scenes" / "BANNER.PNG"
+    texture.write_text("png-bytes", encoding="utf-8")
+    script = tmp_path / "src" / "ENEMY.GD"
+    script.write_text("# enemy\n", encoding="utf-8")
+    baseline = compute_import_cache_key(tmp_path, godot_version="4.5.2")
+
+    texture.write_text("png-bytes-v2", encoding="utf-8")
+    assert compute_import_cache_key(tmp_path, godot_version="4.5.2") != baseline
+
+    texture.write_text("png-bytes", encoding="utf-8")
+    script.write_text("# enemy v2\n", encoding="utf-8")
+    assert compute_import_cache_key(tmp_path, godot_version="4.5.2") != baseline
+
+
 def test_import_cache_key_changes_with_godot_version(tmp_path):
     """A different resolved Godot binary invalidates the key."""
     _write_project(tmp_path)
@@ -147,6 +170,34 @@ def test_store_then_check_roundtrips_to_hit(tmp_path):
     assert store_import_freshness(cache_dir, key) is True
     status = check_import_cache(cache_dir, key)
     assert status.hit is True
+
+
+def test_check_reports_miss_when_godot_directory_is_missing(tmp_path):
+    """A matching entry cannot certify freshness without ``.godot/``.
+
+    Deleting the imported-output directory (or checking out a fresh clone
+    that shares the cache) must miss even when the stored key matches,
+    because the import products themselves are gone (FR-10). Callers that
+    pass no project root keep the legacy entry-only behavior.
+    """
+    _write_project(tmp_path)
+    cache_dir = tmp_path / ".gd-tools" / "native" / "import-cache"
+    key = compute_import_cache_key(tmp_path, godot_version="4.5.2")
+    assert store_import_freshness(cache_dir, key) is True
+
+    assert check_import_cache(cache_dir, key, project_root=tmp_path).hit is (
+        False
+    )
+
+    (tmp_path / ".godot").mkdir()
+    assert check_import_cache(cache_dir, key, project_root=tmp_path).hit is True
+
+    shutil.rmtree(tmp_path / ".godot")
+    assert check_import_cache(cache_dir, key, project_root=tmp_path).hit is (
+        False
+    )
+    # Legacy entry-only callers are unaffected by the optional root.
+    assert check_import_cache(cache_dir, key).hit is True
 
 
 def test_check_reports_miss_after_project_change(tmp_path):

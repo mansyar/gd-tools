@@ -779,6 +779,74 @@ def test_run_native_command_prioritizes_test_failure_over_coverage_threshold(
         with pytest.raises(TestFailureError):
             run_native_test_command(_config(), coverage=True, min_percent=100)
 
+    # Results are always rendered before the coverage error is raised, so
+    # the JUnit XML exists even when the threshold also fails (FR-8).
+    assert (tmp_path / ".gd-tools" / "results.xml").is_file()
+
+
+def test_run_native_command_renders_results_before_coverage_threshold(
+    tmp_path, capsys
+):
+    """Coverage-only failure still renders results, seed, and fail-fast notes.
+
+    With every test passing, a threshold failure is the only error; the
+    JUnit XML, formatted results, random-order seed line, and fail-fast
+    warning must all appear before ``CoverageThresholdError`` propagates,
+    and the threshold error must still be the one raised (FR-8).
+    """
+    suite = NativeSuite(name="ExampleSuite", path="res://test/example.gd")
+    native = _native_result("passed")
+    native.fail_fast = {"trigger": "ExampleSuite", "skipped": 1, "planned": 2}
+    with (
+        patch(
+            "gd_tools.native_test.command.find_project_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "gd_tools.native_test.command.find_godot",
+            return_value=SimpleNamespace(
+                path="godot", version="4.7", is_valid=True
+            ),
+        ),
+        patch("gd_tools.native_test.command._import_project"),
+        patch(
+            "gd_tools.native_test.command.discover_native_suites",
+            return_value=[suite],
+        ),
+        patch(
+            "gd_tools.native_test.command._prepare_coverage",
+            return_value=(None, None),
+        ),
+        patch(
+            "gd_tools.native_test.command.run_preflight_cached",
+            return_value=_preflight([suite]),
+        ),
+        patch(
+            "gd_tools.native_test.command.run_native_tests", return_value=native
+        ),
+        patch(
+            "gd_tools.native_test.command._generate_native_report",
+            side_effect=CoverageThresholdError("below threshold"),
+        ),
+        patch(
+            "gd_tools.native_test.command.format_test_results"
+        ) as format_results,
+    ):
+        with pytest.raises(CoverageThresholdError):
+            run_native_test_command(
+                _config(),
+                coverage=True,
+                min_percent=100,
+                random_order=True,
+                seed=42,
+            )
+
+    assert (tmp_path / ".gd-tools" / "results.xml").is_file()
+    format_results.assert_called_once()
+    out = capsys.readouterr().out
+    assert "Random order: seed 42" in out
+    assert "Stopped early: fail-fast after suite ExampleSuite" in out
+
 
 def test_run_native_command_raises_infrastructure_error(tmp_path):
     """A native runtime error maps to the configuration exit class."""
