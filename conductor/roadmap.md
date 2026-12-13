@@ -20,7 +20,7 @@
 | RM-3 | Fix coverage line/branch accuracy, JSON clobbering, and LCOV/Cobertura compliance | bug | high | — | — | user |
 | RM-4 | Unify GDScript coverage collectors and fix playtest/addon parity | refactor | high | RM-3 | — | user |
 | RM-5 | Fix editor plugin coverage heatmap, output capture, and dock polish | bug | high | RM-3 | — | user |
-| RM-6 | Prune unnecessary, dead-legacy, and brittle unit tests | chore | high | — | — | user |
+| RM-6 | Prune unnecessary, dead-legacy, and brittle unit tests | chore | high | — | 20261214-prune-unnecessary-unit-tests | user |
 | RM-7 | Prepare v1.0.0 release readiness, CI hardening, and docs truth pass | chore | high | RM-1, RM-2, RM-3, RM-6 | — | user |
 
 ## Next
