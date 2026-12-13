@@ -16,7 +16,7 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-2 | Fix critical native test runtime, orchestrator, and cache bugs | bug | high | — | — | user |
+| RM-2 | Fix critical native test runtime, orchestrator, and cache bugs | bug | high | — | 20261214-native-runtime-orchestrator-cache-bugs | user |
 | RM-3 | Fix coverage line/branch accuracy, JSON clobbering, and LCOV/Cobertura compliance | bug | high | — | — | user |
 | RM-4 | Unify GDScript coverage collectors and fix playtest/addon parity | refactor | high | RM-3 | — | user |
 | RM-5 | Fix editor plugin coverage heatmap, output capture, and dock polish | bug | high | RM-3 | — | user |
