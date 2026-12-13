@@ -39,11 +39,14 @@
 - **Covers:** FR-4, NFR-1, AC-4
 - **Touches:** `tests/unit/test_main.py`, `tests/unit/test_package.py`, `tests/unit/test_errors.py`, `tests/unit/test_watch_observer.py`, `tests/unit/test_output.py`, `tests/unit/test_cli.py`, `tests/unit/test_lint_runner.py`, `tests/unit/test_orchestrator.py`, `tests/unit/test_terminal_reporter.py`, `tests/unit/test_test_results.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit -q`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 5a9e275
+- **Evidence:** conductor/tracks/20261214-prune-unnecessary-unit-tests/verification/phase-2.md
 
-- [ ] **P2.T1: Trim boilerplate tests and fix `SyntaxWarning`** — covers: FR-4
-  - [ ] **P2.T1.1: Remove `*_test_stub_exit_code_2` and duplicate `--version`/`--help` checks from `tests/unit/test_main.py`, plus trivial `test_version` (`test_package.py`) and `test_gd_tools_error_is_exception` (`test_errors.py`)**
-  - [ ] **P2.T1.2: Convert line 205 docstring in `tests/unit/test_watch_observer.py` to a raw string (`r"""..."""`) to eliminate the `SyntaxWarning`**
-- [ ] **P2.T2: Isolate ANSI color and Rich width tests from `NO_COLOR` and `TERM=dumb`** — covers: FR-4
-  - [ ] **P2.T2.1: Isolate `tests/unit/test_output.py` ANSI tests with clean env / explicit console options (`no_color=False, color_system="standard"`) and remove redundant raw-ANSI assertions from `test_cli.py`, `test_lint_runner.py`, `test_orchestrator.py`, and `test_test_results.py` (keeping all semantic text assertions)**
-  - [ ] **P2.T2.2: Isolate `tests/unit/test_terminal_reporter.py` against `NO_COLOR` and `TERM=dumb` so column headers, full `res://` filenames, and ANSI rate color assertions pass deterministically**
+- [x] **P2.T1: Trim boilerplate tests and fix `SyntaxWarning`** — covers: FR-4
+  - [x] **P2.T1.1: Remove `*_test_stub_exit_code_2` and duplicate `--version`/`--help` checks from `tests/unit/test_main.py`, plus trivial `test_version` (`test_package.py`) and `test_gd_tools_error_is_exception` (`test_errors.py`)**
+  - [x] **P2.T1.2: Convert line 205 docstring in `tests/unit/test_watch_observer.py` to a raw string (`r"""..."""`) to eliminate the `SyntaxWarning`**
+- [x] **P2.T2: Isolate ANSI color and Rich width tests from `NO_COLOR` and `TERM=dumb`** — covers: FR-4
+  - [x] **P2.T2.1: Isolate `tests/unit/test_output.py` ANSI tests with clean env / explicit console options (`no_color=False, color_system="standard"`) and remove redundant raw-ANSI assertions from `test_cli.py`, `test_lint_runner.py`, `test_orchestrator.py`, and `test_test_results.py` (keeping all semantic text assertions)**
+  - [x] **P2.T2.2: Isolate `tests/unit/test_terminal_reporter.py` against `NO_COLOR` and `TERM=dumb` so column headers, full `res://` filenames, and ANSI rate color assertions pass deterministically**
