@@ -49,11 +49,15 @@
 - **Covers:** FR-3, FR-4, FR-5, FR-6, FR-7, NFR-1, AC-3, AC-4, AC-5, AC-6, AC-7
 - **Touches:** `src/gd_tools/coverage/reporter.py`, `src/gd_tools/coverage/terminal_reporter.py`, `src/gd_tools/coverage/html_reporter.py`, `src/gd_tools/coverage/patch.py`, `src/gd_tools/coverage/lcov_reporter.py`, `src/gd_tools/coverage/cobertura_reporter.py`, `tests/unit/test_reporter.py`, `tests/unit/test_terminal_reporter.py`, `tests/unit/test_html_reporter.py`, `tests/unit/test_patch_coverage.py`, `tests/unit/test_lcov_reporter.py`, `tests/unit/test_cobertura_reporter.py`, `tests/unit/test_expression_branch_reporting.py`, `docs/ARCHITECTURE.md`, `docs/USER_GUIDE.md`
 - **Verification:** `pwsh -c "ruff check src/ tests/ && black --check src/ tests/ && $env:CI='true'; pytest tests/unit -q && pytest tests/integration -q && pytest -m e2e_smoke -q"`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P3.T1: Deduplicate source lines by line number with max hits in compute_file_summary** — covers: FR-3, NFR-1
-- [ ] **P3.T2: Write format="json" output to coverage_report.json in generate_report** — covers: FR-4, AC-4
-- [ ] **P3.T3: Strip ANSI codes when writing coverage_report.txt, fix HTML covered vs partial classification, and add ::<message> to build_patch_annotations** — covers: FR-5, AC-5
-- [ ] **P3.T4: Emit per-arm BRDA records in lcov_reporter aligned with compute_file_summary** — covers: FR-6, NFR-1, AC-6
-- [ ] **P3.T5: Strip res:// prefix and compute per-line arm condition-coverage in cobertura_reporter** — covers: FR-7, NFR-1, AC-7
-- [ ] **P3.T6: Update reporter/parity/patch unit tests and sync ARCHITECTURE.md & USER_GUIDE.md** — covers: FR-3, FR-4, FR-5, FR-6, FR-7, AC-3, AC-4, AC-5, AC-6, AC-7
+- [x] **P3.T1: Deduplicate source lines by line number with max hits in compute_file_summary** — covers: FR-3, NFR-1
+- [x] **P3.T2: Write format="json" output to coverage_report.json in generate_report** — covers: FR-4, AC-4
+- [x] **P3.T3: Strip ANSI codes when writing coverage_report.txt, fix HTML covered vs partial classification, and add ::<message> to build_patch_annotations** — covers: FR-5, AC-5
+- [x] **P3.T4: Emit per-arm BRDA records in lcov_reporter aligned with compute_file_summary** — covers: FR-6, NFR-1, AC-6
+- [x] **P3.T5: Strip res:// prefix and compute per-line arm condition-coverage in cobertura_reporter** — covers: FR-7, NFR-1, AC-7
+- [x] **P3.T6: Update reporter/parity/patch unit tests and sync ARCHITECTURE.md & USER_GUIDE.md** — covers: FR-3, FR-4, FR-5, FR-6, FR-7, AC-3, AC-4, AC-5, AC-6, AC-7
+
+**Result:** verified
+**Checkpoint:** 179ed153
+**Evidence:** conductor/tracks/20261214-coverage-accuracy-report-fixes/verification/phase-3.md
