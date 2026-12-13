@@ -49,14 +49,17 @@ The primary appends after acceptance:
 - **Covers:** FR-5, FR-6, NFR-1, NFR-2, AC-5, AC-6
 - **Touches:** `src/gd_tools/addons/gd-tools-test/gd_tools_test_preflight.gd`, `src/gd_tools/addons/gd-tools-test/gd_tools_test_runner.gd`, `tests/unit/test_native_preflight.py`, `tests/e2e/test_native_preflight.py`, `tests/e2e/test_native_cli.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/integration/test_coverage_instrumentation_parses.py tests/unit/test_native_preflight.py tests/e2e/test_native_preflight.py tests/e2e/test_native_cli.py -q`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 1f96f36
+- **Evidence:** conductor/tracks/20261214-native-runtime-orchestrator-cache-bugs/verification/phase-2.md
 
-- [ ] **P2.T1: Parse base method name in `_resolve_test_use_parameters()` for `method[case]` selectors** — covers: FR-5, AC-5
-  - [ ] **P2.T1.1: Write failing E2E regression test in `tests/e2e/test_native_preflight.py` selecting a single `use_parameters` case with `--test "test_foo[case]"`**
-  - [ ] **P2.T1.2: Update `_resolve_test_use_parameters()` in `gd_tools_test_preflight.gd` to strip `[case]` via `_parse_case_selector()`**
-- [ ] **P2.T2: Give `"error"` higher precedence than `"failed"`/`"timeout"` in `_record_test_result()`** — covers: FR-6, AC-6
-  - [ ] **P2.T2.1: Write failing E2E regression test in `tests/e2e/test_native_cli.py` running a suite with both `"failed"` and `"error"` tests in both orders and asserting suite `status == "error"` and exit code `2`**
-  - [ ] **P2.T2.2: Update `_record_test_result()` in `gd_tools_test_runner.gd` so `"error"` dominates `"failed"` and `"timeout"`**
+- [x] **P2.T1: Parse base method name in `_resolve_test_use_parameters()` for `method[case]` selectors** — covers: FR-5, AC-5
+  - [x] **P2.T1.1: Write failing E2E regression test in `tests/e2e/test_native_preflight.py` selecting a single `use_parameters` case with `--test "test_foo[case]"`**
+  - [x] **P2.T1.2: Update `_resolve_test_use_parameters()` in `gd_tools_test_preflight.gd` to strip `[case]` via `_parse_case_selector()`**
+- [x] **P2.T2: Give `"error"` higher precedence than `"failed"`/`"timeout"` in `_record_test_result()`** — covers: FR-6, AC-6
+  - [x] **P2.T2.1: Write failing E2E regression test in `tests/e2e/test_native_cli.py` running a suite with both `"failed"` and `"error"` tests in both orders and asserting suite `status == "error"` and exit code `2`**
+  - [x] **P2.T2.2: Update `_record_test_result()` in `gd_tools_test_runner.gd` so `"error"` dominates `"failed"` and `"timeout"`**
 
 <!--
 The primary appends after acceptance:
