@@ -20,17 +20,20 @@
 - **Covers:** FR-1, FR-2, FR-3, FR-4, NFR-1, NFR-2, AC-1, AC-2, AC-3, AC-4
 - **Touches:** `src/gd_tools/addons/gd-tools-test/gd_tools_test.gd`, `src/gd_tools/addons/gd-tools-test/gd_tools_test_context.gd`, `tests/e2e/test_native_runtime.py`, `tests/e2e/test_native_integration.py`, `tests/e2e/test_native_snapshot.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/integration/test_coverage_instrumentation_parses.py tests/e2e/test_native_runtime.py tests/e2e/test_native_integration.py tests/e2e/test_native_snapshot.py -q`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 9d88719
+- **Evidence:** conductor/tracks/20261214-native-runtime-orchestrator-cache-bugs/verification/phase-1.md
 
-- [ ] **P1.T1: Support parameterized signals in `GdToolsTest.wait_for_signal` and `GdToolsTestContext.wait_for_signal`** — covers: FR-1, AC-1
-  - [ ] **P1.T1.1: Write failing E2E regression tests for 0-arg, 1-arg, and multi-arg signals (plus timeout cleanup) in `tests/e2e/test_native_runtime.py` and `tests/e2e/test_native_integration.py`**
-  - [ ] **P1.T1.2: Implement signal arity inspection, `.unbind(arg_count)` binding, and stored-callable disconnect cleanup in `gd_tools_test.gd` and `gd_tools_test_context.gd`**
-- [ ] **P1.T2: Enforce strict zero-arg matching for `[]` in spy/signal assertions and fix `%` precedence crashes** — covers: FR-2, FR-4, AC-2, AC-4
-  - [ ] **P1.T2.1: Write failing E2E regression tests in `tests/e2e/test_native_runtime.py` for `assert_call_arguments(..., [])`, `assert_signal_emitted_with_args(..., [])`, default `stub()` fallback, and unwatched-target `assert_signal_emitted` guidance failure**
-  - [ ] **P1.T2.2: Fix `_gd_tools_args_match()`, `assert_signal_emitted_with_args()`, and `%` parenthesization in `gd_tools_test.gd`**
-- [ ] **P1.T3: Fix inverted LCS snapshot diff direction** — covers: FR-3, AC-3
-  - [ ] **P1.T3.1: Write/update failing E2E regression tests in `tests/e2e/test_native_snapshot.py` verifying `- <stored>` and `+ <rendered>` output on line replacement and deletion**
-  - [ ] **P1.T3.2: Swap the inverted LCS backtrack branches in `_gd_tools_snapshot_diff()` in `gd_tools_test.gd`**
+- [x] **P1.T1: Support parameterized signals in `GdToolsTest.wait_for_signal` and `GdToolsTestContext.wait_for_signal`** — covers: FR-1, AC-1
+  - [x] **P1.T1.1: Write failing E2E regression tests for 0-arg, 1-arg, and multi-arg signals (plus timeout cleanup) in `tests/e2e/test_native_runtime.py` and `tests/e2e/test_native_integration.py`**
+  - [x] **P1.T1.2: Implement signal arity inspection, `.unbind(arg_count)` binding, and stored-callable disconnect cleanup in `gd_tools_test.gd` and `gd_tools_test_context.gd`**
+- [x] **P1.T2: Enforce strict zero-arg matching for `[]` in spy/signal assertions and fix `%` precedence crashes** — covers: FR-2, FR-4, AC-2, AC-4
+  - [x] **P1.T2.1: Write failing E2E regression tests in `tests/e2e/test_native_runtime.py` for `assert_call_arguments(..., [])`, `assert_signal_emitted_with_args(..., [])`, default `stub()` fallback, and unwatched-target `assert_signal_emitted` guidance failure**
+  - [x] **P1.T2.2: Fix `_gd_tools_args_match()`, `assert_signal_emitted_with_args()`, and `%` parenthesization in `gd_tools_test.gd`**
+- [x] **P1.T3: Fix inverted LCS snapshot diff direction** — covers: FR-3, AC-3
+  - [x] **P1.T3.1: Write/update failing E2E regression tests in `tests/e2e/test_native_snapshot.py` verifying `- <stored>` and `+ <rendered>` output on line replacement and deletion**
+  - [x] **P1.T3.2: Swap the inverted LCS backtrack branches in `_gd_tools_snapshot_diff()` in `gd_tools_test.gd`**
 
 <!--
 The primary appends after acceptance:
