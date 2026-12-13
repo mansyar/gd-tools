@@ -826,6 +826,155 @@ def test_format_check_dim_file_paths(monkeypatch):
     assert "\x1b[2m" in result.output
 
 
+def _invoke_cli_resetting_project(args):
+    """Invoke the CLI, resetting the explicit --project anchor afterwards."""
+    from gd_tools.config import set_explicit_project_root
+
+    runner = CliRunner()
+    try:
+        return runner.invoke(cli, args)
+    finally:
+        set_explicit_project_root(None)
+
+
+def _make_cli_project(tmp_path, files):
+    """Create a minimal Godot project dir with the given .gd contents."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "project.godot").write_text("", encoding="utf-8")
+    for name, content in files.items():
+        (project / name).write_text(content, encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    return project, elsewhere
+
+
+def test_lint_project_flag_discovers_files_from_other_cwd(
+    tmp_path, monkeypatch
+):
+    """`--project <dir> lint` checks files inside <dir> from another cwd."""
+    project, elsewhere = _make_cli_project(
+        tmp_path,
+        {"bad.gd": "extends Node\n\nfunc BadFunctionName():\n    pass\n"},
+    )
+    monkeypatch.chdir(elsewhere)
+    result = _invoke_cli_resetting_project(["--project", str(project), "lint"])
+    assert result.exit_code == 1, result.output
+    assert "function-name" in result.output
+
+
+def test_format_project_flag_check_discovers_files_from_other_cwd(
+    tmp_path, monkeypatch
+):
+    """`--project <dir> format --check` checks files inside <dir>."""
+    project, elsewhere = _make_cli_project(
+        tmp_path,
+        {"player.gd": "extends Node\nfunc _ready():\n    pass\n"},
+    )
+    monkeypatch.chdir(elsewhere)
+    result = _invoke_cli_resetting_project(
+        ["--project", str(project), "format", "--check"]
+    )
+    assert result.exit_code == 1, result.output
+    assert "player.gd" in result.output
+    assert "1 file(s) need formatting" in result.output
+
+
+def test_lint_single_file_cli_invocation(tmp_path, monkeypatch):
+    """`lint <file>` checks that single file."""
+    project, elsewhere = _make_cli_project(
+        tmp_path,
+        {"bad.gd": "extends Node\n\nfunc BadFunctionName():\n    pass\n"},
+    )
+    monkeypatch.chdir(elsewhere)
+    result = _invoke_cli_resetting_project(
+        ["--project", str(project), "lint", str(project / "bad.gd")]
+    )
+    assert result.exit_code == 1, result.output
+    assert "function-name" in result.output
+
+
+def test_format_single_file_check_cli_invocation(tmp_path, monkeypatch):
+    """`format --check <file>` checks that single file."""
+    project, elsewhere = _make_cli_project(
+        tmp_path,
+        {"player.gd": "extends Node\nfunc _ready():\n    pass\n"},
+    )
+    monkeypatch.chdir(elsewhere)
+    result = _invoke_cli_resetting_project(
+        [
+            "--project",
+            str(project),
+            "format",
+            "--check",
+            str(project / "player.gd"),
+        ]
+    )
+    assert result.exit_code == 1, result.output
+    assert "1 file(s) need formatting" in result.output
+
+
+def test_lint_json_stdout_clean_on_unreadable_file(tmp_path, monkeypatch):
+    """Unreadable-file skip warnings go to stderr, not JSON stdout (FR-5)."""
+    project, _elsewhere = _make_cli_project(
+        tmp_path, {"clean.gd": "extends Node\n"}
+    )
+    (project / "unreadable.gd").write_bytes(b"\xff\xfe not utf-8 \x80")
+    monkeypatch.chdir(project)
+    result = _invoke_cli_resetting_project(["lint", "--report-format", "json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert data["files_checked"] == 1
+    assert "Skipping" not in result.stdout
+    assert "unreadable.gd" not in result.stdout
+    assert "Skipping" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "args,mock_result",
+    [
+        (
+            ["format", "some/path"],
+            FormatResult(files_checked=1, files_formatted=1, files_skipped=1),
+        ),
+        (
+            ["format", "--check", "some/path"],
+            FormatResult(files_checked=1, files_skipped=1),
+        ),
+        (
+            ["format", "--diff", "some/path"],
+            FormatResult(files_checked=1, files_skipped=1),
+        ),
+    ],
+)
+def test_format_files_skipped_exits_1(args, mock_result):
+    """format exits 1 whenever any file was skipped, in every mode (FR-6)."""
+    runner = CliRunner()
+    mock_config = MagicMock()
+    with (
+        patch("gd_tools.commands.format.load_config", return_value=mock_config),
+        patch("gd_tools.commands.format.run_format", return_value=mock_result),
+    ):
+        result = runner.invoke(cli, args)
+    assert result.exit_code == 1, result.output
+    assert "No .gd files found" not in result.output
+
+
+@pytest.mark.parametrize("mode_args", [[], ["--check"], ["--diff"]])
+def test_format_all_files_skipped_exits_1_without_no_files_msg(mode_args):
+    """All-files-skipped exits 1 and never misreports 'No .gd files found.'"""
+    runner = CliRunner()
+    mock_config = MagicMock()
+    mock_result = FormatResult(files_checked=0, files_skipped=2)
+    with (
+        patch("gd_tools.commands.format.load_config", return_value=mock_config),
+        patch("gd_tools.commands.format.run_format", return_value=mock_result),
+    ):
+        result = runner.invoke(cli, ["format", *mode_args, "some/path"])
+    assert result.exit_code == 1, result.output
+    assert "No .gd files found" not in result.output
+
+
 def test_cli_init_calls_run_init():
     """Test invoking init calls run_init."""
     runner = CliRunner()

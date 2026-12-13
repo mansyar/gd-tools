@@ -105,6 +105,44 @@ def test_clean_failure_exits_2_with_path(tmp_path):
     assert str(target) in result.output
 
 
+def _make_snapshots(root: Path) -> Path:
+    """Create a snapshots target with a known-size file."""
+    snapshots = root / ".gd-tools" / "snapshots"
+    snapshots.mkdir(parents=True, exist_ok=True)
+    (snapshots / "snap.json").write_text("z" * 30, encoding="utf-8")
+    return snapshots
+
+
+def test_clean_snapshots_removes_dir_and_reports_removal(tmp_path):
+    """`clean --snapshots` removes snapshots and reports the removal."""
+    _make_project(tmp_path)
+    snapshots = _make_snapshots(tmp_path)
+    result = _invoke_in(tmp_path, ["clean", "--snapshots"])
+    assert result.exit_code == 0, result.output
+    assert not snapshots.exists()
+    assert "snapshots" in result.output
+    assert "removed" in result.output.lower()
+    # Regression: the inventory view (which prints this hint) must not
+    # be shown for an explicit --snapshots run.
+    assert "Nothing was deleted" not in result.output
+    assert "inventory" not in result.output.lower()
+    # Other targets survive.
+    assert (tmp_path / ".gd-tools" / "coverage" / "coverage.json").exists()
+
+
+def test_clean_snapshots_dry_run_previews_without_deleting(tmp_path):
+    """`clean --snapshots --dry-run` previews removal, deletes nothing."""
+    _make_project(tmp_path)
+    snapshots = _make_snapshots(tmp_path)
+    result = _invoke_in(tmp_path, ["clean", "--snapshots", "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert snapshots.exists()
+    assert "would remove" in result.output.lower()
+    assert "snapshots" in result.output
+    assert "Nothing was deleted" not in result.output
+    assert "inventory" not in result.output.lower()
+
+
 def test_clean_help_documents_flags_and_all_override(tmp_path):
     result = _invoke_in(tmp_path, ["clean", "--help"])
     assert result.exit_code == 0

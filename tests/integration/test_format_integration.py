@@ -177,7 +177,8 @@ def test_format_syntax_error_skipped(tmp_path):
     ):
         result = runner.invoke(cli, ["format", str(tmp_path)])
 
-    assert result.exit_code == 0
+    # A skipped (syntax-error) file fails the run with exit 1 (FR-6).
+    assert result.exit_code == 1
     # 1 file checked (1 skipped), 1 formatted
     assert "Formatted 1 of 1 file(s)" in result.output
     # Syntax error reported with file path

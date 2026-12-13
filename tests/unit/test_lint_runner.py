@@ -768,3 +768,54 @@ def test_load_gdlint_config_explicit_path_beats_discovery(tmp_path):
     rc.write_text("disable:\n  - class-definitions-order\n", encoding="utf-8")
     config = load_gdlint_config(config_path=str(rc), project_root=tmp_path)
     assert config["disable"] == ["class-definitions-order"]
+
+
+# --- Default path resolution (FR-4) and stderr warnings (FR-5) ---
+
+
+def test_run_lint_default_paths_uses_project_root(tmp_path, monkeypatch):
+    """Empty paths discover from the project root, not the cwd."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "project.godot").write_text("", encoding="utf-8")
+    (project / "player.gd").write_text("extends Node\n", encoding="utf-8")
+    subdir = project / "scripts"
+    subdir.mkdir()
+    monkeypatch.chdir(subdir)
+    config = GdToolsConfig()
+    result = run_lint(config, [])
+    assert result.files_checked == 1
+
+
+def test_run_lint_default_paths_falls_back_to_cwd_outside_project(
+    tmp_path, monkeypatch
+):
+    """Outside a Godot project, empty paths fall back to '.'."""
+    (tmp_path / "player.gd").write_text("extends Node\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    config = GdToolsConfig()
+    result = run_lint(config, [])
+    assert result.files_checked == 1
+
+
+def test_run_lint_single_file_path(tmp_path):
+    """A single .gd file path is linted (single-file discovery)."""
+    target = tmp_path / "player.gd"
+    target.write_text("extends Node\n", encoding="utf-8")
+    config = GdToolsConfig()
+    result = run_lint(config, [str(target)])
+    assert result.files_checked == 1
+
+
+def test_run_lint_unreadable_file_warning_goes_to_stderr(tmp_path, capsys):
+    """Skip warnings go to stderr, keeping stdout clean."""
+    (tmp_path / "clean.gd").write_text("extends Node\n", encoding="utf-8")
+    (tmp_path / "unreadable.gd").write_bytes(b"\xff\xfe not utf-8 \x80")
+    config = GdToolsConfig()
+    result = run_lint(config, [str(tmp_path)])
+    assert result.files_checked == 1
+    captured = capsys.readouterr()
+    assert "unreadable.gd" in captured.err
+    assert "Skipping" in captured.err
+    assert "Skipping" not in captured.out
+    assert "unreadable.gd" not in captured.out

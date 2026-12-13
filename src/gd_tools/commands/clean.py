@@ -165,7 +165,9 @@ def clean(coverage, artifacts, baselines, cache, snapshots, clean_all, dry_run):
         dry_run=dry_run,
         project_root=project_root,
     )
-    inventory = not (coverage or artifacts or baselines or cache or clean_all)
+    inventory = not (
+        coverage or artifacts or baselines or cache or snapshots or clean_all
+    )
     _render_clean(result, inventory=inventory, dry_run=dry_run)
     ctx = click.get_current_context()
     ctx.exit(2 if result.failed else 0)
