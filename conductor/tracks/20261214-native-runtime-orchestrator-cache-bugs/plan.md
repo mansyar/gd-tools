@@ -99,3 +99,19 @@ The primary appends after acceptance:
 **Checkpoint:** <short-sha>
 **Evidence:** conductor/tracks/20261214-native-runtime-orchestrator-cache-bugs/verification/phase-3.md
 -->
+
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings F1 and F2.
+- **Depends on:** Phase 3
+- **Covers:** F1, F2, FR-5, FR-8, AC-5, AC-8
+- **Touches:** `src/gd_tools/native_test/protocol.py`, `src/gd_tools/addons/gd-tools-test/gd_tools_test_preflight.gd`, `src/gd_tools/addons/gd-tools-test/gd_tools_test_runner.gd`, `src/gd_tools/native_test/orchestrator.py`, `tests/unit/test_native_protocol.py`, `tests/unit/test_native_orchestrator.py`, `tests/unit/test_native_command.py`, `tests/e2e/test_native_preflight.py`, `tests/e2e/test_native_cli.py`
+- **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest --no-cov tests/integration/test_coverage_instrumentation_parses.py tests/unit/test_native_protocol.py tests/unit/test_native_preflight.py tests/unit/test_native_orchestrator.py tests/unit/test_native_command.py tests/e2e/test_native_preflight.py tests/e2e/test_native_cli.py -q`
+- **Status:** pending
+
+- [ ] **R1.T1: Resolve F1 — preserve original case index across `_apply_case_selectors()` and `_expand_test_cases()`** — covers: F1, FR-5, AC-5
+  - [ ] **R1.T1.1: Write failing E2E regression test in `tests/e2e/test_native_cli.py` selecting a non-zero-index `use_parameters` case (`--test "test_item[beta]"`) where index 0 passes and index 1 fails (or vice versa), plus unit protocol test in `tests/unit/test_native_protocol.py` for `NativeTestParameters.indices`**
+  - [ ] **R1.T1.2: Add optional `indices: list[int] | None = None` to `NativeTestParameters` in `src/gd_tools/native_test/protocol.py`, record `selected_indices` in `gd_tools_test_preflight.gd`, update `gd_tools_test_runner.gd` `_expand_test_cases()` to use original indices, and update preflight selector assertions in `tests/e2e/test_native_preflight.py`**
+- [ ] **R1.T2: Resolve F2 — keep `coverage_data_path = None` when `_merge_coverage_shards()` fails** — covers: F2, FR-8, AC-8
+  - [ ] **R1.T2.1: Write failing unit tests in `tests/unit/test_native_orchestrator.py` and `tests/unit/test_native_command.py` verifying `coverage_data_path is None` when 0 shards load and `run_native_test_command()` still renders results/JUnit XML and raises the `<coverage>` error**
+  - [ ] **R1.T2.2: Assign `merged_coverage_path = coverage_output` only when `_merge_coverage_shards()` returns `True` in `src/gd_tools/native_test/orchestrator.py`**
