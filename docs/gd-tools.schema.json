@@ -194,7 +194,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "Configuration schema for gd-tools.toml (gd-tools 0.8.0).",
+  "description": "Configuration schema for gd-tools.toml.",
   "properties": {
     "godot": {
       "$ref": "#/$defs/GodotConfig"
