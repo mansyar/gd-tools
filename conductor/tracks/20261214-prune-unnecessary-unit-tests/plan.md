@@ -14,20 +14,23 @@
 - **Covers:** FR-1, FR-2, FR-3, NFR-1, NFR-2, AC-1, AC-2, AC-3
 - **Touches:** `src/gd_tools/schema.py`, `docs/gd-tools.schema.json`, `conftest.py`, `spike/**`, `tests/unit/test_version.py`, `tests/unit/test_schema.py`, `tests/unit/test_plan_generator.py`, `tests/unit/test_plan_generator_inference_ignores.py`, `tests/unit/test_plan_generator_ternary_spans.py`, `tests/unit/test_native_protocol.py`, `tests/unit/test_godot_requirement.py`, `tests/unit/test_gut_removal_guards.py`, `tests/unit/test_bridge_removal.py`, `tests/unit/test_removal_phase2.py`, `tests/unit/test_native_discovery.py`, `tests/unit/test_config.py`, `tests/unit/test_doctor.py`, `tests/unit/test_migration_reporter.py`, `tests/unit/test_ci_matrix.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit -k "version or schema or plan_generator or native_protocol or godot_requirement or native_discovery or config or doctor or migration" -q && CI=true pytest tests/integration -q`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** ad8b7e6
+- **Evidence:** conductor/tracks/20261214-prune-unnecessary-unit-tests/verification/phase-1.md
 
-- [ ] **P1.T1: Decouple schema from `__version__` and remove hardcoded `0.8.0` version/schema tests** — covers: FR-1
-  - [ ] **P1.T1.1: Remove `__version__` from `generate_schema()` `description` in `src/gd_tools/schema.py` and regenerate `docs/gd-tools.schema.json`**
-  - [ ] **P1.T1.2: Delete `test_generate_schema_description_names_version` from `tests/unit/test_schema.py` while keeping `test_checked_in_schema_snapshot_is_current`**
-  - [ ] **P1.T1.3: Delete `test_package_version_is_0_8_0` and unused `PYPROJECT`/`tomllib` imports from `tests/unit/test_version.py`**
-- [ ] **P1.T2: Remove hardcoded `PLAN_VERSION == 9` pins and add live Python ↔ GDScript `PROTOCOL_VERSION` parity check** — covers: FR-1
-  - [ ] **P1.T2.1: Delete the three hardcoded `assert PLAN_VERSION == 9` tests from `test_plan_generator.py`, `test_plan_generator_inference_ignores.py`, and `test_plan_generator_ternary_spans.py`**
-  - [ ] **P1.T2.2: Replace `test_protocol_v4_is_current` in `tests/unit/test_native_protocol.py` with a parity check comparing `NATIVE_PROTOCOL_VERSION` against `const PROTOCOL_VERSION := <N>` in `gd_tools_test_runner.gd` and `gd_tools_test_preflight.gd`**
-- [ ] **P1.T3: Remove dead vendored-GUT fixtures/helpers, guard files, and consolidate historical removal tests** — covers: FR-2
-  - [ ] **P1.T3.1: Delete the 7 vendored-GUT tests in `tests/unit/test_godot_requirement.py`, remove `VENDORED_GUT_DIR` / `gut_required_godot_minor` / `require_gut_compatible` / `compatible_gut` (and unused `re` import) from `conftest.py`, and delete tracked `spike/` directory**
-  - [ ] **P1.T3.2: Delete `tests/unit/test_gut_removal_guards.py`**
-  - [ ] **P1.T3.3: Verify or relocate any non-duplicated behavioral checks from `test_bridge_removal.py` and `test_removal_phase2.py` into `test_native_discovery.py`, `test_config.py`, `test_doctor.py`, and `test_migration_reporter.py`, then delete both files**
-- [ ] **P1.T4: Delete `tests/unit/test_ci_matrix.py`** — covers: FR-3
+- [x] **P1.T1: Decouple schema from `__version__` and remove hardcoded `0.8.0` version/schema tests** — covers: FR-1
+  - [x] **P1.T1.1: Remove `__version__` from `generate_schema()` `description` in `src/gd_tools/schema.py` and regenerate `docs/gd-tools.schema.json`**
+  - [x] **P1.T1.2: Delete `test_generate_schema_description_names_version` from `tests/unit/test_schema.py` while keeping `test_checked_in_schema_snapshot_is_current`**
+  - [x] **P1.T1.3: Delete `test_package_version_is_0_8_0` and unused `PYPROJECT`/`tomllib` imports from `tests/unit/test_version.py`**
+- [x] **P1.T2: Remove hardcoded `PLAN_VERSION == 9` pins and add live Python ↔ GDScript `PROTOCOL_VERSION` parity check** — covers: FR-1
+  - [x] **P1.T2.1: Delete the three hardcoded `assert PLAN_VERSION == 9` tests from `test_plan_generator.py`, `test_plan_generator_inference_ignores.py`, and `test_plan_generator_ternary_spans.py`**
+  - [x] **P1.T2.2: Replace `test_protocol_v4_is_current` in `tests/unit/test_native_protocol.py` with a parity check comparing `NATIVE_PROTOCOL_VERSION` against `const PROTOCOL_VERSION := <N>` in `gd_tools_test_runner.gd` and `gd_tools_test_preflight.gd`**
+- [x] **P1.T3: Remove dead vendored-GUT fixtures/helpers, guard files, and consolidate historical removal tests** — covers: FR-2
+  - [x] **P1.T3.1: Delete the 7 vendored-GUT tests in `tests/unit/test_godot_requirement.py`, remove `VENDORED_GUT_DIR` / `gut_required_godot_minor` / `require_gut_compatible` / `compatible_gut` (and unused `re` import) from `conftest.py`, and delete tracked `spike/` directory**
+  - [x] **P1.T3.2: Delete `tests/unit/test_gut_removal_guards.py`**
+  - [x] **P1.T3.3: Verify or relocate any non-duplicated behavioral checks from `test_bridge_removal.py` and `test_removal_phase2.py` into `test_native_discovery.py`, `test_config.py`, `test_doctor.py`, and `test_migration_reporter.py`, then delete both files**
+- [x] **P1.T4: Delete `tests/unit/test_ci_matrix.py`** — covers: FR-3
 
 ## Phase 2: Boilerplate Trimming, Warning Fix, and `TERM=dumb`/`NO_COLOR` Isolation
 
