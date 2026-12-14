@@ -8,7 +8,7 @@
     "20261214-native-runtime-orchestrator-cache-bugs"
   ],
   "created_at": "2026-12-14T05:38:36Z",
-  "updated_at": "2026-12-14T06:53:29.0064715Z",
+  "updated_at": "2026-12-14T07:35:28.1013773Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "t3/assertions-doubler-snapshots-godot-types",
@@ -16,11 +16,11 @@
   "base_sha": "a2e95349ca14aa3d83cbabe38771fb2893daf4e5",
   "progress": {
     "phases_total": 4,
-    "phases_verified": 1,
+    "phases_verified": 2,
     "tasks_total": 16,
-    "tasks_done": 5
+    "tasks_done": 9
   },
-  "last_checkpoint": "ab7e3b1",
+  "last_checkpoint": "df714d4",
   "review_verdict": null,
   "review_rounds": 0,
   "doc_sync": "pending",

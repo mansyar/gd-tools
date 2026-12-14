@@ -82,6 +82,28 @@ Task commits were retained (not squashed): `1b04bae5`, `65770efc`, `51a981d9`.
 The checkpoint for this phase is `51a981d9`, with fallback range
 `a11affa1..51a981d9`.
 
+### Conductor primary re-run
+
+Independently re-run by the conductor on 2026-12-14 against HEAD `df714d4d`:
+
+| Layer | Command | Exit | Result |
+|---|---|---:|---|
+| static | `ruff check src/ tests/` | 0 | All checks passed. |
+| static | `black --check src/ tests/` | 0 | 203 files unchanged. |
+| e2e (mandated, with coverage) | `$env:CI="true"; python -m pytest tests/e2e/test_native_runtime.py -q` | 1 | 74 passed in 345.18s; `ERROR: Coverage failure: total of 33 is less than fail-under=80` / `FAIL Required test coverage of 80.0% not reached. Total coverage: 32.54%`. |
+
+**Primary result:** verified with a recorded deviation. Zero test failures; the only
+non-zero exit is the pre-existing repo-wide coverage gate applied to a one-file
+selection. Accepted scope deviation: three small support fixtures
+(`scripts/doubler_edge_subject.gd`, `scripts/doubler_scene_root.gd`,
+`scenes/doubler_scene.tscn`, ~1.4 KB total) live outside the literal `test/**` glob
+but are necessary for the AC-2 `PackedScene`/inner-script doubling tests; they sit
+in the same `native_test_project` fixture tree. The earlier evidence note claiming
+no changes outside Touches is corrected by this entry.
+
+Final phase checkpoint is `df714d4` (with the evidence commit); code verification
+HEAD is `51a981d9`; fallback range for any revert is `1b04bae..df714d4`.
+
 ## Deviations
 
 1. The exact mandated CLI spelling `CI=true pytest ...` is not valid in Windows

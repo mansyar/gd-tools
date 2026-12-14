@@ -33,12 +33,16 @@
 - **Covers:** FR-2, FR-3, NFR-1, NFR-2, AC-2, AC-3
 - **Touches:** `src/gd_tools/addons/gd-tools-test/gd_tools_mock.gd`, `src/gd_tools/addons/gd-tools-test/gd_tools_test.gd`, `tests/fixtures/projects/native_test_project/test/**`, `tests/e2e/test_native_runtime.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/e2e/test_native_runtime.py`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** df714d4
+- **Evidence:** conductor/tracks/20261214-assertions-doubler-snapshots-godot-types/verification/phase-2.md
+- **Note:** Task commits retained (no squash); fallback range `1b04bae..df714d4`. The exact scoped command exits 1 only on the repo-wide coverage gate (32.54% < 80); all 74 tests pass functionally. Accepted deviation: three small support fixtures under `scripts/` and `scenes/` of the same `native_test_project` are necessary for the AC-2 `PackedScene`/inner-script doubling tests, though outside the literal `test/**` glob.
 
-- [ ] **P2.T1: Fix `Doubler` method filtering, void `await super()`, `TYPE_SIGNAL`, typed collection coercion, and deep arg capture** — covers: FR-2
-- [ ] **P2.T2: Support inner/in-memory scripts, native `ClassDB` classes, `PackedScene`, constructor `init_args`, and `Node` `auto_free()` registration** — covers: FR-2
-- [ ] **P2.T3: Implement `spy(instance)` proxy recorder, `to_call(callable)` / `to_do_nothing()` stubs, and `assert_called` expected-args overload** — covers: FR-3
-- [ ] **P2.T4: Expand fixture mocking/stubbing/spy suites and E2E verification tests** — covers: AC-2, AC-3
+- [x] **P2.T1: Fix `Doubler` method filtering, void `await super()`, `TYPE_SIGNAL`, typed collection coercion, and deep arg capture** — covers: FR-2
+- [x] **P2.T2: Support inner/in-memory scripts, native `ClassDB` classes, `PackedScene`, constructor `init_args`, and `Node` `auto_free()` registration** — covers: FR-2
+- [x] **P2.T3: Implement `spy(instance)` proxy recorder, `to_call(callable)` / `to_do_nothing()` stubs, and `assert_called` expected-args overload** — covers: FR-3
+- [x] **P2.T4: Expand fixture mocking/stubbing/spy suites and E2E verification tests** — covers: AC-2, AC-3
 
 ## Phase 3: Godot-Type Snapshot Serializer & GDScript Check Mode
 
