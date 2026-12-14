@@ -5,7 +5,7 @@
 - **Branch:** `t3/use-parameters-after-e2e`
 - **Range:** `fd7d5a96..HEAD` (code diff excludes `conductor/`)
 - **Date:** `2026-12-15`
-- **Verdict: BLOCK** (round 1) — one High finding (F3) and two Medium findings (F1, F2); no Critical.
+- **Verdict: PASS** (round 2) — round 1 was `BLOCK` with one High (F3) and two Medium (F1, F2) findings; all three are resolved and the delta review found nothing new.
 
 ## Summary
 
@@ -27,6 +27,16 @@ per-test clause is unimplemented. F1 and F2 are genuine test-adequacy gaps
 (a vacuous pin and an untested timeout branch). All three are objective and
 in scope, so they go to Phase R1 rather than to issues.
 
+Round 2 re-reviewed the `ef57102b..HEAD` delta after Phase R1 and returned
+**PASS** with no findings. F3 is now fixed in the runner (`after_each` consumes
+its error trap and folds script errors into that test's own `error` status and
+message, alongside any body failure), and F1/F2 are pinned by tests that fail
+without their fix: the harness pin competes a fake console script against
+checkout-first resolution and covers the installed fallback, and the timeout
+case pins `after_each timed out` after a failing body. The delta reviewer also
+confirmed `before_each`, ordinary body failures, clean hooks and suite-level
+`error` dominance are unaffected.
+
 ## Verification
 
 | Layer | Command | Result | Evidence |
@@ -47,7 +57,7 @@ is empty, so the code tree matches the primary's full-suite run exactly.
 | ID | Implemented by | Verified by | Status |
 |---|---|---|---|
 | FR-1 | preflight/runner case-selector resolution; harness checkout resolution (`tests/e2e/test_native_cli.py`) | `test_native_cli_selects_use_parameters_case_by_original_index`; `tests/e2e/test_native_preflight.py` negatives; `tests/unit/test_native_cli_harness.py` | covered |
-| FR-2 | `gd_tools_test_runner.gd::_run_test_attempt` (assertion failures, timeouts, body script errors) | `test_native_integration_cleanup_failure_is_infrastructure_error`, `..._cleanup_error_after_failing_body_keeps_body_diagnostics`, AC-3 E2E | **partial** — `after_each` script errors do not set the test's own status (F3), `after_each` timeout untested (F2) |
+| FR-2 | `gd_tools_test_runner.gd::_run_test_attempt` (assertion failures, timeouts, body and `after_each` script errors) | `test_native_integration_cleanup_failure_is_infrastructure_error`, `..._cleanup_error_after_failing_body_keeps_body_diagnostics`, `..._cleanup_timeout_...`, `..._after_each_script_error_...`, AC-3 E2E | covered |
 | FR-3 | runner record/finish precedence, `orchestrator.py`, `native_test/command.py` | AC-3 E2E, `test_native_command.py`, `test_native_orchestrator.py` | covered |
 | NFR-1 | preflight rejection path | preflight negatives: `is not parameterized`, `has no case '[nobody]'` | covered |
 | NFR-2 | runner diagnostics for body failure / hook timeout / engine escalation | `tests/e2e/test_native_integration.py`, `test_native_cli.py`, `test_native_runtime.py` | covered |
@@ -85,6 +95,13 @@ is empty, so the code tree matches the primary's full-suite run exactly.
   that asserts the test's own `status == "error"`.
 - **Requirement:** FR-2.
 - **Test gap:** no coverage for a script error raised in `after_each()`.
+- **Resolution (round 2):** fixed in `0849ec4e` — `_run_test_attempt` captures
+  `cleanup_trap_result = _end_error_trap()`, takes `cleanup_script_errors`, and
+  escalates the test to `"error"` with `_script_error_message(...)` merged into
+  `cleanup_parts`/`message`; `_begin_error_trap()` clears prior hits so body and
+  hook errors are not duplicated. Regression:
+  `test_native_integration_after_each_script_error_marks_test_error` asserts the
+  offending test's own `status == "error"`, exit `2`, and the error text.
 
 ### Medium
 
@@ -103,6 +120,10 @@ is empty, so the code tree matches the primary's full-suite run exactly.
   fallback is returned.
 - **Requirement:** FR-1.
 - **Test gap:** the pin itself.
+- **Resolution (round 2):** fixed in `c24022d5` — fake `gd-tools`/`gd-tools.exe`
+  sit beside a monkeypatched `sys.executable`, so checkout-first must still
+  return `[sys.executable, "-m", "gd_tools"]`, and pointing `SRC_DIR` at a missing
+  directory must return the sibling console script.
 
 #### F2 — `after_each()` timeout classification has no test
 
@@ -117,6 +138,11 @@ is empty, so the code tree matches the primary's full-suite run exactly.
   failure and the timeout text in the message.
 - **Requirement:** FR-2.
 - **Test gap:** `cleanup_timed_out`.
+- **Resolution (round 2):** fixed in `2b62ceae` —
+  `test_native_integration_after_each_timeout_marks_test_error` drives a failing
+  body followed by an `after_each` await past `test_timeout=0.5` and pins run
+  `error`, test `error`, and both `body failed first` and `after_each timed out`
+  in the message.
 
 ### Low
 
@@ -124,8 +150,9 @@ is empty, so the code tree matches the primary's full-suite run exactly.
 
 ## Plan compliance
 
-- Both phases are `verified` with `Result`, `Checkpoint`, `Evidence`; all five
-  tasks `[x]` and backed by commits `5f32d6a3`, `9214efcf`, `2bbf284a`.
+- All phases are `verified` with `Result`, `Checkpoint`, `Evidence`; all eight
+  tasks `[x]` and backed by commits `5f32d6a3`, `9214efcf`, `2bbf284a`,
+  `c24022d5`, `2b62ceae`, `0849ec4e`.
 - Deviations: the Phase 2 regression lives in
   `tests/e2e/test_native_integration.py`, recorded in `phase-2.md` as sanctioned
   by its own task text.
@@ -147,7 +174,13 @@ is empty, so the code tree matches the primary's full-suite run exactly.
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 |---|---:|---:|---:|---:|---:|---|
 | 1 | BLOCK | 0 | 1 | 2 | 0 | — |
+| 2 | PASS | 0 | 0 | 0 | 0 | F1, F2, F3 |
 
 ## Doc sync
 
-pending
+updated — `conductor/tech-stack.md` §9 gained a dated bullet recording that an
+`after_each()` assertion failure, timeout, or script error now classifies the
+test itself as `"error"` (body diagnostics retained), alongside the existing
+harness-resolution bullet from the pre-review sync. No product or guideline
+document needed a change: the native runtime contract is unchanged and no
+user-facing CLI surface moved.
