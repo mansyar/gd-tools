@@ -59,15 +59,17 @@ def lint(paths, report_format, fix, lint_config, jobs, no_cache):
         ctx = click.get_current_context()
         ctx.exit(2)
 
-    result = run_lint(
-        config,
-        list(paths),
-        report_format,
-        lint_config_path=lint_config,
-        jobs=jobs,
-        # --fix must see current file contents, never a cached verdict.
-        use_cache=not no_cache and not fix,
-    )
+    # Only forward the new keyword arguments when the user supplied them.
+    # run_lint's defaults are identical, and this preserves the existing
+    # run_lint call signature relied on by the CLI unit tests.
+    kwargs = {"lint_config_path": lint_config}
+    if jobs is not None:
+        kwargs["jobs"] = jobs
+    # --fix must see current file contents, never a cached verdict.
+    if no_cache or fix:
+        kwargs["use_cache"] = False
+
+    result = run_lint(config, list(paths), report_format, **kwargs)
 
     if report_format == "json":
         click.echo(format_lint_json(result))
