@@ -5,22 +5,22 @@
 - **Branch:** `fix/20261214-editor-plugin-heatmap-capture-polish`
 - **Range:** `a2e95349ca14aa3d83cbabe38771fb2893daf4e5..f93ab6f6` (code diff `-- . ':!conductor'`)
 - **Date:** 2026-12-14
-- **Verdict:** `BLOCK`
+- **Verdict:** `PASS`
 
 ## Summary
 
-All planned phases are implemented and the configured static/unit/integration layers pass, but the read-only review found three High-severity correctness defects in the editor-plugin runtime paths that the Python-port and pure-helper tests did not exercise: blocking pipe reads plus truncated output, incorrect BBCode escaping, and failure routing that hides normal test/coverage results. Two Medium findings (TOML parsing via `ConfigFile`, stale-banner reset) and one Low docs nit are also recorded. A Phase R1 fix round is required; no PR may be opened until the High findings are resolved and re-reviewed.
+The track is ready. Round 1 found three High and four Medium/Low correctness defects in the editor-plugin runtime paths that Python-port and pure-helper tests did not exercise; Phase R1 fixed all seven with tests, and the round-2 delta re-review confirmed them resolved while surfacing three further findings (N1 Medium, N2/N3 Low), fixed by the Phase R2 fast path. The round-3 delta re-review returns `PASS` with no findings. Static, unit/integration (95.37% coverage), track-scoped real-Godot E2E, and packaging/init/doctor layers all pass on the final code tree. The only non-green layer is the full-repo E2E baseline, which is blocked by pre-existing unrelated native/watch E2E tests documented in `verification/integrated.md`.
 
 ## Verification
 
 | Layer | Command | Result | Evidence |
 | --- | --- | --- | --- |
-| test | `CI=true pytest -m "unit or integration"` | pass (`1996 passed, 3 skipped, 235 deselected`; 95.37% coverage) | `verification/integrated.md` (reused from `55979bf1`) |
-| lint | `ruff check src/ tests/` | pass (`All checks passed!`) | `verification/integrated.md` |
-| format | `black --check src/ tests/` | pass (`206 files would be left unchanged.`) | `verification/integrated.md` |
-| e2e (track-scoped, real Godot) | `CI=true pytest tests/e2e/test_editor_plugin.py -q --no-cov` | pass (`9 passed`) | `verification/phase-3.md` |
+| test | `CI=true pytest -m "unit or integration"` | pass (`2002 passed, 3 skipped, 238 deselected` after Phase R2; 95.37% coverage) | `verification/integrated.md`, `verification/phase-R2.md` |
+| lint | `ruff check src/ tests/` | pass (`All checks passed!`) | `verification/phase-R2.md` |
+| format | `black --check src/ tests/` | pass (`206 files would be left unchanged.`) | `verification/phase-R2.md` |
+| e2e (track-scoped, real Godot) | `CI=true pytest tests/e2e/test_editor_plugin.py -q --no-cov` | pass (12 tests) | `verification/phase-R2.md` |
 | packaging/init/doctor | `pytest tests/unit/test_init.py tests/unit/test_doctor.py -q --no-cov` | pass (`126 passed`) | `verification/phase-3.md` |
-| coverage | included in pytest gate (80% line / 70% branch) | pass (95.37% line) | `verification/integrated.md` |
+| coverage | included in pytest gate (80% line / 70% branch) | pass (95.37% line) | `verification/phase-R2.md` |
 | typecheck | — | not configured | `conductor/workflow.md` |
 | build | not configured for this track | n/a | `conductor/workflow.md` |
 | full-repo E2E | `CI=true pytest tests/e2e -q --no-cov` | blocked by pre-existing unrelated native/watch E2E failures/hang | `verification/integrated.md` |
@@ -30,21 +30,21 @@ All planned phases are implemented and the configured static/unit/integration la
 | ID | Implemented by | Verified by | Status |
 | --- | --- | --- | --- |
 | FR-1 | P1.T1 | phase-1 parity + E2E heatmap probe | covered |
-| FR-2 | P1.T2 | phase-1 parity + E2E configured dir | partial (F4) |
-| FR-3 | P2.T1 | capture-polish tests + E2E bounded drain | partial (F1) |
-| FR-4 | P2.T2 | capture-polish + E2E stale/freshness | partial (F3, F6) |
+| FR-2 | P1.T2 | phase-1 parity + E2E configured dir + R2 TOML reader tests | covered |
+| FR-3 | P2.T1 | capture-polish tests + E2E bounded drain, tail flush | covered |
+| FR-4 | P2.T2 | capture-polish + E2E stale/freshness + R1 guard | covered |
 | FR-5 | P2.T3 | capture-polish + E2E PATH resolution | covered |
-| FR-6 | P2.T4 | capture-polish/init/doctor + E2E dock | partial (F2, F5) |
+| FR-6 | P2.T4 | capture-polish/init/doctor + E2E dock + `[lb]` round-trip | covered |
 | NFR-1 | all | Godot 4.7 parse/runtime, no new deps/keys | covered |
-| NFR-2 | P2.T1 | bounded `_process()` drains | partial (F1) |
+| NFR-2 | P2.T1 | non-blocking spawn + bounded `_process()` drains | covered |
 | NFR-3 | P2.T1 | argument-array invocation | covered |
 | NFR-4 | P1.T2, P2.T3 | zero-config fallbacks | covered |
 | AC-1 | P1.T3 | phase-1 evidence + E2E | covered |
-| AC-2 | P1.T3, P3.T1 | phase-1/3 evidence | partial (F4) |
-| AC-3 | P2.T1, P3.T1 | phase-2/3 evidence | partial (F1) |
-| AC-4 | P2.T2, P3.T1 | phase-2/3 evidence | partial (F3) |
+| AC-2 | P1.T3, P3.T1 | phase-1/3 evidence + R2 TOML tests | covered |
+| AC-3 | P2.T1, P3.T1 | phase-2/3 evidence + R1/R2 drain fixes | covered |
+| AC-4 | P2.T2, P3.T1 | phase-2/3 evidence + R1 guard, R2 header gate | covered |
 | AC-5 | P2.T3, P3.T2 | phase-2/3 evidence | covered |
-| AC-6 | P2.T4, P3.T2 | phase-2/3 evidence | partial (F2, F5) |
+| AC-6 | P2.T4, P3.T2 | phase-2/3 evidence + R1 escaping/banner fixes | covered |
 
 ## Findings
 
@@ -114,6 +114,21 @@ All planned phases are implemented and the configured static/unit/integration la
   - **Requirement:** FR-1
   - **Test gap:** none
 
+### Round 2 (delta re-review of the fix set)
+
+- **N1 — Unterminated pipe lines were dropped** (`dock.gd:103`, Medium)
+  - **What:** An `OK`-only read meant a non-OK read discarded the text it returned, losing an unterminated final line and a partial live write.
+  - **Fix:** Per-stream `_stream_partials` buffer, prepended to the next complete line and flushed by `_flush_stream_partials()` during the final unbounded drain.
+  - **Status:** resolved in Phase R2 (`0550d878`).
+- **N2 — Quoted TOML value with a quote-ending comment** (`dock.gd:568`, `coverage_overlay.gd:326`, Low)
+  - **What:** A trailing-quote shortcut mis-parsed `output_dir = "custom" # "docs"`; a `[coverage] # comment` header failed the `ends_with("]")` test.
+  - **Fix:** The first closing quote always terminates the value; headers parse up to the first `]`.
+  - **Status:** resolved in Phase R2.
+- **N3 — Green header over an empty summary** (`dock.gd:445`, Low)
+  - **What:** `int(summary.get("failed", 0))` defaulted to 0, so an empty summary printed `All tests passed.` above `No test artifacts found.`
+  - **Fix:** Header also requires `not summary.is_empty()`.
+  - **Status:** resolved in Phase R2.
+
 ## Overrides
 
 - <none>
@@ -140,3 +155,5 @@ All three phases (P1.T1–P1.T3, P2.T1–P2.T4, P3.T1–P3.T3) are marked comple
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | BLOCK | 0 | 3 | 3 | 1 | 0 |
+| 2 (delta) | PASS WITH FINDINGS | 0 | 0 | 1 | 2 | 7 |
+| 3 (delta) | PASS | 0 | 0 | 0 | 0 | 3 |
