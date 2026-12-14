@@ -77,6 +77,7 @@ def run_watch_mode(
     exitfirst: bool = False,
     random_order: bool = False,
     seed: int | None = None,
+    strict_orphans: bool = False,
     event_source: WatchdogEventSource | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
@@ -112,6 +113,8 @@ def run_watch_mode(
             and of the test methods within each suite, on every re-run.
         seed: Shuffle seed forwarded to every re-run. Passing one pins the
             whole session to a single reproducible order.
+        strict_orphans: Fail tests that leak orphan nodes instead of
+            warning, on every watch re-run.
         event_source: Injectable event source (defaults to watchdog).
         clock: Injectable clock for debounce timing.
         sleep: Injectable sleep used between poll ticks.
@@ -196,6 +199,7 @@ def run_watch_mode(
                 exitfirst=exitfirst,
                 random_order=random_order,
                 seed=session_seed,
+                strict_orphans=strict_orphans,
             )
         except TestFailureError as exc:
             return _watch_result(getattr(exc, "result", None), "failed")

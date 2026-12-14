@@ -47,6 +47,9 @@ used to provide. Suites extending `GdToolsTest` get:
 | Async helpers | `wait_seconds`, `wait_for_signal(signal, timeout)` (bounded), `wait_process_frame`, `wait_physics_frames` |
 | Parameterization | `parameterize`, `use_parameters` (pytest-style case names) |
 | Mocking | `double()`, `partial_double()`, `stub()`, `assert_called`, `assert_not_called`, `assert_call_count` |
+| Cleanup helpers | `auto_free()` / `autofree()`, `add_child_auto_free()` / `add_child_autofree()` (teardown frees registrations LIFO) |
+| Orphan checks | `assert_no_new_orphans(message := "")`, `get_orphan_node_count()`; the runner also reports a per-test `orphan_nodes_leaked` diagnostic (warn-only by default, failure under `[test].strict_orphans` / `--strict-orphans`) |
+| Expected engine errors | `expect_push_error(pattern)`, `get_captured_push_errors()` (count-aware demotion of matched `push_error()`s) |
 | Skipping & misc | `skip_test`, `fail`, `pending_test` |
 
 Results use the native result contract: the same statuses
@@ -62,8 +65,8 @@ and line:
 
 | Category | Constructs | Migrate to |
 |---|---|---|
-| Property/orphan/interactive assertions | `assert_setget()`, `assert_accessors()`, `assert_exports()`, `assert_property_with_backing_variable()`, `assert_freed()`, `assert_no_new_orphans()`, `pause_before_teardown()` | Direct `get`/`set` assertions; `is_instance_valid()` checks; cleanup in `postrun_teardown` |
-| Engine-error assertions | `assert_engine_error()`, `assert_engine_error_count()`, `assert_push_error()`, `assert_push_warning()`, and count variants | GdToolsTest collects engine errors and warnings natively; use its diagnostics |
+| Property/interactive assertions | `assert_setget()`, `assert_accessors()`, `assert_exports()`, `assert_property_with_backing_variable()`, `assert_freed()`, `pause_before_teardown()` | Direct `get`/`set` assertions; `is_instance_valid()` checks; cleanup in `postrun_teardown` |
+| Engine-error assertions | `assert_engine_error()`, `assert_engine_error_count()`, `assert_push_error()`, `assert_push_warning()`, and count variants | GdToolsTest collects engine errors and warnings natively; use its diagnostics. For GUT's `assert_push_error()` (still flagged by `gd-tools migrate`), queue `expect_push_error(pattern)` instead |
 | Signal helpers without a native equivalent | `assert_signal_emitted_with_parameters` (rename to `assert_signal_emitted_with_args`), `assert_has_signal`, `assert_connected`, `assert_not_connected` | Rework around `watch_signals` + `assert_signal_emitted*`, or assert connection state directly |
 | Legacy async aliases | `yield_for`, `yield_to`, `yield_frames`, `wait_until`, `wait_while`, `wait_frames`, `wait_idle_frames`, `wait_process_frames` | The native `wait_seconds`, `wait_for_signal`, `wait_process_frame`, `wait_physics_frames` equivalents, or plain `await` |
 | Version-gated skips | `skip_if_godot_version_lt()`, `skip_if_godot_version_ne()` | `skip_test()` guarded by an `Engine.get_version_info()` check |
@@ -71,6 +74,14 @@ and line:
 Signal note: `watch_signals`, `assert_signal_emitted`,
 `assert_signal_not_emitted`, `assert_signal_emit_count`, and
 `assert_signal_emitted_with_args` are native on `GdToolsTest`.
+
+Orphan/engine-error note: GUT's `assert_no_new_orphans()` is native now
+(same spelling on `GdToolsTest`), together with `auto_free()` helpers and
+opt-in strict orphan failures (`[test].strict_orphans` /
+`--strict-orphans`); GUT's `assert_push_error()` maps to
+`expect_push_error()`. The only engine-assertion family still without a
+direct native spelling is `assert_engine_error*` / `assert_push_warning*`
+-- read those from the collected diagnostics instead.
 
 ## Recommended migration steps
 

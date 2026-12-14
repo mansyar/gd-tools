@@ -85,6 +85,7 @@ def run_native_test_command(
     shard: tuple[int, int] | None = None,
     random_order: bool = False,
     seed: int | None = None,
+    strict_orphans: bool = False,
 ) -> TestResult:
     """Run native tests and return the existing CLI-facing result model.
 
@@ -122,6 +123,7 @@ def run_native_test_command(
             shard=shard,
             random_order=random_order,
             seed=seed,
+            strict_orphans=strict_orphans,
         )
     finally:
         if previous_sigterm is not None:
@@ -157,6 +159,7 @@ def _run_native_test_command(
     shard: tuple[int, int] | None = None,
     random_order: bool = False,
     seed: int | None = None,
+    strict_orphans: bool = False,
 ) -> TestResult:
     """Run native tests and return the existing CLI-facing result model.
 
@@ -193,6 +196,8 @@ def _run_native_test_command(
         seed: Shuffle seed for ``random_order``; None generates a fresh
             seed for this run. Replaying a reported seed reproduces its
             order.
+        strict_orphans: Fail tests that leak orphan nodes instead of
+            warning; forwarded to suites as ``GD_TOOLS_STRICT_ORPHANS=1``.
 
     Returns:
         The normalized CLI-facing test result.
@@ -372,6 +377,7 @@ def _run_native_test_command(
             artifact_layout=artifact_layout,
             snapshot_update=snapshot_update,
             exitfirst=exitfirst,
+            strict_orphans=strict_orphans,
             random_seed=(
                 random_order_result.seed
                 if random_order_result is not None

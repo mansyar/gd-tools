@@ -29,6 +29,15 @@ var _gd_tools_snapshot_call_count := 0
 var _gd_tools_snapshots_written: Array[String] = []
 var _gd_tools_snapshots_updated: Array[String] = []
 var _gd_tools_snapshots_matched := 0
+var _gd_tools_auto_free_objects: Array = []
+# Orphan-node baseline for the current test; -1 means not captured yet. The
+# runner re-captures it before `before_each`, so a value set earlier (by
+# `clear_failures()` on a fresh instance, or on entering the tree) is only a
+# fallback for standalone use outside the runner.
+var _gd_tools_orphan_baseline := -1
+var _gd_tools_expected_push_errors: Array[String] = []
+var _gd_tools_captured_push_errors: Array[String] = []
+var _gd_tools_matched_push_errors: Array[String] = []
 
 const _GD_TOOLS_SNAPSHOT_SERIALIZER := preload(
 	"res://addons/gd-tools-test/gd_tools_snapshot_serializer.gd"
@@ -88,6 +97,16 @@ func clear_failures() -> void:
 	_gd_tools_skipped = false
 	_gd_tools_skip_reason = ""
 	_gd_tools_reset_signal_watch()
+	# Capture the orphan baseline only once: suites call `clear_failures()`
+	# mid-test to discard recorded failures, and re-capturing there would
+	# silently forgive nodes leaked earlier in the same test.
+	if _gd_tools_orphan_baseline < 0:
+		_gd_tools_orphan_baseline = get_orphan_node_count()
+
+
+func _enter_tree() -> void:
+	if _gd_tools_orphan_baseline < 0:
+		_gd_tools_orphan_baseline = get_orphan_node_count()
 
 
 func _gd_tools_set_suite_state(state: Dictionary) -> void:
@@ -115,6 +134,208 @@ func _gd_tools_clear_test_context() -> void:
 	if _gd_tools_test_context != null:
 		_gd_tools_test_context.clear()
 	_gd_tools_test_context = null
+
+
+func auto_free(obj):
+	## Register `obj` to be freed during per-test teardown and return it.
+	##
+	## Teardown runs after `after_each`, in LIFO (reverse registration)
+	## order, so objects registered later are freed first. Already-freed
+	## instances and `RefCounted` instances are skipped silently: a
+	## `RefCounted` releases itself when its last reference goes away and
+	## must never be freed by hand. Registering a `Node` that stays outside
+	## the tree does not count against `assert_no_new_orphans()`.
+	if obj == null or typeof(obj) != TYPE_OBJECT or not is_instance_valid(obj):
+		# Nothing to register: only live `Object` instances can be freed at
+		# teardown, and checking `typeof` + `is_instance_valid` before any `is`
+		# test avoids script errors on freed instances while keeping
+		# non-Objects out of `_gd_tools_auto_free_objects`.
+		return obj
+	if _gd_tools_orphan_baseline < 0:
+		_gd_tools_orphan_baseline = get_orphan_node_count()
+	_gd_tools_auto_free_objects.append(obj)
+	return obj
+
+
+## Alias for `auto_free()`, matching the GUT spelling.
+func autofree(obj):
+	return auto_free(obj)
+
+
+func add_child_auto_free(node: Node, legible_unique_name: bool = false) -> Node:
+	## Add `node` as a child and register it with `auto_free()`.
+	##
+	## `legible_unique_name` is forwarded as `force_readable_name` to
+	## `add_child()`. Returns the registered node.
+	if node == null:
+		return null
+	add_child(node, legible_unique_name)
+	auto_free(node)
+	return node
+
+
+## Alias for `add_child_auto_free()`, matching the GUT spelling.
+func add_child_autofree(node: Node, legible_unique_name: bool = false) -> Node:
+	return add_child_auto_free(node, legible_unique_name)
+
+
+func _gd_tools_cleanup_auto_free() -> void:
+	## Free every registered object in LIFO order. Called by the runner
+	## after `after_each`; safe to call more than once.
+	while not _gd_tools_auto_free_objects.is_empty():
+		var obj = _gd_tools_auto_free_objects.pop_back()
+		# `is_instance_valid` must come before any `is` test: testing a
+		# freed instance with `is` is itself a script error in GDScript.
+		if obj == null or not is_instance_valid(obj):
+			continue
+		if obj is RefCounted:
+			continue
+		if obj is Node and (obj as Node).is_queued_for_deletion():
+			# Already scheduled for deletion; freeing again would error.
+			continue
+		obj.free()
+
+
+func get_orphan_node_count() -> int:
+	## Return the current raw `OBJECT_ORPHAN_NODE_COUNT` monitor value.
+	##
+	## This is the engine-wide count of nodes created outside the scene
+	## tree, not a per-test delta: two tests in one process share the same
+	## counter, which is why `assert_no_new_orphans()` compares against the
+	## per-test baseline instead.
+	return int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+
+func _gd_tools_begin_orphan_tracking() -> int:
+	## Capture the per-test orphan baseline and return it. The runner calls
+	## this before `before_each` for every test attempt.
+	_gd_tools_orphan_baseline = get_orphan_node_count()
+	return _gd_tools_orphan_baseline
+
+
+func _gd_tools_subtree_node_count(node: Node) -> int:
+	## Return the number of nodes in `node`'s subtree, including itself.
+	var count := 1
+	for child in node.get_children():
+		count += _gd_tools_subtree_node_count(child)
+	return count
+
+
+func _gd_tools_pending_auto_free_orphan_count() -> int:
+	## Count orphan nodes owned by pending `auto_free` registrations.
+	##
+	## Only registered `Node` roots outside the tree contribute: an
+	## in-tree node is not an orphan, and a registered descendant of another
+	## registered root is counted once, as part of that root's subtree, so
+	## nested subtrees are neither missed nor double-counted.
+	var roots: Array[Node] = []
+	var seen: Dictionary = {}
+	for obj in _gd_tools_auto_free_objects:
+		# Validity first, for the same reason as in `_gd_tools_cleanup_auto_free`.
+		if not is_instance_valid(obj) or not (obj is Node):
+			continue
+		var node := obj as Node
+		var instance_id := node.get_instance_id()
+		if seen.has(instance_id):
+			continue
+		seen[instance_id] = true
+		roots.append(node)
+	var pending := 0
+	for node in roots:
+		if node.is_inside_tree():
+			continue
+		var shadowed := false
+		var ancestor := node.get_parent()
+		while ancestor != null:
+			if seen.has(ancestor.get_instance_id()):
+				shadowed = true
+				break
+			ancestor = ancestor.get_parent()
+		if shadowed:
+			continue
+		pending += _gd_tools_subtree_node_count(node)
+	return pending
+
+
+func _gd_tools_new_orphan_count() -> int:
+	## Return orphans leaked since the baseline, ignoring pending
+	## `auto_free` subtrees that teardown will still free.
+	if _gd_tools_orphan_baseline < 0:
+		_gd_tools_orphan_baseline = get_orphan_node_count()
+	var delta := (
+		get_orphan_node_count()
+		- _gd_tools_orphan_baseline
+		- _gd_tools_pending_auto_free_orphan_count()
+	)
+	return maxi(delta, 0)
+
+
+func assert_no_new_orphans(message: String = "") -> void:
+	## Assert that no orphan nodes leaked since the per-test baseline.
+	##
+	## Nodes registered with `auto_free()` and still pending teardown do
+	## not count, including whole out-of-tree subtrees below a registered
+	## root. An untracked `Node.new()` left unfreed fails with its count.
+	var leaked := _gd_tools_new_orphan_count()
+	if leaked > 0:
+		_gd_tools_record_failure(
+			"assert_no_new_orphans",
+			_gd_tools_detail(message, "%d new orphan node(s) leaked" % leaked),
+			leaked,
+			0
+		)
+
+
+func expect_push_error(pattern: String = "") -> void:
+	## Queue an expectation that `push_error()` will be called.
+	##
+	## Each call expects exactly one matching error: captured errors are
+	## matched against the queue in registration order by substring, and
+	## an empty pattern matches any error. Matched errors are demoted by
+	## the runner so they do not escalate the run to exit 2; expectations
+	## still queued at teardown fail the test.
+	_gd_tools_expected_push_errors.append(pattern)
+
+
+func get_captured_push_errors() -> Array[String]:
+	## Return every `push_error()` message captured during this test.
+	return _gd_tools_captured_push_errors.duplicate()
+
+
+func _gd_tools_capture_push_error(captured_message: String) -> bool:
+	## Record one trapped `push_error()` and report whether it matched the
+	## earliest queued expectation that contains it as a substring.
+	##
+	## Called synchronously by the runner's logger trap, so
+	## `get_captured_push_errors()` is already up to date on the next line
+	## of test code. The empty pattern needs an explicit check because
+	## `"text".contains("")` is false in GDScript.
+	_gd_tools_captured_push_errors.append(captured_message)
+	for index in range(_gd_tools_expected_push_errors.size()):
+		var pattern := _gd_tools_expected_push_errors[index]
+		if pattern.is_empty() or captured_message.contains(pattern):
+			_gd_tools_expected_push_errors.remove_at(index)
+			_gd_tools_matched_push_errors.append(captured_message)
+			return true
+	return false
+
+
+func _gd_tools_record_unmet_push_error_expectations() -> void:
+	## Fail the test for every `expect_push_error()` that never matched.
+	## Called by the runner after `after_each` and `auto_free` cleanup.
+	if _gd_tools_expected_push_errors.is_empty():
+		return
+	var unmet := _gd_tools_expected_push_errors.duplicate()
+	_gd_tools_expected_push_errors.clear()
+	_gd_tools_record_failure(
+		"expect_push_error",
+		(
+			"Expected %d push_error(s) that never occurred: %s"
+			% [unmet.size(), unmet]
+		),
+		unmet,
+		[]
+	)
 
 
 ## Variant types whose instances answer a membership query. GDScript spells

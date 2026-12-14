@@ -23,7 +23,6 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-8 | Add orphan node/leak detection, autofree helpers, and expect_push_error | feature | high | RM-2 | — | user |
 | RM-9 | Add unified check command, doctor --fix, addons update, and JSON/SARIF parity | feature | high | RM-1 | — | user |
 | RM-10 | Implement true hash-first incremental plan cache and parallel/cached lint & format | feature | high | RM-3 | — | user |
 | RM-11 | Upgrade assertions, Doubler, and snapshot serializer for Godot types & CI check mode | feature | high | RM-2 | — | user |
