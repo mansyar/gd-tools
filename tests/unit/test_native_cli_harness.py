@@ -20,11 +20,30 @@ def _load_harness():
     return module
 
 
-def test_e2e_harness_invokes_checkout_module():
-    """The harness runs this checkout's package, not a global console script."""
-    harness = _load_harness()
+def test_e2e_harness_invokes_checkout_module(tmp_path, monkeypatch):
+    """The checkout wins even when a console script sits next to the interpreter.
 
-    assert harness._gd_tools_command() == [sys.executable, "-m", "gd_tools"]
+    A bare assertion against the real interpreter would still pass if the
+    checkout-first branch were deleted, because the fallback is the same
+    ``-m gd_tools`` command. A competing console script in ``tmp_path`` makes
+    the two branches distinguishable and pins the installed-CLI fallback too.
+    """
+    harness = _load_harness()
+    fake_executable = tmp_path / "python"
+    (tmp_path / "gd-tools").write_text("", encoding="utf-8")
+    (tmp_path / "gd-tools.exe").write_text("", encoding="utf-8")
+    monkeypatch.setattr(harness.sys, "executable", str(fake_executable))
+
+    assert (harness.SRC_DIR / "gd_tools").is_dir()
+    assert harness._gd_tools_command() == [
+        str(fake_executable),
+        "-m",
+        "gd_tools",
+    ]
+
+    # With the checkout absent, the installed console script is the fallback.
+    monkeypatch.setattr(harness, "SRC_DIR", tmp_path / "missing-src")
+    assert harness._gd_tools_command() == [str(tmp_path / "gd-tools.exe")]
 
 
 def test_e2e_harness_prepends_checkout_src_to_pythonpath(monkeypatch):
