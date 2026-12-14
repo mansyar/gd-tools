@@ -71,14 +71,22 @@ func _gd_tools_record_failure(
 		source = frame_source
 		line = int(frame.get("line", 0))
 		break
+	# Context helpers report failures under non-assertion labels and their
+	# consumers pin the plain `str()` rendering, so only enrich failures that
+	# originate from an `assert_*` method.
+	var actual_text: String = str(actual)
+	var expected_text: String = str(expected)
+	if assertion.begins_with("assert_"):
+		actual_text = _gd_tools_format_value(actual)
+		expected_text = _gd_tools_format_value(expected)
 	(
 		_gd_tools_failures
 		. append(
 			{
 				"assertion": assertion,
 				"message": message,
-				"actual": str(actual),
-				"expected": str(expected),
+				"actual": actual_text,
+				"expected": expected_text,
 				"source": source,
 				"line": line,
 			}
@@ -354,6 +362,44 @@ const _GD_TOOLS_MEMBERSHIP_TYPES := [
 	TYPE_PACKED_STRING_ARRAY,
 	TYPE_PACKED_VECTOR2_ARRAY,
 	TYPE_PACKED_VECTOR3_ARRAY,
+	TYPE_PACKED_VECTOR4_ARRAY,
+	TYPE_PACKED_COLOR_ARRAY,
+]
+
+## Variant types that support component-wise approximate comparison. They all
+## expose scalar or nested math components, so one recursive delta walker
+## covers every one of them without a special case per assertion.
+const _GD_TOOLS_ALMOST_TYPES := [
+	TYPE_INT,
+	TYPE_FLOAT,
+	TYPE_VECTOR2,
+	TYPE_VECTOR3,
+	TYPE_VECTOR4,
+	TYPE_COLOR,
+	TYPE_QUATERNION,
+	TYPE_BASIS,
+	TYPE_TRANSFORM2D,
+	TYPE_TRANSFORM3D,
+	TYPE_RECT2,
+	TYPE_AABB,
+	TYPE_PLANE,
+]
+
+## Variant types exposing `is_empty()`, accepted by assert_empty/assert_not_empty.
+const _GD_TOOLS_EMPTY_TYPES := [
+	TYPE_STRING,
+	TYPE_STRING_NAME,
+	TYPE_ARRAY,
+	TYPE_DICTIONARY,
+	TYPE_PACKED_BYTE_ARRAY,
+	TYPE_PACKED_INT32_ARRAY,
+	TYPE_PACKED_INT64_ARRAY,
+	TYPE_PACKED_FLOAT32_ARRAY,
+	TYPE_PACKED_FLOAT64_ARRAY,
+	TYPE_PACKED_STRING_ARRAY,
+	TYPE_PACKED_VECTOR2_ARRAY,
+	TYPE_PACKED_VECTOR3_ARRAY,
+	TYPE_PACKED_VECTOR4_ARRAY,
 	TYPE_PACKED_COLOR_ARRAY,
 ]
 
@@ -399,6 +445,8 @@ func _gd_tools_element_fits(container, element) -> bool:
 		return element is Vector2
 	if container is PackedVector3Array:
 		return element is Vector3
+	if container is PackedVector4Array:
+		return element is Vector4
 	if container is PackedColorArray:
 		return element is Color
 	# Array and Dictionary accept any Variant, and a user container's own `has`
@@ -433,6 +481,158 @@ func _gd_tools_record_type_failure(
 	if not hint.is_empty():
 		message += ". " + hint
 	_gd_tools_record_failure(assertion, message, value, expectation)
+
+
+func _gd_tools_format_value(value) -> String:
+	## Render a value with enough type information to make a failure legible.
+	##
+	## Plain integers keep their bare `str()` spelling so existing diagnostics
+	## remain byte-for-byte compatible. Strings are quoted and typed, floats
+	## keep their fractional spelling, and instances carry their identity.
+	if value == null:
+		return "null (Nil)"
+	var value_type := typeof(value)
+	if value_type == TYPE_INT:
+		return str(value)
+	if value_type == TYPE_STRING or value_type == TYPE_STRING_NAME:
+		return "\"%s\" (%s)" % [str(value), type_string(value_type)]
+	if value_type == TYPE_FLOAT:
+		return "%s (float)" % str(value)
+	if value_type == TYPE_OBJECT:
+		if not is_instance_valid(value):
+			return "<freed instance>"
+		if value is Node:
+			return "%s (%s, name=%s)" % [
+				str(value), value.get_class(), (value as Node).name
+			]
+		var class_label: String = value.get_class()
+		var script = value.get_script()
+		if script is Script:
+			var global_name := str((script as Script).get_global_name())
+			if not global_name.is_empty():
+				class_label = global_name
+		return "%s (%s)" % [str(value), class_label]
+	return "%s (%s)" % [str(value), type_string(value_type)]
+
+
+func _gd_tools_is_almost_type(value) -> bool:
+	## Return whether a value supports component-wise approximate comparison.
+	return _GD_TOOLS_ALMOST_TYPES.has(typeof(value))
+
+
+func _gd_tools_almost_delta(actual, expected) -> float:
+	## Return the largest absolute component difference between two values.
+	##
+	## Called only with values of the same supported type. Each branch recurses
+	## until it reaches scalar components, so one walker covers Basis axes,
+	## transforms, rectangles and planes as well as plain vectors.
+	if actual is int or actual is float:
+		return absf(float(actual) - float(expected))
+	if actual is Vector2:
+		var a: Vector2 = actual
+		var b: Vector2 = expected
+		return maxf(
+			_gd_tools_almost_delta(a.x, b.x),
+			_gd_tools_almost_delta(a.y, b.y)
+		)
+	if actual is Vector3:
+		var a: Vector3 = actual
+		var b: Vector3 = expected
+		return maxf(
+			_gd_tools_almost_delta(a.x, b.x),
+			maxf(
+				_gd_tools_almost_delta(a.y, b.y),
+				_gd_tools_almost_delta(a.z, b.z)
+			)
+		)
+	if actual is Vector4:
+		var a: Vector4 = actual
+		var b: Vector4 = expected
+		return maxf(
+			_gd_tools_almost_delta(a.x, b.x),
+			maxf(
+				_gd_tools_almost_delta(a.y, b.y),
+				maxf(
+					_gd_tools_almost_delta(a.z, b.z),
+					_gd_tools_almost_delta(a.w, b.w)
+				)
+			)
+		)
+	if actual is Color:
+		var a: Color = actual
+		var b: Color = expected
+		return maxf(
+			_gd_tools_almost_delta(a.r, b.r),
+			maxf(
+				_gd_tools_almost_delta(a.g, b.g),
+				maxf(
+					_gd_tools_almost_delta(a.b, b.b),
+					_gd_tools_almost_delta(a.a, b.a)
+				)
+			)
+		)
+	if actual is Quaternion:
+		var a: Quaternion = actual
+		var b: Quaternion = expected
+		return maxf(
+			_gd_tools_almost_delta(a.x, b.x),
+			maxf(
+				_gd_tools_almost_delta(a.y, b.y),
+				maxf(
+					_gd_tools_almost_delta(a.z, b.z),
+					_gd_tools_almost_delta(a.w, b.w)
+				)
+			)
+		)
+	if actual is Basis:
+		var a: Basis = actual
+		var b: Basis = expected
+		return maxf(
+			_gd_tools_almost_delta(a.x, b.x),
+			maxf(
+				_gd_tools_almost_delta(a.y, b.y),
+				_gd_tools_almost_delta(a.z, b.z)
+			)
+		)
+	if actual is Transform2D:
+		var a: Transform2D = actual
+		var b: Transform2D = expected
+		return maxf(
+			_gd_tools_almost_delta(a.x, b.x),
+			maxf(
+				_gd_tools_almost_delta(a.y, b.y),
+				_gd_tools_almost_delta(a.origin, b.origin)
+			)
+		)
+	if actual is Transform3D:
+		var a: Transform3D = actual
+		var b: Transform3D = expected
+		return maxf(
+			_gd_tools_almost_delta(a.basis, b.basis),
+			_gd_tools_almost_delta(a.origin, b.origin)
+		)
+	if actual is Rect2:
+		var a: Rect2 = actual
+		var b: Rect2 = expected
+		return maxf(
+			_gd_tools_almost_delta(a.position, b.position),
+			_gd_tools_almost_delta(a.size, b.size)
+		)
+	if actual is AABB:
+		var a: AABB = actual
+		var b: AABB = expected
+		return maxf(
+			_gd_tools_almost_delta(a.position, b.position),
+			_gd_tools_almost_delta(a.size, b.size)
+		)
+	if actual is Plane:
+		var a: Plane = actual
+		var b: Plane = expected
+		return maxf(
+			_gd_tools_almost_delta(a.normal, b.normal),
+			_gd_tools_almost_delta(a.d, b.d)
+		)
+	return INF
 
 
 func assert_gt(actual, expected, message: String = "") -> void:
@@ -514,22 +714,72 @@ func assert_between(value, lower, upper, message: String = "") -> void:
 
 
 func assert_almost_eq(actual, expected, max_delta, message: String = "") -> void:
-	## Assert that two numbers differ by no more than `max_delta`.
-	if not _gd_tools_is_numeric(actual):
-		_gd_tools_record_type_failure("assert_almost_eq", "a number", actual, 1)
+	## Assert that two values differ by no more than `max_delta`.
+	##
+	## Numbers and Godot's math types are compared component by component;
+	## the largest component difference decides the outcome. Both values must
+	## have the same type, and a wrong type records a clean failure (R4).
+	if not _gd_tools_is_almost_type(actual):
+		_gd_tools_record_type_failure(
+			"assert_almost_eq", "a number or Godot math type", actual, 1
+		)
 		return
-	if not _gd_tools_is_numeric(expected):
-		_gd_tools_record_type_failure("assert_almost_eq", "a number", expected, 2)
+	if not _gd_tools_is_almost_type(expected):
+		_gd_tools_record_type_failure(
+			"assert_almost_eq", "a Godot math type", expected, 2
+		)
+		return
+	if typeof(actual) != typeof(expected):
+		_gd_tools_record_type_failure(
+			"assert_almost_eq", "the same type as actual", expected, 2
+		)
 		return
 	if not _gd_tools_is_numeric(max_delta):
 		_gd_tools_record_type_failure("assert_almost_eq", "a number", max_delta, 3)
 		return
-	var delta: float = absf(float(actual) - float(expected))
+	var delta: float = _gd_tools_almost_delta(actual, expected)
 	if delta > max_delta:
 		_gd_tools_record_failure(
 			"assert_almost_eq",
 			_gd_tools_detail(
-				message, "difference %s exceeds the allowance %s" % [delta, max_delta]
+				message,
+				"difference %s exceeds the allowance %s" % [delta, max_delta]
+			),
+			actual,
+			expected
+		)
+
+
+func assert_almost_ne(actual, expected, max_delta, message: String = "") -> void:
+	## Assert that two values differ by more than `max_delta`.
+	##
+	## The inverse of `assert_almost_eq`: values closer than or equal to the
+	## allowance fail. The same type table and component-wise delta are used.
+	if not _gd_tools_is_almost_type(actual):
+		_gd_tools_record_type_failure(
+			"assert_almost_ne", "a number or Godot math type", actual, 1
+		)
+		return
+	if not _gd_tools_is_almost_type(expected):
+		_gd_tools_record_type_failure(
+			"assert_almost_ne", "a Godot math type", expected, 2
+		)
+		return
+	if typeof(actual) != typeof(expected):
+		_gd_tools_record_type_failure(
+			"assert_almost_ne", "the same type as actual", expected, 2
+		)
+		return
+	if not _gd_tools_is_numeric(max_delta):
+		_gd_tools_record_type_failure("assert_almost_ne", "a number", max_delta, 3)
+		return
+	var delta: float = _gd_tools_almost_delta(actual, expected)
+	if delta <= max_delta:
+		_gd_tools_record_failure(
+			"assert_almost_ne",
+			_gd_tools_detail(
+				message,
+				"difference %s is within the allowance %s" % [delta, max_delta]
 			),
 			actual,
 			expected
@@ -579,6 +829,12 @@ func assert_in(element, container, message: String = "") -> void:
 
 func assert_has_method(object, method, message: String = "") -> void:
 	## Assert that an object exposes a named method.
+	if object == null or (typeof(object) == TYPE_OBJECT and not is_instance_valid(object)):
+		_gd_tools_record_type_failure(
+			"assert_has_method", "a live instance", object, 1,
+			"a freed instance cannot be queried"
+		)
+		return
 	if not (object is Object):
 		_gd_tools_record_type_failure("assert_has_method", "an Object", object, 1)
 		return
@@ -596,6 +852,27 @@ func assert_has_method(object, method, message: String = "") -> void:
 
 func assert_is(actual, expected, message: String = "") -> void:
 	## Assert that two values are the SAME instance, not merely equal.
+	##
+	## The identity semantics are unchanged; this only rejects freed instances
+	## before `is_same()` can raise a script error on them.
+	if typeof(actual) == TYPE_OBJECT and not is_instance_valid(actual):
+		_gd_tools_record_type_failure(
+			"assert_is",
+			"a live value carrying reference identity",
+			actual,
+			1,
+			"a freed instance cannot be compared"
+		)
+		return
+	if typeof(expected) == TYPE_OBJECT and not is_instance_valid(expected):
+		_gd_tools_record_type_failure(
+			"assert_is",
+			"a live value carrying reference identity",
+			expected,
+			2,
+			"a freed instance cannot be compared"
+		)
+		return
 	if not _gd_tools_is_identity_bearing(actual):
 		_gd_tools_record_type_failure(
 			"assert_is",
@@ -657,6 +934,280 @@ func assert_not_null(value, message: String = "") -> void:
 	## Assert that a value is not null.
 	if value == null:
 		_gd_tools_record_failure("assert_not_null", message, value, "not null")
+
+
+func assert_is_instance_of(value, expected, message: String = "") -> void:
+	## Assert that `value` is an instance of a class name or a script.
+	##
+	## A null or freed target is rejected before any method call: querying a
+	## freed instance would raise a script error instead of failing the test.
+	if value == null or (typeof(value) == TYPE_OBJECT and not is_instance_valid(value)):
+		_gd_tools_record_type_failure(
+			"assert_is_instance_of",
+			"a live instance",
+			value,
+			1,
+			"the target is null or freed"
+		)
+		return
+	if not (value is Object):
+		_gd_tools_record_type_failure(
+			"assert_is_instance_of", "an instance", value, 1
+		)
+		return
+	if not (expected is String or expected is StringName or expected is Script):
+		_gd_tools_record_type_failure(
+			"assert_is_instance_of", "a class name or script", expected, 2
+		)
+		return
+	var expected_name := ""
+	if expected is Script:
+		var script: Script = expected
+		expected_name = str(script.get_global_name())
+		if expected_name.is_empty():
+			expected_name = script.resource_path.get_file().get_basename()
+	else:
+		expected_name = str(expected)
+	var actual_name: String = value.get_class()
+	var actual_script = value.get_script()
+	if actual_script is Script:
+		var global_name := str((actual_script as Script).get_global_name())
+		if not global_name.is_empty():
+			actual_name = global_name
+	var matches: bool = (
+		actual_name == expected_name
+		or value.is_class(expected_name)
+		or (expected is Script and actual_script == expected)
+	)
+	if not matches:
+		_gd_tools_record_failure(
+			"assert_is_instance_of",
+			_gd_tools_detail(
+				message,
+				"%s is not an instance of %s" % [actual_name, expected_name]
+			),
+			value,
+			expected_name
+		)
+
+
+func assert_typeof(value, expected_type, message: String = "") -> void:
+	## Assert that `value` has the given TYPE_* variant type.
+	if not _gd_tools_is_numeric(expected_type):
+		_gd_tools_record_type_failure(
+			"assert_typeof", "a TYPE_* constant", expected_type, 2
+		)
+		return
+	var expected := int(expected_type)
+	var actual_type := typeof(value)
+	if actual_type != expected:
+		_gd_tools_record_failure(
+			"assert_typeof",
+			_gd_tools_detail(
+				message,
+				"expected %s, got %s"
+				% [type_string(expected), type_string(actual_type)]
+			),
+			value,
+			type_string(expected)
+		)
+
+
+func _gd_tools_assert_not_in(
+	element, container, assertion: String, message: String
+) -> void:
+	## Shared guard and failure path for the two negative membership spellings.
+	if not _gd_tools_can_check_membership(container):
+		_gd_tools_record_type_failure(assertion, "a container", container, 2)
+		return
+	if not _gd_tools_element_fits(container, element):
+		_gd_tools_record_type_failure(
+			assertion, "an element the container can hold", element, 1
+		)
+		return
+	if _gd_tools_membership(container, element):
+		_gd_tools_record_failure(
+			assertion,
+			_gd_tools_detail(
+				message,
+				"%s contains %s"
+				% [type_string(typeof(container)), element]
+			),
+			container,
+			element
+		)
+
+
+func assert_not_in(element, container, message: String = "") -> void:
+	## Assert that an element is absent from a container.
+	_gd_tools_assert_not_in(element, container, "assert_not_in", message)
+
+
+func assert_does_not_have(container, element, message: String = "") -> void:
+	## Assert that a container does not hold an element (GUT spelling).
+	_gd_tools_assert_not_in(
+		element, container, "assert_does_not_have", message
+	)
+
+
+func assert_not_has_method(object, method, message: String = "") -> void:
+	## Assert that an object does not expose a named method.
+	if object == null or (typeof(object) == TYPE_OBJECT and not is_instance_valid(object)):
+		_gd_tools_record_type_failure(
+			"assert_not_has_method", "a live instance", object, 1,
+			"the target is null or freed"
+		)
+		return
+	if not (object is Object):
+		_gd_tools_record_type_failure(
+			"assert_not_has_method", "an Object", object, 1
+		)
+		return
+	if not (method is String or method is StringName):
+		_gd_tools_record_type_failure(
+			"assert_not_has_method", "a method name", method, 2
+		)
+		return
+	if object.has_method(method):
+		_gd_tools_record_failure(
+			"assert_not_has_method",
+			_gd_tools_detail(
+				message, "%s has method %s" % [object.get_class(), method]
+			),
+			object,
+			method
+		)
+
+
+func assert_has_signal(object, signal_name, message: String = "") -> void:
+	## Assert that an object declares a named signal.
+	if object == null or (typeof(object) == TYPE_OBJECT and not is_instance_valid(object)):
+		_gd_tools_record_type_failure(
+			"assert_has_signal", "a live instance", object, 1,
+			"the target is null or freed"
+		)
+		return
+	if not (object is Object):
+		_gd_tools_record_type_failure("assert_has_signal", "an Object", object, 1)
+		return
+	if not (signal_name is String or signal_name is StringName):
+		_gd_tools_record_type_failure(
+			"assert_has_signal", "a signal name", signal_name, 2
+		)
+		return
+	if not object.has_signal(signal_name):
+		_gd_tools_record_failure(
+			"assert_has_signal",
+			_gd_tools_detail(
+				message,
+				"%s has no signal %s" % [object.get_class(), signal_name]
+			),
+			object,
+			signal_name
+		)
+
+
+func _gd_tools_can_be_empty(value) -> bool:
+	## Return whether a value has a meaningful `is_empty()` query.
+	return value != null and _GD_TOOLS_EMPTY_TYPES.has(typeof(value))
+
+
+func assert_empty(value, message: String = "") -> void:
+	## Assert that a container has no elements.
+	if not _gd_tools_can_be_empty(value):
+		_gd_tools_record_type_failure("assert_empty", "a container", value, 1)
+		return
+	if not value.is_empty():
+		_gd_tools_record_failure(
+			"assert_empty",
+			_gd_tools_detail(
+				message, "%s is not empty" % _gd_tools_format_value(value)
+			),
+			value,
+			"empty"
+		)
+
+
+func assert_not_empty(value, message: String = "") -> void:
+	## Assert that a container has at least one element.
+	if not _gd_tools_can_be_empty(value):
+		_gd_tools_record_type_failure(
+			"assert_not_empty", "a container", value, 1
+		)
+		return
+	if value.is_empty():
+		_gd_tools_record_failure(
+			"assert_not_empty",
+			_gd_tools_detail(
+				message, "%s is empty" % _gd_tools_format_value(value)
+			),
+			value,
+			"a non-empty value"
+		)
+
+
+func assert_freed(value, message: String = "") -> void:
+	## Assert that an instance has been freed. Null counts as already freed.
+	if value == null:
+		return
+	if typeof(value) != TYPE_OBJECT:
+		_gd_tools_record_type_failure(
+			"assert_freed", "an Object or null", value, 1
+		)
+		return
+	if is_instance_valid(value):
+		_gd_tools_record_failure(
+			"assert_freed",
+			_gd_tools_detail(message, "instance is still valid"),
+			value,
+			"freed"
+		)
+
+
+func assert_string_contains(value, substring, message: String = "") -> void:
+	## Assert that a string contains a substring.
+	if not (value is String or value is StringName):
+		_gd_tools_record_type_failure(
+			"assert_string_contains", "a string", value, 1
+		)
+		return
+	if not (substring is String or substring is StringName):
+		_gd_tools_record_type_failure(
+			"assert_string_contains", "a substring", substring, 2
+		)
+		return
+	if not str(value).contains(str(substring)):
+		_gd_tools_record_failure(
+			"assert_string_contains",
+			_gd_tools_detail(
+				message,
+				"%s does not contain %s"
+				% [_gd_tools_format_value(value), _gd_tools_format_value(substring)]
+			),
+			value,
+			substring
+		)
+
+
+func assert_match(value, pattern, message: String = "") -> void:
+	## Assert that a string matches a wildcard pattern (`*` and `?`).
+	if not (value is String or value is StringName):
+		_gd_tools_record_type_failure("assert_match", "a string", value, 1)
+		return
+	if not (pattern is String or pattern is StringName):
+		_gd_tools_record_type_failure("assert_match", "a pattern", pattern, 2)
+		return
+	if not str(value).match(str(pattern)):
+		_gd_tools_record_failure(
+			"assert_match",
+			_gd_tools_detail(
+				message,
+				"%s does not match %s"
+				% [_gd_tools_format_value(value), _gd_tools_format_value(pattern)]
+			),
+			value,
+			pattern
+		)
 
 
 ## Return a full test double of a GDScript script.
@@ -1004,7 +1555,7 @@ func assert_call_arguments(
 
 
 func assert_property_is(
-	target: Object, property: String, expected: Variant, message: String = ""
+	target, property: String, expected: Variant, message: String = ""
 ) -> void:
 	## Assert that `target` currently holds `expected` in `property`.
 	##
@@ -1012,6 +1563,12 @@ func assert_property_is(
 	## is read via `get()` after the code under test ran. There is no
 	## property-access interception in GDScript (declared members bypass
 	## `_get`/`_set`), so this asserts values rather than access events.
+	if target == null or not is_instance_valid(target):
+		_gd_tools_record_type_failure(
+			"assert_property_is", "a live instance", target, 1,
+			"a freed instance cannot be inspected"
+		)
+		return
 	if not property in target:
 		_gd_tools_record_failure(
 			"assert_property_is",
@@ -1094,6 +1651,12 @@ func _gd_tools_order_listing(recorded: Array) -> String:
 
 func _gd_tools_assert_target_is_double(target: Object, assertion: String) -> bool:
 	## Record a failure and return true when `target` is not a double.
+	if target != null and not is_instance_valid(target):
+		_gd_tools_record_type_failure(
+			assertion, "a live instance", target, 1,
+			"a freed instance cannot be inspected"
+		)
+		return true
 	if target != null and target.get("__gd_tools") != null:
 		return false
 	_gd_tools_record_failure(
