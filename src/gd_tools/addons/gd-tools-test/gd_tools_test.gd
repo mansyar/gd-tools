@@ -19,6 +19,7 @@ var _gd_tools_wait_timer: SceneTreeTimer = null
 var _gd_tools_wait_callable = null
 var _gd_tools_mock_methods: Dictionary = {}
 var _gd_tools_typed_array_zeros: Dictionary = {}
+var _gd_tools_typed_dictionary_factories: Dictionary = {}
 var _gd_tools_stub_registry: Dictionary = {}
 var _gd_tools_signal_watchers: Dictionary = {}
 var _gd_tools_case_index := 0
@@ -407,7 +408,9 @@ const _GD_TOOLS_EMPTY_TYPES := [
 
 func _gd_tools_is_numeric(value) -> bool:
 	## Return whether a value can take part in a numeric comparison.
-	return value is int or value is float
+	## `is` would raise on a freed instance, so classify by variant type.
+	var value_type := typeof(value)
+	return value_type == TYPE_INT or value_type == TYPE_FLOAT
 
 
 func _gd_tools_is_identity_bearing(value) -> bool:
@@ -420,7 +423,11 @@ func _gd_tools_can_check_membership(value) -> bool:
 	## Return whether a value answers a membership query.
 	if _GD_TOOLS_MEMBERSHIP_TYPES.has(typeof(value)):
 		return true
-	return value is Object and value.has_method("has")
+	# `is` on a freed instance raises a script error before this guard can
+	# report a clean failure, so check validity by variant type first.
+	if typeof(value) == TYPE_OBJECT:
+		return is_instance_valid(value) and value.has_method("has")
+	return false
 
 
 func _gd_tools_element_fits(container, element) -> bool:
@@ -432,6 +439,12 @@ func _gd_tools_element_fits(container, element) -> bool:
 	## to exit 2 -- exactly the outcome spec R4 exists to prevent. Checking the
 	## container alone was not enough: `assert_has("abc", 5)` passed the container
 	## check and then raised `Invalid type in function 'contains' in base 'String'`.
+	## A freed instance must be rejected before the `is` chain below touches it.
+	if (
+		(typeof(container) == TYPE_OBJECT and not is_instance_valid(container))
+		or (typeof(element) == TYPE_OBJECT and not is_instance_valid(element))
+	):
+		return false
 	if container is String or container is PackedStringArray:
 		return element is String or element is StringName
 	if (
@@ -490,6 +503,10 @@ func _gd_tools_format_value(value) -> String:
 	## Plain integers keep their bare `str()` spelling so existing diagnostics
 	## remain byte-for-byte compatible. Strings are quoted and typed, floats
 	## keep their fractional spelling, and instances carry their identity.
+	# A freed instance compares equal to null on Godot 4.7, so it must be
+	# identified by type and validity before the null branch below.
+	if typeof(value) == TYPE_OBJECT and not is_instance_valid(value):
+		return "<freed instance>"
 	if value == null:
 		return "null (Nil)"
 	var value_type := typeof(value)
@@ -500,8 +517,6 @@ func _gd_tools_format_value(value) -> String:
 	if value_type == TYPE_FLOAT:
 		return "%s (float)" % str(value)
 	if value_type == TYPE_OBJECT:
-		if not is_instance_valid(value):
-			return "<freed instance>"
 		if value is Node:
 			return "%s (%s, name=%s)" % [
 				str(value), value.get_class(), (value as Node).name
@@ -519,6 +534,18 @@ func _gd_tools_format_value(value) -> String:
 func _gd_tools_is_almost_type(value) -> bool:
 	## Return whether a value supports component-wise approximate comparison.
 	return _GD_TOOLS_ALMOST_TYPES.has(typeof(value))
+
+
+func _gd_tools_almost_types_match(actual, expected) -> bool:
+	## Numeric scalars may mix int and float; math types must match exactly.
+	var actual_type := typeof(actual)
+	var expected_type := typeof(expected)
+	if actual_type == expected_type:
+		return true
+	return (
+		(actual_type == TYPE_INT or actual_type == TYPE_FLOAT)
+		and (expected_type == TYPE_INT or expected_type == TYPE_FLOAT)
+	)
 
 
 func _gd_tools_almost_delta(actual, expected) -> float:
@@ -719,7 +746,8 @@ func assert_almost_eq(actual, expected, max_delta, message: String = "") -> void
 	##
 	## Numbers and Godot's math types are compared component by component;
 	## the largest component difference decides the outcome. Both values must
-	## have the same type, and a wrong type records a clean failure (R4).
+	## have the same type (int and float may mix), and a wrong type records a
+	## clean failure (R4).
 	if not _gd_tools_is_almost_type(actual):
 		_gd_tools_record_type_failure(
 			"assert_almost_eq", "a number or Godot math type", actual, 1
@@ -730,7 +758,7 @@ func assert_almost_eq(actual, expected, max_delta, message: String = "") -> void
 			"assert_almost_eq", "a Godot math type", expected, 2
 		)
 		return
-	if typeof(actual) != typeof(expected):
+	if not _gd_tools_almost_types_match(actual, expected):
 		_gd_tools_record_type_failure(
 			"assert_almost_eq", "the same type as actual", expected, 2
 		)
@@ -766,7 +794,7 @@ func assert_almost_ne(actual, expected, max_delta, message: String = "") -> void
 			"assert_almost_ne", "a Godot math type", expected, 2
 		)
 		return
-	if typeof(actual) != typeof(expected):
+	if not _gd_tools_almost_types_match(actual, expected):
 		_gd_tools_record_type_failure(
 			"assert_almost_ne", "the same type as actual", expected, 2
 		)
@@ -937,6 +965,20 @@ func assert_not_null(value, message: String = "") -> void:
 		_gd_tools_record_failure("assert_not_null", message, value, "not null")
 
 
+func _gd_tools_script_inherits(actual_script, expected_name: String) -> bool:
+	## Walk a GDScript's base-script chain for a matching class name.
+	var script = actual_script
+	while script is Script:
+		var script_resource: Script = script
+		var name := str(script_resource.get_global_name())
+		if name.is_empty():
+			name = script_resource.resource_path.get_file().get_basename()
+		if name == expected_name:
+			return true
+		script = script_resource.get_base_script()
+	return false
+
+
 func assert_is_instance_of(value, expected, message: String = "") -> void:
 	## Assert that `value` is an instance of a class name or a script.
 	##
@@ -978,7 +1020,11 @@ func assert_is_instance_of(value, expected, message: String = "") -> void:
 	var matches: bool = (
 		actual_name == expected_name
 		or value.is_class(expected_name)
-		or (expected is Script and actual_script == expected)
+		or (expected is Script and is_instance_of(value, expected))
+		or (
+			(expected is String or expected is StringName)
+			and _gd_tools_script_inherits(actual_script, expected_name)
+		)
 	)
 	if not matches:
 		_gd_tools_record_failure(
@@ -1167,12 +1213,16 @@ func assert_freed(value, message: String = "") -> void:
 
 func assert_string_contains(value, substring, message: String = "") -> void:
 	## Assert that a string contains a substring.
-	if not (value is String or value is StringName):
+	# Classify by variant type: `is` would raise on a freed instance.
+	if typeof(value) != TYPE_STRING and typeof(value) != TYPE_STRING_NAME:
 		_gd_tools_record_type_failure(
 			"assert_string_contains", "a string", value, 1
 		)
 		return
-	if not (substring is String or substring is StringName):
+	if (
+		typeof(substring) != TYPE_STRING
+		and typeof(substring) != TYPE_STRING_NAME
+	):
 		_gd_tools_record_type_failure(
 			"assert_string_contains", "a substring", substring, 2
 		)
@@ -1192,10 +1242,14 @@ func assert_string_contains(value, substring, message: String = "") -> void:
 
 func assert_match(value, pattern, message: String = "") -> void:
 	## Assert that a string matches a wildcard pattern (`*` and `?`).
-	if not (value is String or value is StringName):
+	# Classify by variant type: `is` would raise on a freed instance.
+	if typeof(value) != TYPE_STRING and typeof(value) != TYPE_STRING_NAME:
 		_gd_tools_record_type_failure("assert_match", "a string", value, 1)
 		return
-	if not (pattern is String or pattern is StringName):
+	if (
+		typeof(pattern) != TYPE_STRING
+		and typeof(pattern) != TYPE_STRING_NAME
+	):
 		_gd_tools_record_type_failure("assert_match", "a pattern", pattern, 2)
 		return
 	if not str(value).match(str(pattern)):
@@ -1238,9 +1292,17 @@ func partial_double(target: Variant, init_args: Array = []) -> Object:
 ## Unlike a double, a spy exercises the real implementation, so it is the
 ## tool of choice when the behaviour under test must stay intact while calls
 ## are observed.
-func spy(target: Object, init_args: Array = []) -> Object:
-	if target == null or not is_instance_valid(target):
-		fail("spy() requires a live instance; got: %s" % [target])
+func spy(target, init_args: Array = []) -> Object:
+	# Untyped so a freed instance reaches the guard instead of being rejected
+	# at the call boundary by Godot's typed-parameter check.
+	if (
+		target == null
+		or typeof(target) != TYPE_OBJECT
+		or not is_instance_valid(target)
+	):
+		_gd_tools_record_type_failure(
+			"spy", "a live instance", target, 1, "the target is null or freed"
+		)
 		return null
 	var target_script := target.get_script() as Script
 	if target_script == null:
@@ -1328,6 +1390,10 @@ func _gd_tools_make_proxy(
 	var real: Variant = forward_target
 	if real == null and is_partial:
 		real = script.callv("new", init_args)
+		# The proxy wraps a real instance created here, not one the caller
+		# owns, so register a Node for teardown like other doubles.
+		if real is Node:
+			auto_free(real)
 	var source := GdToolsMock.Doubler.generate_proxy(
 		script.get_instance_base_type(),
 		metadata_path,
@@ -1445,6 +1511,28 @@ func _gd_tools_typed_array_zero(element_type: String) -> Variant:
 	return cached.duplicate()
 
 
+func _gd_tools_typed_dictionary_zero(hint_string: String) -> Variant:
+	## Produce an empty `Dictionary[key, value]` carrying Godot's compile-time
+	## type. A cached generated factory returns a fresh value on every call so
+	## assigning it to a typed variable never raises a runtime type error.
+	# Godot reports typed-dictionary element types as "Key;Value"; GDScript
+	# spells them "Dictionary[Key, Value]".
+	var types := hint_string.replace(";", ", ")
+	if not _gd_tools_typed_dictionary_factories.has(types):
+		var script := GDScript.new()
+		script.source_code = (
+			"func make() -> Dictionary[%s]:\n\treturn {}\n" % types
+		)
+		var factory: Variant = null
+		if script.reload() == OK and script.can_instantiate():
+			factory = script.new()
+		_gd_tools_typed_dictionary_factories[types] = factory
+	var factory: Variant = _gd_tools_typed_dictionary_factories[types]
+	if factory == null:
+		return {}
+	return factory.call("make")
+
+
 func _gd_tools_mock_return_meta(script_path: String, method: String) -> Dictionary:
 	var methods: Array = _gd_tools_mock_methods.get(script_path, [])
 	for meta in methods:
@@ -1466,12 +1554,23 @@ func _gd_tools_mock_return_meta(script_path: String, method: String) -> Dictiona
 ## take precedence over the default fallback; within one tier the most
 ## recently registered stub wins. Stubs are stored per double instance on
 ## the test instance, so they never leak into other tests or doubles.
-func stub(target: Object, method: String, args: Array = []) -> GdToolsMock.StubBuilder:
+func stub(target, method: String, args: Array = []) -> GdToolsMock.StubBuilder:
 	## Create a stub builder for one method of a double.
 	##
 	## Fails the test immediately when the target is not a double or has no
 	## such method, so a typo surfaces at setup time instead of silently
 	## registering a stub that can never match.
+	## An untyped target is required: a typed `Object` parameter rejects a
+	## freed instance at the call boundary on Godot 4.7 before this guard runs.
+	if (
+		target == null
+		or typeof(target) != TYPE_OBJECT
+		or not is_instance_valid(target)
+	):
+		_gd_tools_record_type_failure(
+			"stub", "a live instance", target, 1, "the target is null or freed"
+		)
+		return _gd_tools_disabled_stub_builder()
 	var mock: Object = target.get("__gd_tools")
 	if mock == null:
 		fail(
@@ -1626,7 +1725,7 @@ func _gd_tools_mock_default(script_path: String, method: String, index: int) -> 
 
 
 func assert_called(
-		target: Object,
+		target,
 		method: String,
 		expected_args_or_message: Variant = null,
 		message: String = ""
@@ -1639,14 +1738,17 @@ func assert_called(
 	## remain source-compatible.
 	var expected: Array = []
 	var detail_message := message
+	# An explicit [] is a real argument pattern, not an omitted argument.
+	var has_expected_args := false
 	if expected_args_or_message is Array:
 		expected = expected_args_or_message
+		has_expected_args = true
 	elif expected_args_or_message is String and detail_message.is_empty():
 		detail_message = expected_args_or_message
 	if _gd_tools_assert_target_is_double(target, "assert_called"):
 		return
 	var calls: Array = _gd_tools_double_calls(target, method)
-	if expected.is_empty():
+	if not has_expected_args:
 		if calls.is_empty():
 			_gd_tools_record_failure(
 				"assert_called",
@@ -1684,7 +1786,7 @@ func assert_called(
 		)
 
 
-func assert_not_called(target: Object, method: String, message: String = "") -> void:
+func assert_not_called(target, method: String, message: String = "") -> void:
 	## Assert that a double recorded no calls to `method`.
 	if _gd_tools_assert_target_is_double(target, "assert_not_called"):
 		return
@@ -1705,7 +1807,7 @@ func assert_not_called(target: Object, method: String, message: String = "") -> 
 		)
 
 
-func assert_call_count(target: Object, method: String, count: int, message: String = "") -> void:
+func assert_call_count(target, method: String, count: int, message: String = "") -> void:
 	## Assert that a double recorded exactly `count` calls to `method`.
 	if _gd_tools_assert_target_is_double(target, "assert_call_count"):
 		return
@@ -1728,7 +1830,7 @@ func assert_call_count(target: Object, method: String, count: int, message: Stri
 
 
 func assert_call_arguments(
-	target: Object, method: String, expected_args: Array, call_index: int = -1, message: String = ""
+	target, method: String, expected_args: Array, call_index: int = -1, message: String = ""
 ) -> void:
 	## Assert the arguments of one recorded call on a double.
 	##
@@ -1813,7 +1915,7 @@ func assert_property_is(
 		)
 
 
-func assert_call_order(target: Object, methods: Array, message: String = "") -> void:
+func assert_call_order(target, methods: Array, message: String = "") -> void:
 	## Assert that a double's calls happened in the expected relative order.
 	##
 	## The check is subsequence-based: every listed method must appear in the
@@ -1867,15 +1969,20 @@ func _gd_tools_order_listing(recorded: Array) -> String:
 	]
 
 
-func _gd_tools_assert_target_is_double(target: Object, assertion: String) -> bool:
+func _gd_tools_assert_target_is_double(target, assertion: String) -> bool:
 	## Record a failure and return true when `target` is not a double.
-	if target != null and not is_instance_valid(target):
+	## The parameter stays untyped so a freed instance reaches this guard.
+	if (
+		target == null
+		or typeof(target) != TYPE_OBJECT
+		or not is_instance_valid(target)
+	):
 		_gd_tools_record_type_failure(
 			assertion, "a live instance", target, 1,
-			"a freed instance cannot be inspected"
+			"call double() first; a freed instance cannot be inspected"
 		)
 		return true
-	if target != null and target.get("__gd_tools") != null:
+	if target.get("__gd_tools") != null:
 		return false
 	_gd_tools_record_failure(
 		assertion,
@@ -1893,7 +2000,7 @@ func _gd_tools_assert_target_is_double(target: Object, assertion: String) -> boo
 const _GD_TOOLS_SIGNAL_ARG_SLOTS := 10
 
 
-func watch_signals(target: Object) -> void:
+func watch_signals(target) -> void:
 	## Start recording every signal emission of `target` for this test.
 	##
 	## Recordings are scoped to the current test: watchers disconnect
@@ -1902,13 +2009,17 @@ func watch_signals(target: Object) -> void:
 	## fail with guidance instead of silently passing. Note that watching
 	## keeps a reference to `target` until test end, extending the lifetime
 	## of RefCounted objects.
-	if target == null or not is_instance_valid(target):
-		_gd_tools_record_failure(
-			"watch_signals",
-			"watch_signals() requires an Object to watch; got: %s" % [target]
+	if (
+		target == null
+		or typeof(target) != TYPE_OBJECT
+		or not is_instance_valid(target)
+	):
+		_gd_tools_record_type_failure(
+			"watch_signals", "an Object to watch", target, 1,
+			"the target is null or freed"
 		)
 		return
-	var target_id := target.get_instance_id()
+	var target_id: int = target.get_instance_id()
 	if _gd_tools_signal_watchers.has(target_id):
 		return
 	var connections: Dictionary = {}
@@ -1931,7 +2042,7 @@ func watch_signals(target: Object) -> void:
 	}
 
 
-func assert_signal_emitted(target: Object, signal_name: String, message: String = "") -> void:
+func assert_signal_emitted(target, signal_name: String, message: String = "") -> void:
 	## Assert that a watched object emitted `signal_name` at least once.
 	if _gd_tools_assert_target_is_watched(target, "assert_signal_emitted"):
 		return
@@ -1950,7 +2061,7 @@ func assert_signal_emitted(target: Object, signal_name: String, message: String 
 		)
 
 
-func assert_signal_not_emitted(target: Object, signal_name: String, message: String = "") -> void:
+func assert_signal_not_emitted(target, signal_name: String, message: String = "") -> void:
 	## Assert that a watched object emitted `signal_name` never.
 	if _gd_tools_assert_target_is_watched(target, "assert_signal_not_emitted"):
 		return
@@ -1971,7 +2082,7 @@ func assert_signal_not_emitted(target: Object, signal_name: String, message: Str
 
 
 func assert_signal_emit_count(
-	target: Object, signal_name: String, count: int, message: String = ""
+	target, signal_name: String, count: int, message: String = ""
 ) -> void:
 	## Assert that a watched object emitted `signal_name` exactly `count` times.
 	if _gd_tools_assert_target_is_watched(target, "assert_signal_emit_count"):
@@ -1993,7 +2104,7 @@ func assert_signal_emit_count(
 
 
 func assert_signal_emitted_with_args(
-	target: Object, signal_name: String, expected_args: Array, message: String = ""
+	target, signal_name: String, expected_args: Array, message: String = ""
 ) -> void:
 	## Assert that a watched object emitted `signal_name` with matching args.
 	##
@@ -2065,7 +2176,7 @@ func assert_signal_emitted_after(
 		)
 
 
-func _gd_tools_assert_target_is_watched(target: Object, assertion: String) -> bool:
+func _gd_tools_assert_target_is_watched(target, assertion: String) -> bool:
 	## Record a guidance failure and return true when `target` is unwatched.
 	if (
 		target != null

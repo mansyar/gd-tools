@@ -47,6 +47,10 @@ func mapping() -> Dictionary:
 	return {}
 
 
+func typed_mapping() -> Dictionary[String, int]:
+	return {}
+
+
 class Inner:
 	func describe(x: int = 3) -> String:
 		return "inner-%d" % x

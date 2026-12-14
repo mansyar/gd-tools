@@ -5,6 +5,7 @@ class_name NativeGodotTypeAssertionsSuite
 ## FR-1 acceptance fixtures: every new Godot-type assertion on satisfying input.
 
 const SUBJECT := preload("res://test/type_assertion_subject.gd")
+const SUBCLASS := preload("res://test/type_assertion_subclass.gd")
 
 
 func test_almost_eq_vector2_passes() -> void:
@@ -75,6 +76,14 @@ func test_almost_eq_numeric_still_passes() -> void:
 	assert_almost_eq(1.0, 1.05, 0.1)
 
 
+func test_almost_eq_mixed_numeric_passes() -> void:
+	assert_almost_eq(1, 1.05, 0.1)
+
+
+func test_almost_ne_mixed_numeric_passes() -> void:
+	assert_almost_ne(1, 2.0, 0.1)
+
+
 func test_almost_ne_math_types_pass() -> void:
 	assert_almost_ne(Vector2(1, 2), Vector2(3, 4), 0.1)
 	assert_almost_ne(Vector3(1, 2, 3), Vector3(4, 5, 6), 0.1)
@@ -98,6 +107,14 @@ func test_is_instance_of_accepts_script() -> void:
 func test_is_instance_of_accepts_class_name() -> void:
 	assert_is_instance_of(auto_free(Node.new()), "Node")
 	assert_is_instance_of(SUBJECT.new(), "NativeTypeAssertionSubject")
+
+
+func test_is_instance_of_accepts_subclass_script() -> void:
+	assert_is_instance_of(SUBCLASS.new(), SUBJECT)
+
+
+func test_is_instance_of_accepts_base_class_name() -> void:
+	assert_is_instance_of(SUBCLASS.new(), "NativeTypeAssertionSubject")
 
 
 func test_typeof_passes() -> void:

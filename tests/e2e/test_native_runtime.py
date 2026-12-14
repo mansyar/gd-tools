@@ -3798,9 +3798,13 @@ GODOT_TYPE_PASSING_METHODS = [
     "test_almost_eq_aabb_passes",
     "test_almost_eq_plane_passes",
     "test_almost_eq_numeric_still_passes",
+    "test_almost_eq_mixed_numeric_passes",
+    "test_almost_ne_mixed_numeric_passes",
     "test_almost_ne_math_types_pass",
     "test_is_instance_of_accepts_script",
     "test_is_instance_of_accepts_class_name",
+    "test_is_instance_of_accepts_subclass_script",
+    "test_is_instance_of_accepts_base_class_name",
     "test_typeof_passes",
     "test_not_in_passes_when_absent",
     "test_does_not_have_passes_when_absent",
@@ -3844,6 +3848,7 @@ GODOT_TYPE_FAILING_METHODS = [
     "test_eq_formats_float_failure",
     "test_eq_formats_node_failure",
     "test_eq_formats_object_failure",
+    "test_typeof_formats_freed_failure",
 ]
 
 FREED_SAFETY_METHODS = [
@@ -3854,6 +3859,18 @@ FREED_SAFETY_METHODS = [
     "test_property_is_on_freed_node",
     "test_empty_on_null",
     "test_is_on_freed_node",
+]
+
+FREED_ARGUMENT_METHODS = [
+    "test_stub_on_freed_node",
+    "test_spy_on_freed_node",
+    "test_assert_called_on_freed_node",
+    "test_watch_signals_on_freed_node",
+    "test_assert_has_on_freed_node",
+    "test_assert_not_in_on_freed_node",
+    "test_assert_string_contains_on_freed_node",
+    "test_assert_match_on_freed_node",
+    "test_assert_gt_on_freed_node",
 ]
 
 
@@ -3969,6 +3986,10 @@ def test_native_godot_type_assertions_report_formatted_failures(
     assert (
         "NativeTypeAssertionSubject" in object_failure["actual"]
     ), object_failure
+    freed_failure = _single_failure(
+        payload, "test_typeof_formats_freed_failure"
+    )
+    assert freed_failure["actual"] == "<freed instance>", freed_failure
 
 
 def test_native_freed_and_null_assertions_fail_cleanly(godot_bin, tmp_path):
@@ -4004,6 +4025,35 @@ def test_native_freed_and_null_assertions_fail_cleanly(godot_bin, tmp_path):
         assert (
             "freed" in message or "Nil" in message or "identity" in (message)
         ), (name, message)
+
+
+def test_native_freed_argument_guards_fail_cleanly(godot_bin, tmp_path):
+    """Freed arguments record failures, never script errors (NFR-2, F1/F2)."""
+    project = _prepare_project(tmp_path, godot_bin)
+    result_path = tmp_path / "freed-arguments.json"
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/freed_object_safety_suite.gd",
+            FREED_ARGUMENT_METHODS,
+            "NativeFreedObjectSafetySuite",
+        ),
+        result_path,
+        log_path=tmp_path / "freed-arguments.log",
+    )
+
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert len(payload["tests"]) == len(FREED_ARGUMENT_METHODS), payload
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert payload["status"] == "failed"
+    assert payload["engine_errors"] == [], payload["engine_errors"]
+    for name in FREED_ARGUMENT_METHODS:
+        entry = next(item for item in payload["tests"] if item["name"] == name)
+        assert entry["status"] == "failed", (name, entry["message"])
+        failure = _single_failure(payload, name)
+        assert failure["message"] != "", failure
 
 
 def test_native_assert_is_still_reference_identity(godot_bin, tmp_path):
@@ -4067,6 +4117,8 @@ DOUBLER_EDGE_METHODS = [
     "test_signal_return_default_is_a_signal",
     "test_typed_array_return_default_is_typed",
     "test_typed_dictionary_return_default_is_empty",
+    "test_typed_dictionary_return_default_is_typed",
+    "test_partial_double_node_proxy_leaves_no_orphan",
     "test_collect_methods_filters_synthetic_and_duplicate_names",
     "test_inner_class_script_can_be_doubled",
     "test_in_memory_script_can_be_doubled",
@@ -4083,6 +4135,8 @@ SPY_STUB_METHODS = [
     "test_to_do_nothing_prevents_partial_super",
     "test_assert_called_matches_expected_arguments",
     "test_assert_called_expected_arguments_failure_is_clean",
+    "test_assert_called_empty_args_rejects_calls_with_arguments",
+    "test_assert_called_empty_args_matches_zero_argument_call",
 ]
 
 

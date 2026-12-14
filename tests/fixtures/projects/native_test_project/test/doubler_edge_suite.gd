@@ -42,6 +42,23 @@ func test_typed_dictionary_return_default_is_empty() -> void:
 	assert_eq(d.mapping().size(), 0)
 
 
+func test_typed_dictionary_return_default_is_typed() -> void:
+	var d = double(EDGE)
+	var values: Dictionary[String, int] = d.typed_mapping()
+	assert_eq(values.size(), 0)
+
+
+func test_partial_double_node_proxy_leaves_no_orphan() -> void:
+	# An in-memory Node script is doubled through the forwarding proxy; the
+	# wrapped real Node must be registered for teardown like the double is.
+	var script := GDScript.new()
+	script.source_code = "extends Node\n\nfunc ping() -> void:\n\tpass\n"
+	assert_eq(script.reload(), OK)
+	var p = partial_double(script)
+	assert_true(p is Node)
+	assert_no_new_orphans("partial double wrapped Node is auto-freed")
+
+
 func test_collect_methods_filters_synthetic_and_duplicate_names() -> void:
 	var methods := GdToolsMock.Doubler.collect_methods(EDGE)
 	var seen := {}

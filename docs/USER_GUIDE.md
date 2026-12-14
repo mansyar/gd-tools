@@ -733,8 +733,9 @@ coverage plans, or in coverage reports.
 - `void` super calls are awaited so coroutine parents finish before the
   double returns; `TYPE_SIGNAL` defaults and typed `Array` / `Dictionary`
   parameters are handled without script errors.
-- `spy(instance)` wraps an existing object and records forwarded calls,
-  while `double(script).auto_free()` registers a `Node` double for teardown.
+- `spy(instance)` wraps an existing object and records forwarded calls.
+  `double()` and `partial_double()` automatically register `Node` doubles
+  for teardown, including a real `Node` instantiated to back a partial double.
   Recorded call arguments are deep-copied at call time, so later mutation
   of the originals cannot change an assertion's view of the call.
 - `stub(...).to_call(callable)` delegates to a custom implementation and

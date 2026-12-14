@@ -149,3 +149,9 @@ func test_eq_formats_node_failure() -> void:
 
 func test_eq_formats_object_failure() -> void:
 	assert_eq(SUBJECT.new(), SUBJECT.new(), "object values differ")
+
+
+func test_typeof_formats_freed_failure() -> void:
+	var actual := Node.new()
+	actual.free()
+	assert_typeof(actual, TYPE_INT, "freed values differ")

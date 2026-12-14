@@ -45,3 +45,60 @@ func test_is_on_freed_node() -> void:
 	var second := Node.new()
 	second.free()
 	assert_is(first, second)
+
+
+## R1 (NFR-2): freed values passed as arguments must fail the test cleanly
+## rather than raising a script error at an assertion's call boundary.
+
+func test_stub_on_freed_node() -> void:
+	var node := Node.new()
+	node.free()
+	stub(node, "get_name")
+
+
+func test_spy_on_freed_node() -> void:
+	var node := Node.new()
+	node.free()
+	spy(node)
+
+
+func test_assert_called_on_freed_node() -> void:
+	var node := Node.new()
+	node.free()
+	assert_called(node, "get_name")
+
+
+func test_watch_signals_on_freed_node() -> void:
+	var node := Node.new()
+	node.free()
+	watch_signals(node)
+
+
+func test_assert_has_on_freed_node() -> void:
+	var node := Node.new()
+	node.free()
+	assert_has(node, 1)
+
+
+func test_assert_not_in_on_freed_node() -> void:
+	var node := Node.new()
+	node.free()
+	assert_not_in(1, node)
+
+
+func test_assert_string_contains_on_freed_node() -> void:
+	var node := Node.new()
+	node.free()
+	assert_string_contains(node, "x")
+
+
+func test_assert_match_on_freed_node() -> void:
+	var node := Node.new()
+	node.free()
+	assert_match(node, "x*")
+
+
+func test_assert_gt_on_freed_node() -> void:
+	var node := Node.new()
+	node.free()
+	assert_gt(node, 1)

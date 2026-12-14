@@ -52,3 +52,19 @@ func test_assert_called_expected_arguments_failure_is_clean() -> void:
 	clear_failures()
 	assert_eq(failures.size(), 1)
 	assert_true("add" in str(failures[0]["message"]))
+
+
+func test_assert_called_empty_args_rejects_calls_with_arguments() -> void:
+	var d = double(SUBJECT)
+	d.add(2, 3)
+	assert_called(d, "add", [])
+	var failures := get_failures()
+	clear_failures()
+	assert_eq(failures.size(), 1)
+	assert_true("add" in str(failures[0]["message"]))
+
+
+func test_assert_called_empty_args_matches_zero_argument_call() -> void:
+	var d = double(SUBJECT)
+	d.tick()
+	assert_called(d, "tick", [])

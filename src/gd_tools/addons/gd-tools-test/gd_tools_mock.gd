@@ -167,6 +167,14 @@ func coerce(method: String, value: Variant) -> Variant:
 		return _suite._gd_tools_typed_array_zero(
 				str(return_meta["hint_string"])
 		)
+	if (
+			type_id == TYPE_DICTIONARY
+			and int(return_meta.get("hint", 0)) == PROPERTY_HINT_DICTIONARY_TYPE
+			and str(return_meta.get("hint_string", "")) != ""
+	):
+		return _suite._gd_tools_typed_dictionary_zero(
+				str(return_meta["hint_string"])
+		)
 	return _default_for_return(return_meta)
 
 
