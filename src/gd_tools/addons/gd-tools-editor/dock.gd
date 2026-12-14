@@ -3,13 +3,20 @@ extends Panel
 
 ## gd-tools dock panel.
 ##
-## Provides Run Tests / Run Coverage / Stop buttons and a results area that
+## Provides Run Tests / Run Coverage / Run File / Run Selected / Lint / Format
+## / Stop buttons and a results area that
 ## shows captured CLI stdout/stderr, run diagnostics, and a coverage summary
 ## calculated with the CLI reporter's schema v10 semantics. The CLI is spawned
 ## with OS.execute_with_pipe() and drained non-blockingly from _process(), so
 ## the editor stays responsive and output is never lost on a fast failure.
 
 const CLI_NAME := "gd-tools"
+## Run modes distinguish test invocations (which produce artifacts.json) from
+## lint/format invocations (which do not). Only test completion may render
+## results from the artifact index.
+const RUN_MODE_TEST := "test"
+const RUN_MODE_LINT := "lint"
+const RUN_MODE_FORMAT := "format"
 const MISSING_CLI_MESSAGE := (
 	"gd-tools CLI not found.\n"
 	+ "Install it with:\n"
@@ -62,6 +69,10 @@ signal coverage_updated
 
 var _run_button: Button = null
 var _coverage_button: Button = null
+var _run_file_button: Button = null
+var _run_selected_button: Button = null
+var _lint_button: Button = null
+var _format_button: Button = null
 var _stop_button: Button = null
 var _status_label: Label = null
 var _results_label: RichTextLabel = null
@@ -82,6 +93,8 @@ var _captured_output: String = ""
 var _stream_partials := {"stdout": "", "stderr": ""}
 var _pending_coverage := false
 var _run_cancelled := false
+## Mode of the active CLI invocation; reset to test for ordinary runs.
+var _run_mode: String = RUN_MODE_TEST
 
 # Launch-time snapshot for the stale-artifact guard (FR-4): a run that fails
 # early must never display artifacts.json or coverage.json from an older run.
@@ -247,7 +260,11 @@ func _find_on_path() -> String:
 ##
 ## Uses the argument-list form only (NFR-3): arguments are passed verbatim,
 ## never concatenated into a shell string. Returns ``true`` when spawned.
-func _start_cli(arguments: Array) -> bool:
+func _start_cli(
+	arguments: Array,
+	mode: String = RUN_MODE_TEST,
+) -> bool:
+	_run_mode = mode
 	_snapshot_launch()
 	var executable := _resolve_cli_executable()
 	if executable.is_empty():
@@ -334,6 +351,12 @@ func _on_run_finished(exit_code: int) -> void:
 		_status_label.text = "gd-tools not found"
 		_results_label.text = MISSING_CLI_MESSAGE
 		return
+	# Lint and format write no test artifacts. Completing one of them must not
+	# run the freshness/artifact path, which would emit a false
+	# "No test artifacts found" failure banner (FR-4 / AC-4).
+	if _run_mode != RUN_MODE_TEST:
+		_render_non_test_finished(exit_code)
+		return
 	var fresh := _artifacts_are_fresh()
 	var index: Dictionary = {}
 	if fresh:
@@ -363,6 +386,34 @@ func _on_run_finished(exit_code: int) -> void:
 	# an empty tree rather than stale items from a prior run.
 	_populate_tree_from_index(index)
 	_render_results(summary, coverage_results, exit_code, diagnostics)
+
+
+## Completion path for lint/format runs. These commands never write
+## artifacts.json, so the artifact/freshness path is deliberately skipped and
+## the captured CLI output is shown directly instead.
+func _render_non_test_finished(exit_code: int) -> void:
+	var log_text := _captured_output.strip_edges()
+	_status_label.text = _non_test_status_text(_run_mode, exit_code)
+	_results_label.text = (
+		_escape_bbcode(log_text)
+		if not log_text.is_empty()
+		else _non_test_result_text(_run_mode, exit_code)
+	)
+	_run_mode = RUN_MODE_TEST
+
+
+## Pure status-line text for a non-test completion.
+func _non_test_status_text(mode: String, exit_code: int) -> String:
+	if exit_code == 0:
+		return "gd-tools %s completed successfully" % mode
+	return "gd-tools %s exited with code %d" % [mode, exit_code]
+
+
+## Fallback results text when a non-test command produced no captured output.
+func _non_test_result_text(mode: String, exit_code: int) -> String:
+	if exit_code == 0:
+		return "gd-tools %s found no issues." % mode
+	return "gd-tools %s reported issues (exit %d). See log." % [mode, exit_code]
 
 
 func _render_failure(
@@ -1021,8 +1072,14 @@ func _load_json(path: String) -> Dictionary:
 
 
 func _set_buttons_disabled(disabled: bool) -> void:
+	# Every launch action is locked while a CLI child is active. Stop is
+	# deliberately excluded so the user can still cancel the run.
 	_run_button.disabled = disabled
 	_coverage_button.disabled = disabled
+	_run_file_button.disabled = disabled
+	_run_selected_button.disabled = disabled
+	_lint_button.disabled = disabled
+	_format_button.disabled = disabled
 
 
 func _on_run_tests_pressed() -> void:
@@ -1037,6 +1094,147 @@ func _on_run_coverage_pressed() -> void:
 		return
 	_pending_coverage = true
 	_start_cli(["test", "--coverage"])
+
+
+## Current Script Editor script, or null outside the editor / with no script.
+func _current_editor_script() -> Script:
+	if not Engine.is_editor_hint():
+		return null
+	var script_editor := EditorInterface.get_script_editor()
+	if script_editor == null:
+		return null
+	return script_editor.get_current_script() as Script
+
+
+func _current_editor_script_path() -> String:
+	var script := _current_editor_script()
+	if script == null:
+		return ""
+	return script.resource_path
+
+
+func _current_editor_script_source() -> String:
+	var script := _current_editor_script()
+	if script == null:
+		return ""
+	return script.get_source_code()
+
+
+## A script is runnable as a test when it extends GdToolsTest or follows the
+## test_*.gd naming convention used by discovery.
+func _is_test_script(
+	script_path: String,
+	script_source: String,
+) -> bool:
+	if script_path.is_empty():
+		return false
+	if script_source.contains("extends GdToolsTest"):
+		return true
+	return script_path.get_file().begins_with("test_")
+
+
+## Run File scopes a test run to the active script via the positional path
+## argument. An empty result means there is nothing runnable.
+func _build_test_file_arguments(
+	script_path: String,
+	script_source: String,
+) -> Array:
+	if not _is_test_script(script_path, script_source):
+		return []
+	return ["test", script_path]
+
+
+## Metadata of the currently selected Suite > Test tree item.
+func _selected_tree_data() -> Dictionary:
+	if _tree == null:
+		return {}
+	var selected := _tree.get_selected()
+	if selected == null:
+		return {}
+	var metadata: Variant = selected.get_metadata(0)
+	if typeof(metadata) != TYPE_DICTIONARY:
+		return {}
+	return metadata as Dictionary
+
+
+## Run Selected turns tree metadata into a path-independent selector:
+## --suite for a suite, --test for a single test, falling back to path scoping.
+func _build_selected_arguments(data: Dictionary) -> Array:
+	var kind := str(data.get("kind", ""))
+	var name := str(data.get("name", ""))
+	var script_path := str(data.get("script", ""))
+	if kind == "suite" and not name.is_empty():
+		return ["test", "--suite", name]
+	if kind == "test" and not name.is_empty():
+		return ["test", "--test", name]
+	if not script_path.is_empty():
+		return ["test", script_path]
+	return []
+
+
+## Lint scopes to the active script when one is open, else to the project.
+func _build_lint_arguments(path: String) -> Array:
+	var args := ["lint"]
+	if not path.is_empty():
+		args.append(path)
+	return args
+
+
+## Formatting is non-destructive by default: --check reports what would
+## change instead of rewriting files.
+func _build_format_arguments(path: String) -> Array:
+	var args := ["format", "--check"]
+	if not path.is_empty():
+		args.append(path)
+	return args
+
+
+## Shows a graceful message when an action has no script/selection to act on;
+## no CLI child is started in that case.
+func _report_no_action(message: String) -> void:
+	_status_label.text = message
+	_results_label.text = message
+
+
+func _on_run_file_pressed() -> void:
+	if _process_id > 0:
+		return
+	var path := _current_editor_script_path()
+	var source := _current_editor_script_source()
+	var arguments := _build_test_file_arguments(path, source)
+	if arguments.is_empty():
+		_report_no_action(
+			"Run File: open a GdToolsTest script in the Script Editor first."
+		)
+		return
+	_pending_coverage = false
+	_start_cli(arguments)
+
+
+func _on_run_selected_pressed() -> void:
+	if _process_id > 0:
+		return
+	var arguments := _build_selected_arguments(_selected_tree_data())
+	if arguments.is_empty():
+		_report_no_action("Run Selected: select a suite or test in the tree first.")
+		return
+	_pending_coverage = false
+	_start_cli(arguments)
+
+
+func _on_lint_pressed() -> void:
+	if _process_id > 0:
+		return
+	_start_cli(_build_lint_arguments(_current_editor_script_path()), RUN_MODE_LINT)
+
+
+func _on_format_pressed() -> void:
+	if _process_id > 0:
+		return
+	_start_cli(
+		_build_format_arguments(_current_editor_script_path()),
+		RUN_MODE_FORMAT,
+	)
 
 
 ## Cancels the active child without touching stale artifact files. The
@@ -1101,6 +1299,30 @@ func _build_ui() -> void:
 	_coverage_button.text = "Run Coverage"
 	_coverage_button.pressed.connect(_on_run_coverage_pressed)
 	buttons.add_child(_coverage_button)
+
+	_run_file_button = Button.new()
+	_run_file_button.name = "RunFileButton"
+	_run_file_button.text = "Run File"
+	_run_file_button.pressed.connect(_on_run_file_pressed)
+	buttons.add_child(_run_file_button)
+
+	_run_selected_button = Button.new()
+	_run_selected_button.name = "RunSelectedButton"
+	_run_selected_button.text = "Run Selected"
+	_run_selected_button.pressed.connect(_on_run_selected_pressed)
+	buttons.add_child(_run_selected_button)
+
+	_lint_button = Button.new()
+	_lint_button.name = "LintButton"
+	_lint_button.text = "Lint"
+	_lint_button.pressed.connect(_on_lint_pressed)
+	buttons.add_child(_lint_button)
+
+	_format_button = Button.new()
+	_format_button.name = "FormatButton"
+	_format_button.text = "Format"
+	_format_button.pressed.connect(_on_format_pressed)
+	buttons.add_child(_format_button)
 
 	_stop_button = Button.new()
 	_stop_button.name = "StopButton"

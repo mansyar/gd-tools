@@ -427,6 +427,134 @@ func _initialize() -> void:
 \t_out["item_jump"] = dock._resolve_and_jump(jump_data, false)
 \t_out["jump_none"] = dock._parse_jump_target({})
 
+\t# Phase 2 (FR-3/FR-4/FR-5): action argument builders are path-independent
+\t# and gracefully empty when there is no script or tree selection.
+\t_out["run_file_args"] = dock._build_test_file_arguments(
+\t\t"res://test/test_math.gd", "extends GdToolsTest\\n"
+\t)
+\t_out["run_file_args_by_name"] = dock._build_test_file_arguments(
+\t\t"res://test/test_math.gd", "extends Node\\n"
+\t)
+\t_out["run_file_args_empty"] = dock._build_test_file_arguments("", "")
+\t_out["run_file_args_non_test"] = dock._build_test_file_arguments(
+\t\t"res://subject.gd", "extends Node\\n"
+\t)
+\t_out["selected_suite_args"] = dock._build_selected_arguments(
+\t\t{
+\t\t\t"kind": "suite",
+\t\t\t"name": "MathSuite",
+\t\t\t"script": "res://test/test_math.gd",
+\t\t}
+\t)
+\t_out["selected_test_args"] = dock._build_selected_arguments(
+\t\t{
+\t\t\t"kind": "test",
+\t\t\t"name": "test_divide",
+\t\t\t"script": "res://test/test_math.gd",
+\t\t}
+\t)
+\t_out["selected_path_args"] = dock._build_selected_arguments(
+\t\t{"kind": "test", "script": "res://test/test_math.gd"}
+\t)
+\t_out["selected_empty_args"] = dock._build_selected_arguments({})
+\t_out["lint_args"] = dock._build_lint_arguments("res://test/test_math.gd")
+\t_out["lint_args_project"] = dock._build_lint_arguments("")
+\t_out["format_args"] = dock._build_format_arguments(
+\t\t"res://test/test_math.gd"
+\t)
+\t_out["format_args_project"] = dock._build_format_arguments("")
+\t_out["non_test_status_ok"] = dock._non_test_status_text("lint", 0)
+\t_out["non_test_status_fail"] = dock._non_test_status_text("format", 1)
+\t_out["non_test_result_ok"] = dock._non_test_result_text("lint", 0)
+\t_out["non_test_result_fail"] = dock._non_test_result_text("format", 1)
+
+\t# A real tree selection supplies Run Selected metadata.
+\tvar action_tree := Tree.new()
+\tdock._tree = action_tree
+\tvar action_root := action_tree.create_item()
+\tvar action_suite := action_tree.create_item(action_root)
+\taction_suite.set_metadata(
+\t\t0,
+\t\t{
+\t\t\t"kind": "suite",
+\t\t\t"name": "MathSuite",
+\t\t\t"script": "res://test/test_math.gd",
+\t\t},
+\t)
+\taction_tree.set_selected(action_suite, 0)
+\t_out["selected_tree_data"] = dock._selected_tree_data()
+\t_out["selected_tree_args"] = dock._build_selected_arguments(
+\t\tdock._selected_tree_data()
+\t)
+\taction_tree.clear()
+\t_out["selected_none"] = dock._selected_tree_data()
+\tdock._tree = null
+
+\t# All six launch actions lock together while a run is active; Stop is not
+\t# one of them.
+\tvar action_run_file := Button.new()
+\tvar action_run_selected := Button.new()
+\tvar action_lint := Button.new()
+\tvar action_format := Button.new()
+\tdock._run_file_button = action_run_file
+\tdock._run_selected_button = action_run_selected
+\tdock._lint_button = action_lint
+\tdock._format_button = action_format
+\tstop_button.disabled = false
+\tdock._set_buttons_disabled(true)
+\t_out["buttons_busy"] = [
+\t\trun_button.disabled,
+\t\tcoverage_button.disabled,
+\t\taction_run_file.disabled,
+\t\taction_run_selected.disabled,
+\t\taction_lint.disabled,
+\t\taction_format.disabled,
+\t]
+\t_out["stop_stays_enabled_busy"] = not stop_button.disabled
+\tdock._set_buttons_disabled(false)
+\t_out["buttons_idle"] = [
+\t\trun_button.disabled,
+\t\tcoverage_button.disabled,
+\t\taction_run_file.disabled,
+\t\taction_run_selected.disabled,
+\t\taction_lint.disabled,
+\t\taction_format.disabled,
+\t]
+
+\t# With no Script Editor script and no tree selection, both actions report
+\t# gracefully instead of launching anything.
+\tvar action_status := Label.new()
+\tvar action_results := RichTextLabel.new()
+\tdock._status_label = action_status
+\tdock._results_label = action_results
+\tdock._on_run_file_pressed()
+\t_out["run_file_no_script_status"] = action_status.text
+\tdock._on_run_selected_pressed()
+\t_out["run_selected_no_selection_status"] = action_status.text
+
+\t# Lint/format completion must not inspect artifacts or emit the false
+\t# "No test artifacts found" banner, even though a fresh artifact exists.
+\tdock._captured_output = "lint clean\\n"
+\tdock._launch_index_path = "res://.gd-tools/artifacts/run-1/artifacts.json"
+\tdock._launch_index_mtime = 0
+\tdock._run_cancelled = false
+\tdock._run_mode = "lint"
+\tdock._on_run_finished(0)
+\t_out["non_test_finish_status"] = action_status.text
+\t_out["non_test_finish_results"] = action_results.text
+\t_out["non_test_no_artifact_alarm"] = (
+\t\t"No test artifacts found" not in str(action_results.text)
+\t)
+\t_out["non_test_mode_reset"] = dock._run_mode == "test"
+
+\taction_run_file.free()
+\taction_run_selected.free()
+\taction_lint.free()
+\taction_format.free()
+\taction_tree.free()
+\taction_status.free()
+\taction_results.free()
+
 \trun_button.free()
 \tcoverage_button.free()
 \tstop_button.free()
@@ -830,3 +958,80 @@ def test_jump_normalizes_paths_and_resolves_tree_item(probe_output):
         "line": 42,
         "source": "diagnostic",
     }
+
+
+@pytest.mark.slow
+def test_run_file_and_selected_build_path_independent_args(probe_output):
+    """FR-3: Run File scopes by path; Run Selected uses --suite/--test."""
+    out, _ = probe_output
+    assert out["run_file_args"] == ["test", "res://test/test_math.gd"]
+    assert out["run_file_args_by_name"] == [
+        "test",
+        "res://test/test_math.gd",
+    ]
+    assert out["run_file_args_empty"] == []
+    assert out["run_file_args_non_test"] == []
+    assert out["selected_suite_args"] == [
+        "test",
+        "--suite",
+        "MathSuite",
+    ]
+    assert out["selected_test_args"] == [
+        "test",
+        "--test",
+        "test_divide",
+    ]
+    assert out["selected_path_args"] == ["test", "res://test/test_math.gd"]
+    assert out["selected_empty_args"] == []
+    assert out["selected_tree_data"] == {
+        "kind": "suite",
+        "name": "MathSuite",
+        "script": "res://test/test_math.gd",
+    }
+    assert out["selected_tree_args"] == [
+        "test",
+        "--suite",
+        "MathSuite",
+    ]
+    assert out["selected_none"] == {}
+
+
+@pytest.mark.slow
+def test_lint_and_format_use_non_destructive_check(probe_output):
+    """FR-4/FR-5: lint is path-scoped; format defaults to --check."""
+    out, _ = probe_output
+    assert out["lint_args"] == ["lint", "res://test/test_math.gd"]
+    assert out["lint_args_project"] == ["lint"]
+    assert out["format_args"] == [
+        "format",
+        "--check",
+        "res://test/test_math.gd",
+    ]
+    assert out["format_args_project"] == ["format", "--check"]
+
+
+@pytest.mark.slow
+def test_non_test_finish_skips_artifact_path(probe_output):
+    """AC-4: lint/format completion never reports a missing test artifact."""
+    out, _ = probe_output
+    assert out["non_test_status_ok"] == "gd-tools lint completed successfully"
+    assert out["non_test_status_fail"] == "gd-tools format exited with code 1"
+    assert out["non_test_result_ok"] == "gd-tools lint found no issues."
+    assert "format reported issues" in out["non_test_result_fail"]
+    assert out["non_test_finish_status"].startswith(
+        "gd-tools lint completed successfully"
+    )
+    assert "lint clean" in out["non_test_finish_results"]
+    assert out["non_test_no_artifact_alarm"] is True
+    assert out["non_test_mode_reset"] is True
+
+
+@pytest.mark.slow
+def test_action_buttons_lock_and_no_action_is_graceful(probe_output):
+    """FR-3: all launch actions lock together; empty inputs are handled."""
+    out, _ = probe_output
+    assert out["buttons_busy"] == [True] * 6
+    assert out["stop_stays_enabled_busy"] is True
+    assert out["buttons_idle"] == [False] * 6
+    assert out["run_file_no_script_status"].startswith("Run File:")
+    assert out["run_selected_no_selection_status"].startswith("Run Selected:")

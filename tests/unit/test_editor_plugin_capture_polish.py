@@ -1035,3 +1035,213 @@ def test_dock_source_clears_tree_on_launch_failure_and_empty_results():
         assert "_clear_tree()" in body
     finished = source.split("func _on_run_finished(")[1].split("\n\nfunc ")[0]
     assert "_populate_tree_from_index(index)" in finished
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 / FR-3, FR-4, FR-5: dock actions and non-test completion
+# ---------------------------------------------------------------------------
+
+
+def gd_is_test_script(script_path: str, script_source: str) -> bool:
+    """Port of ``dock.gd::_is_test_script``."""
+    if not script_path:
+        return False
+    if "extends GdToolsTest" in script_source:
+        return True
+    return script_path.rsplit("/", 1)[-1].startswith("test_")
+
+
+def gd_build_test_file_arguments(
+    script_path: str, script_source: str
+) -> list[str]:
+    """Port of ``dock.gd::_build_test_file_arguments`` (Run File)."""
+    if not gd_is_test_script(script_path, script_source):
+        return []
+    return ["test", script_path]
+
+
+def gd_build_selected_arguments(data: dict) -> list[str]:
+    """Port of ``dock.gd::_build_selected_arguments`` (Run Selected)."""
+    kind = str(data.get("kind", ""))
+    name = str(data.get("name", ""))
+    script_path = str(data.get("script", ""))
+    if kind == "suite" and name:
+        return ["test", "--suite", name]
+    if kind == "test" and name:
+        return ["test", "--test", name]
+    if script_path:
+        return ["test", script_path]
+    return []
+
+
+def gd_build_lint_arguments(path: str) -> list[str]:
+    """Port of ``dock.gd::_build_lint_arguments``."""
+    return ["lint"] + ([path] if path else [])
+
+
+def gd_build_format_arguments(path: str) -> list[str]:
+    """Port of ``dock.gd::_build_format_arguments`` (non-destructive)."""
+    return ["format", "--check"] + ([path] if path else [])
+
+
+def gd_non_test_status_text(mode: str, exit_code: int) -> str:
+    """Port of ``dock.gd::_non_test_status_text``."""
+    if exit_code == 0:
+        return f"gd-tools {mode} completed successfully"
+    return f"gd-tools {mode} exited with code {exit_code}"
+
+
+def gd_non_test_result_text(mode: str, exit_code: int) -> str:
+    """Port of ``dock.gd::_non_test_result_text``."""
+    if exit_code == 0:
+        return f"gd-tools {mode} found no issues."
+    return f"gd-tools {mode} reported issues (exit {exit_code}). See log."
+
+
+@pytest.mark.parametrize(
+    ("path", "source", "expected"),
+    [
+        (
+            "res://test/test_math.gd",
+            "extends GdToolsTest\n",
+            ["test", "res://test/test_math.gd"],
+        ),
+        (
+            "res://test/test_math.gd",
+            "extends Node\n",
+            ["test", "res://test/test_math.gd"],
+        ),
+        ("res://subject.gd", "extends Node\n", []),
+        ("", "extends GdToolsTest\n", []),
+    ],
+)
+def test_gd_run_file_arguments_are_path_scoped_and_guarded(
+    path, source, expected
+):
+    """FR-3: Run File scopes by path and rejects empty/non-test scripts."""
+    assert gd_build_test_file_arguments(path, source) == expected
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (
+            {"kind": "suite", "name": "MathSuite", "script": "res://t.gd"},
+            ["test", "--suite", "MathSuite"],
+        ),
+        (
+            {"kind": "test", "name": "test_divide", "script": "res://t.gd"},
+            ["test", "--test", "test_divide"],
+        ),
+        ({"kind": "test", "script": "res://t.gd"}, ["test", "res://t.gd"]),
+        ({}, []),
+    ],
+)
+def test_gd_selected_arguments_use_suite_test_or_path(data, expected):
+    """FR-3: selectors are path-independent with a path fallback."""
+    assert gd_build_selected_arguments(data) == expected
+
+
+def test_gd_lint_and_format_arguments_are_non_destructive():
+    """FR-4/FR-5: lint is path-scoped; format defaults to --check."""
+    assert gd_build_lint_arguments("res://test/test_math.gd") == [
+        "lint",
+        "res://test/test_math.gd",
+    ]
+    assert gd_build_lint_arguments("") == ["lint"]
+    assert gd_build_format_arguments("res://test/test_math.gd") == [
+        "format",
+        "--check",
+        "res://test/test_math.gd",
+    ]
+    assert gd_build_format_arguments("") == ["format", "--check"]
+
+
+def test_gd_non_test_completion_text():
+    """AC-4: non-test completion text never mentions test artifacts."""
+    assert gd_non_test_status_text("lint", 0) == (
+        "gd-tools lint completed successfully"
+    )
+    assert gd_non_test_status_text("format", 1) == (
+        "gd-tools format exited with code 1"
+    )
+    assert (
+        gd_non_test_result_text("lint", 0) == "gd-tools lint found no issues."
+    )
+    assert "reported issues" in gd_non_test_result_text("format", 1)
+    for message in (
+        gd_non_test_status_text("lint", 0),
+        gd_non_test_result_text("format", 1),
+    ):
+        assert "artifact" not in message.lower()
+
+
+def test_dock_source_adds_actions_with_mode_aware_completion():
+    """FR-3/FR-4/FR-5: four new actions, shared lock, non-test finish."""
+    source = DOCK.read_text(encoding="utf-8")
+    for token in (
+        'const RUN_MODE_TEST := "test"',
+        'const RUN_MODE_LINT := "lint"',
+        'const RUN_MODE_FORMAT := "format"',
+        "var _run_mode: String = RUN_MODE_TEST",
+        "func _start_cli(",
+        "mode: String = RUN_MODE_TEST",
+        "func _is_test_script(",
+        "func _build_test_file_arguments(",
+        "func _selected_tree_data(",
+        "func _build_selected_arguments(",
+        "func _build_lint_arguments(",
+        "func _build_format_arguments(",
+        "func _render_non_test_finished(",
+        "func _non_test_status_text(",
+        "func _non_test_result_text(",
+        "func _report_no_action(",
+        "func _on_run_file_pressed(",
+        "func _on_run_selected_pressed(",
+        "func _on_lint_pressed(",
+        "func _on_format_pressed(",
+        "_run_file_button.pressed.connect(_on_run_file_pressed)",
+        "_run_selected_button.pressed.connect(_on_run_selected_pressed)",
+        "_lint_button.pressed.connect(_on_lint_pressed)",
+        "_format_button.pressed.connect(_on_format_pressed)",
+        '_run_file_button.text = "Run File"',
+        '_run_selected_button.text = "Run Selected"',
+        '_lint_button.text = "Lint"',
+        '_format_button.text = "Format"',
+    ):
+        assert token in source
+
+    disabled = source.split("func _set_buttons_disabled(")[1].split(
+        "\n\nfunc "
+    )[0]
+    for button in (
+        "_run_button",
+        "_coverage_button",
+        "_run_file_button",
+        "_run_selected_button",
+        "_lint_button",
+        "_format_button",
+    ):
+        assert f"{button}.disabled = disabled" in disabled
+    assert "_stop_button" not in disabled
+
+    finished = source.split("func _on_run_finished(")[1].split("\n\nfunc ")[0]
+    assert "if _run_mode != RUN_MODE_TEST:" in finished
+    assert "_render_non_test_finished(exit_code)" in finished
+    assert "return" in finished
+    non_test = source.split("func _render_non_test_finished(")[1].split(
+        "\n\nfunc "
+    )[0]
+    for forbidden in (
+        "_artifacts_are_fresh",
+        "_load_json",
+        "_populate_tree",
+        "No test artifacts found",
+        "coverage_updated",
+    ):
+        assert forbidden not in non_test
+    format_args = source.split("func _build_format_arguments(")[1].split(
+        "\n\nfunc "
+    )[0]
+    assert '"--check"' in format_args
+    assert '"--diff"' not in format_args
