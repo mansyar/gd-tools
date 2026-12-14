@@ -40,11 +40,11 @@
 - **Covers:** FR-3, NFR-1, NFR-2, NFR-3, AC-3
 - **Touches:** `src/gd_tools/format_runner.py`, `src/gd_tools/commands/format.py`, `tests/unit/test_format_runner.py`, `tests/integration/test_format_integration.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_format_runner.py tests/integration/test_format_integration.py`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P3.T1: Implement atomic clean-file format cache under `.gd-tools/cache/format/` keyed on `max_line_length`, `gdtoolkit` version, and file hash** — covers: FR-3
-- [ ] **P3.T2: Add `ThreadPoolExecutor` parallel execution (`--jobs`/`-j`, `--no-cache`) to `format_runner.py` & `commands/format.py` preserving safety checks** — covers: FR-3
-- [ ] **P3.T3: Add unit and integration tests for cached/parallel `--check`/`--diff`/write format runs and corruption fail-open behavior** — covers: AC-3
+- [x] **P3.T1: Implement atomic clean-file format cache under `.gd-tools/cache/format/` keyed on `max_line_length`, `gdtoolkit` version, and file hash** — covers: FR-3
+- [x] **P3.T2: Add `ThreadPoolExecutor` parallel execution (`--jobs`/`-j`, `--no-cache`) to `format_runner.py` & `commands/format.py` preserving safety checks** — covers: FR-3
+- [x] **P3.T3: Add unit and integration tests for cached/parallel `--check`/`--diff`/write format runs and corruption fail-open behavior** — covers: AC-3
 
 ## Phase 4: Config Schema, Clean Target Integration, Benchmarks & Docs Sync
 
