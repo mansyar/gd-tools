@@ -6,7 +6,7 @@
   "priority": "high",
   "depends_on": [],
   "created_at": "2026-12-13T20:54:00Z",
-  "updated_at": "2026-12-14T10:55:00+11:00",
+  "updated_at": "2026-12-14T11:06:00+11:00",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "fix/20261214-coverage-accuracy-report-fixes",
@@ -18,7 +18,7 @@
     "tasks_total": 13,
     "tasks_done": 13
   },
-  "last_checkpoint": "179ed153",
+  "last_checkpoint": "708d48e8",
   "review_verdict": "BLOCK",
   "review_rounds": 1,
   "doc_sync": "pending",
