@@ -14,11 +14,11 @@
 - **Covers:** FR-1, NFR-1, NFR-2, NFR-3, AC-1
 - **Touches:** `src/gd_tools/coverage/plan_generator.py`, `tests/unit/test_plan_generator*.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_plan_generator.py tests/unit/test_plan_generator_boolops.py tests/unit/test_plan_generator_inference_ignores.py`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P1.T1: Implement `plan.meta.json` sidecar schema with tool/config invalidation and `(mtime_ns, size)` -> SHA-256 verification** — covers: FR-1
-- [ ] **P1.T2: Implement zero-parse cache hits and per-file incremental `FilePlan` reuse + sequential `file_id` re-indexing in `generate_plan_cached`** — covers: FR-1
-- [ ] **P1.T3: Add unit tests verifying zero-parse hits, post-`touch` SHA-256 hits, single-file incremental misses, and config/version invalidation** — covers: AC-1
+- [x] **P1.T1: Implement `plan.meta.json` sidecar schema with tool/config invalidation and `(mtime_ns, size)` -> SHA-256 verification** — covers: FR-1
+- [x] **P1.T2: Implement zero-parse cache hits and per-file incremental `FilePlan` reuse + sequential `file_id` re-indexing in `generate_plan_cached`** — covers: FR-1
+- [x] **P1.T3: Add unit tests verifying zero-parse hits, post-`touch` SHA-256 hits, single-file incremental misses, and config/version invalidation** — covers: AC-1
 
 ## Phase 2: Parallel & Cached Lint Runner and CLI
 
