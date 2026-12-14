@@ -391,4 +391,4 @@ _Archived tracks live in `./archive/`._
 
 - [x] **Track: Add orphan node/leak detection, autofree helpers, and expect_push_error** — [20261214-orphan-leak-detection-expect-push-error](./archive/20261214-orphan-leak-detection-expect-push-error/index.md) — feature — high
 
-- [ ] **Track: Implement true hash-first incremental plan cache and parallel/cached lint & format** — [20261214-incremental-plan-cache-parallel-lint-format](./tracks/20261214-incremental-plan-cache-parallel-lint-format/index.md) — feature — high
+- [~] **Track: Implement true hash-first incremental plan cache and parallel/cached lint & format** — [20261214-incremental-plan-cache-parallel-lint-format](./tracks/20261214-incremental-plan-cache-parallel-lint-format/index.md) — feature — high

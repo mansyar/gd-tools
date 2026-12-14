@@ -2,16 +2,16 @@
   "id": "20261214-incremental-plan-cache-parallel-lint-format",
   "title": "Implement true hash-first incremental plan cache and parallel/cached lint & format",
   "type": "feature",
-  "status": "new",
+  "status": "in_progress",
   "priority": "high",
   "depends_on": [
     "20261214-coverage-accuracy-report-fixes"
   ],
   "created_at": "2026-12-14T05:38:36Z",
-  "updated_at": "2026-12-14T05:38:36Z",
+  "updated_at": "2026-12-14T05:43:30Z",
   "spec": "spec.md",
   "plan": "plan.md",
-  "branch": "feat/20261214-incremental-plan-cache-parallel-lint-format",
+  "branch": "t3/incremental-plan-cache-parallel-lint-format",
   "base_branch": "main",
   "base_sha": "a2e95349ca14aa3d83cbabe38771fb2893daf4e5",
   "progress": {
