@@ -177,6 +177,7 @@ class _SuiteContext:
     coverage: NativeCoverage | None
     parallel: int = 1
     snapshot_update: bool = False
+    snapshot_check: bool = False
     strict_orphans: bool = False
     # The shuffle seed behind a random-order run, so the incomplete index
     # published on interrupt can still be replayed. None when unrandomized.
@@ -276,6 +277,7 @@ def run_native_tests(
     artifact_layout: NativeArtifactLayout | None = None,
     parallel: int | None = None,
     snapshot_update: bool = False,
+    snapshot_check: bool = False,
     exitfirst: bool = False,
     random_seed: int | None = None,
     strict_orphans: bool = False,
@@ -300,6 +302,9 @@ def run_native_tests(
             order.
         snapshot_update: When True, the runner rewrites mismatched and
             malformed snapshots instead of failing their tests.
+        snapshot_check: When True, the runner fails missing snapshots
+            instead of writing them on first sight. Update mode wins when
+            both flags are set.
         exitfirst: When True (fail-fast), stop dispatching new suites after
             the first suite whose final aggregated result is a failure or an
             infrastructure error. In-flight suites finish and are collected;
@@ -338,6 +343,7 @@ def run_native_tests(
         coverage=coverage,
         parallel=parallel if parallel and parallel > 1 else 1,
         snapshot_update=snapshot_update,
+        snapshot_check=snapshot_check,
         random_seed=random_seed,
         strict_orphans=strict_orphans,
     )
@@ -675,6 +681,12 @@ def _execute_suite(
     )
     if context.snapshot_update:
         env["GD_TOOLS_SNAPSHOT_UPDATE"] = "1"
+    if context.snapshot_check:
+        env["GD_TOOLS_SNAPSHOT_CHECK"] = "1"
+    else:
+        # Clear any inherited value so disabled/default runs never inherit
+        # check mode from a caller's CI environment.
+        env.pop("GD_TOOLS_SNAPSHOT_CHECK", None)
     if context.strict_orphans:
         env["GD_TOOLS_STRICT_ORPHANS"] = "1"
     else:

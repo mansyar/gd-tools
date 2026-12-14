@@ -28,6 +28,8 @@ def _state(**overrides: object) -> FlagState:
         "changed": False,
         "base": None,
         "shard": None,
+        "snapshot_check": False,
+        "snapshot_update": False,
     }
     defaults.update(overrides)
     return FlagState(**defaults)
@@ -85,6 +87,22 @@ def test_shard_with_watch_errors() -> None:
     assert (
         "Error: --shard and --watch cannot be combined; --shard is a "
         "CI concern and --watch is a dev-loop concern." in stderr
+    )
+
+
+def test_snapshot_check_with_snapshot_update_errors() -> None:
+    """--snapshot-check and --snapshot-update together error with exit 2."""
+    stderr, exit_code = _stderr_of(
+        lambda: validate_test_flags(
+            _state(snapshot_check=True, snapshot_update=True),
+            stage=RuleStage.PRE_CONFIG,
+        )
+    )
+
+    assert exit_code == 2
+    assert (
+        "Error: --snapshot-check and --snapshot-update cannot be combined."
+        in stderr
     )
 
 

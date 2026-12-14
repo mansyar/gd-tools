@@ -80,6 +80,7 @@ def run_native_test_command(
     changed: bool = False,
     base: str | None = None,
     snapshot_update: bool = False,
+    snapshot_check: bool = False,
     durations: int | None = None,
     exitfirst: bool = False,
     shard: tuple[int, int] | None = None,
@@ -118,6 +119,7 @@ def run_native_test_command(
             changed=changed,
             base=base,
             snapshot_update=snapshot_update,
+            snapshot_check=snapshot_check,
             durations=durations,
             exitfirst=exitfirst,
             shard=shard,
@@ -154,6 +156,7 @@ def _run_native_test_command(
     changed: bool = False,
     base: str | None = None,
     snapshot_update: bool = False,
+    snapshot_check: bool = False,
     durations: int | None = None,
     exitfirst: bool = False,
     shard: tuple[int, int] | None = None,
@@ -185,6 +188,8 @@ def _run_native_test_command(
             of the working tree.
         snapshot_update: Rewrite mismatched snapshots instead of failing
             their tests.
+        snapshot_check: Fail missing snapshots instead of writing them on
+            first sight. Update mode wins when both are set.
         durations: Optional count of slowest tests to report after the
             run; 0 lists every test, None disables the report.
         exitfirst: Stop dispatching new suites after the first failing
@@ -376,6 +381,7 @@ def _run_native_test_command(
             run_id=run_id,
             artifact_layout=artifact_layout,
             snapshot_update=snapshot_update,
+            snapshot_check=snapshot_check,
             exitfirst=exitfirst,
             strict_orphans=strict_orphans,
             random_seed=(
@@ -429,10 +435,19 @@ def _run_native_test_command(
     except CoverageThresholdError as error:
         coverage_error = error
 
+    filtered = bool(
+        suite is not None
+        or test_name is not None
+        or (tags is not None and bool(tags))
+        or changed
+        or shard is not None
+        or (paths is not None and bool(paths))
+    )
     result = _to_test_result(
         native_result,
         project_root,
         junit_xml,
+        filtered=filtered,
     )
     format_test_results(result, durations=durations)
     if random_order_result is not None:
@@ -728,6 +743,8 @@ def _to_test_result(
     native_result: NativeRunResult,
     project_root: Path,
     junit_xml: str | None,
+    *,
+    filtered: bool = False,
 ) -> TestResult:
     details: list[TestDetail] = []
     passed = 0
@@ -779,7 +796,9 @@ def _to_test_result(
         stderr=native_result.stderr,
         test_details=details,
         artifact_index_path=native_result.artifact_index_path,
-        snapshot_summary=build_snapshot_summary(details, project_root),
+        snapshot_summary=build_snapshot_summary(
+            details, project_root, filtered=filtered
+        ),
     )
 
 

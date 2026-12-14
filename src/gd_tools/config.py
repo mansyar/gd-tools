@@ -67,6 +67,9 @@ class TestConfig(BaseModel):
             fresh seed on every run.
         strict_orphans: Fail tests that leak orphan nodes instead of
             warning. Off by default; opt in per project.
+        snapshot_check: Fail missing snapshots instead of writing them.
+            Off by default; CI=true enables it per invocation unless
+            --snapshot-update is passed.
     """
 
     __test__ = False
@@ -85,6 +88,7 @@ class TestConfig(BaseModel):
     random_order: bool = False
     seed: int | None = Field(default=None, ge=0)
     strict_orphans: bool = False
+    snapshot_check: bool = False
 
     @model_validator(mode="before")
     @classmethod

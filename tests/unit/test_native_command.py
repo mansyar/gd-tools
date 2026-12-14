@@ -1249,6 +1249,109 @@ def test_run_native_command_forwards_snapshot_update_to_orchestrator(tmp_path):
     assert run.call_args.kwargs["snapshot_update"] is True
 
 
+def test_run_native_command_forwards_snapshot_check_to_orchestrator(tmp_path):
+    """The adapter passes the resolved --snapshot-check to the orchestrator."""
+    suite = NativeSuite(name="ExampleSuite", path="res://test/example.gd")
+    with (
+        patch(
+            "gd_tools.native_test.command.find_project_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "gd_tools.native_test.command.find_godot",
+            return_value=SimpleNamespace(
+                path="godot", version="4.7", is_valid=True
+            ),
+        ),
+        patch("gd_tools.native_test.command._import_project"),
+        patch(
+            "gd_tools.native_test.command.discover_native_suites",
+            return_value=[suite],
+        ),
+        patch(
+            "gd_tools.native_test.command._prepare_coverage",
+            return_value=(None, None),
+        ),
+        patch(
+            "gd_tools.native_test.command.run_preflight_cached",
+            return_value=_preflight([suite]),
+        ),
+        patch(
+            "gd_tools.native_test.command.run_native_tests",
+            return_value=_native_result(),
+        ) as run,
+        patch("gd_tools.native_test.command._generate_native_report"),
+        patch("gd_tools.native_test.command.format_test_results"),
+    ):
+        run_native_test_command(_config(), snapshot_check=True)
+
+    assert run.call_args.kwargs["snapshot_check"] is True
+
+
+@pytest.mark.parametrize(
+    ("filters", "expected"),
+    [
+        ({}, False),
+        ({"test_name": "test_one"}, True),
+        ({"suite": "ExampleSuite"}, True),
+        ({"tags": ["smoke"]}, True),
+        ({"changed": True}, True),
+        ({"shard": (1, 2)}, True),
+    ],
+)
+def test_run_native_command_detects_filtered_runs_for_snapshots(
+    tmp_path, filters, expected
+):
+    """Filtered runs suppress obsolete-snapshot reports; full runs do not."""
+    suite = NativeSuite(name="ExampleSuite", path="res://test/example.gd")
+    with (
+        patch(
+            "gd_tools.native_test.command.find_project_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "gd_tools.native_test.command.find_godot",
+            return_value=SimpleNamespace(
+                path="godot", version="4.7", is_valid=True
+            ),
+        ),
+        patch("gd_tools.native_test.command._import_project"),
+        patch(
+            "gd_tools.native_test.command.discover_native_suites",
+            return_value=[suite],
+        ),
+        patch(
+            "gd_tools.native_test.command._prepare_coverage",
+            return_value=(None, None),
+        ),
+        patch(
+            "gd_tools.native_test.command.run_preflight_cached",
+            return_value=_preflight([suite]),
+        ),
+        patch(
+            "gd_tools.native_test.command.run_native_tests",
+            return_value=_native_result(),
+        ),
+        patch(
+            "gd_tools.native_test.command.collect_changed_files",
+            return_value=["test/example.gd"],
+        ),
+        patch(
+            "gd_tools.native_test.command._narrow_changed_suites",
+            side_effect=lambda root, suites, files, base: suites,
+        ),
+        patch("gd_tools.native_test.command._generate_native_report"),
+        patch("gd_tools.native_test.command.format_test_results"),
+        patch(
+            "gd_tools.native_test.command.build_snapshot_summary",
+            return_value=None,
+        ) as build_summary,
+    ):
+        run_native_test_command(_config(), **filters)
+
+    assert build_summary.call_args.kwargs["filtered"] is expected
+
+
 def test_run_native_command_forwards_strict_orphans_to_orchestrator(
     tmp_path,
 ):

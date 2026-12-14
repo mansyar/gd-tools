@@ -1,5 +1,7 @@
 """The ``test`` command: run GDScript tests with the native runtime."""
 
+import os
+
 import click
 
 from ..addon_check import check_coverage_addon_gate
@@ -177,6 +179,12 @@ def _validate_shard(
     "instead of the working tree (for CI on pull requests).",
 )
 @click.option(
+    "--snapshot-check",
+    is_flag=True,
+    help="Fail missing snapshots instead of writing them on first sight. "
+    "Implied by CI=true; mutually exclusive with --snapshot-update.",
+)
+@click.option(
     "--snapshot-update",
     is_flag=True,
     help="Rewrite mismatched and malformed snapshots with the rendered "
@@ -241,6 +249,7 @@ def test(
     watch,
     changed,
     base,
+    snapshot_check,
     snapshot_update,
     exitfirst,
     shard,
@@ -264,6 +273,8 @@ def test(
         changed=changed,
         base=base,
         shard=shard,
+        snapshot_check=snapshot_check,
+        snapshot_update=snapshot_update,
     )
     validate_test_flags(flags, stage=RuleStage.PRE_CONFIG)
     try:
@@ -303,6 +314,16 @@ def test(
         if strict_orphans is not None
         else config.test.strict_orphans
     )
+    # Check mode is opt-in, but CI runs opt in automatically so a missing
+    # snapshot fails instead of silently being written (FR-5). Update mode
+    # always wins so --snapshot-update works unchanged in CI.
+    effective_snapshot_check = bool(
+        snapshot_check
+        or config.test.snapshot_check
+        or os.environ.get("CI", "").strip().lower() == "true"
+    )
+    if snapshot_update:
+        effective_snapshot_check = False
 
     validate_test_flags(flags, stage=RuleStage.PRE_DISPATCH)
 
@@ -331,6 +352,7 @@ def test(
                     no_cache=no_cache,
                     parallel=effective_parallel,
                     durations=effective_durations,
+                    snapshot_check=effective_snapshot_check,
                     snapshot_update=snapshot_update,
                     exitfirst=exitfirst,
                     random_order=effective_random_order,
@@ -358,6 +380,7 @@ def test(
                 durations=effective_durations,
                 changed=changed,
                 base=base,
+                snapshot_check=effective_snapshot_check,
                 snapshot_update=snapshot_update,
                 exitfirst=exitfirst,
                 shard=shard,

@@ -1369,9 +1369,10 @@ process management.
 | Group | Functions |
 |-------|-----------|
 | Assertions | `assert_true`, `assert_false`, `assert_eq`, `assert_ne`, `assert_null`, `assert_not_null`, `fail` |
-| Comparison | `assert_gt`, `assert_gte`, `assert_lt`, `assert_lte`, `assert_between`, `assert_almost_eq` |
-| Membership | `assert_has`, `assert_in`, `assert_has_method`, `assert_is` |
-| Mocking | `double`, `partial_double`, `stub` (chainable `.to_return`/`.to_call_super`), `assert_called`, `assert_not_called`, `assert_call_count`, `assert_call_arguments` |
+| Comparison | `assert_gt`, `assert_gte`, `assert_lt`, `assert_lte`, `assert_between`, `assert_almost_eq` / `assert_almost_ne` (Godot math types supported, type-aware failure formatting) |
+| Membership | `assert_has`, `assert_in`, `assert_not_in`, `assert_does_not_have`, `assert_has_method`, `assert_not_has_method`, `assert_is`, `assert_is_instance_of`, `assert_typeof`, `assert_empty`, `assert_not_empty`, `assert_freed` |
+| Strings | `assert_string_contains`, `assert_match` |
+| Mocking | `double`, `partial_double`, `spy`, `stub` (chainable `.to_return`/`.to_return_seq`/`.to_call_super`/`.to_call`/`.to_do_nothing`/`.to_fail`), `auto_free`, `assert_called` (optional expected args), `assert_not_called`, `assert_call_count`, `assert_call_arguments`, `assert_call_order`, `assert_property_is` |
 | Signals | `watch_signals(obj)` (records every emission of every declared signal for the current test), `assert_signal_emitted`, `assert_signal_not_emitted`, `assert_signal_emit_count`, `assert_signal_emitted_with_args` (any-match, element-wise `"any"` wildcard), `assert_signal_emitted_after(signal, timeout)` (awaitable emit-wait) |
 | Skipping | `skip_test`, `pending_test` (an alias of it), `is_skipped`, `get_skip_reason` |
 | Async waits | `wait_process_frame`, `wait_physics_frames`, `wait_seconds`, `wait_for_signal(signal, timeout)` (bounded, returns whether the signal was emitted) |
@@ -1569,22 +1570,26 @@ API, and Python-side reporting.
 
 | Component | Role |
 | --- | --- |
-| `gd_tools_snapshot_serializer.gd` | Renders values deterministically: primitives, arrays/dictionaries (sorted keys, 2-space indent), script objects (script-variable properties, recursive), and node trees (path + class headers, properties, children). Cycles render as `<ref>` markers via an identity (`is_same`) ancestor scan. |
+| `gd_tools_snapshot_serializer.gd` | Renders values deterministically: primitives, all Godot built-in math/packed-array types (`Vector*`, `Rect2*`, `AABB`, `Plane`, `Basis`, `Quaternion`, `Transform*`, `Projection`, `Color`, `RID`, `Callable`, `Signal`, `StringName`, `NodePath`, `Packed*Array`), arrays/dictionaries (sorted keys with `typeof` tie-break, 2-space indent, escaped `\r`), script objects (script-variable properties, recursive), and node trees (path + class headers, properties, children). Cycles render as `<ref>` markers via an identity (`is_same`) ancestor scan. |
 | `gd_tools_snapshot_store.gd` | Reads/writes `.snap` files at `.gd-tools/snapshots/<suite>/<test>/<name>.snap`. The `# gd-tools snapshot v1` header records format version, suite, test, and name; a header mismatch or missing key is a `malformed` error, a missing file is `not_found`, and I/O errors fail closed. Writes use `store_string`, so line endings stay LF. |
-| `assert_snapshot(value, name)` | `gd_tools_test.gd` API. Auto-names snapshots `<test>_<call_index>` (1-based per test). Renders via the serializer and compares to the stored file: a match passes, a first sighting auto-writes and passes, a mismatch records a failure with an LCS-based unified diff and an `--snapshot-update` hint, and read/write errors fail closed. Update mode (env `GD_TOOLS_SNAPSHOT_UPDATE=1`) rewrites mismatches instead of failing. |
+| `assert_snapshot(value, name)` | `gd_tools_test.gd` API. Auto-names snapshots `<test>_<call_index>` (1-based per test). Renders via the serializer and compares to the stored file: a match passes, a first sighting auto-writes and passes, a mismatch records a failure with an LCS-based unified diff and an `--snapshot-update` hint, and read/write errors fail closed. Update mode (env `GD_TOOLS_SNAPSHOT_UPDATE=1`) rewrites mismatches instead of failing. Check mode (env `GD_TOOLS_SNAPSHOT_CHECK=1`) makes a missing snapshot a failure and never writes it; update mode wins when both are set. The Python CLI sets check mode from `--snapshot-check`, `[test].snapshot_check`, or `CI=true`. |
 | `gd_tools_test_runner.gd` | Injects suite/test names into the test context per test and reports `snapshots_written`, `snapshots_updated`, and `snapshots_matched` in per-test diagnostics. |
-| `test_results.py` | `build_snapshot_summary` aggregates the diagnostics into counts and detects obsolete snapshots -- stored `.snap` files under suites that ran whose owning test did not run this time. `format_test_results` prints the `Snapshots:` line and the obsolete list. |
+| `test_results.py` | `build_snapshot_summary` aggregates the diagnostics into counts and detects obsolete snapshots -- stored `.snap` files under suites that ran whose owning test did not run this time. The obsolete list is suppressed on filtered runs (`--test`, `--tag`, `--changed`, paths, shards), where skipped tests' snapshots are not stale. `format_test_results` prints the `Snapshots:` line and the obsolete list. |
 
 ### Flow
 
 1. The suite calls `assert_snapshot(value)`.
 2. The serializer renders the value; the store reads the snapshot.
 3. First sighting: the store writes the file, the test passes, and the path
-   is reported in `snapshots_written`. Later runs: an equal render passes
+   is reported in `snapshots_written`. In check mode (`--snapshot-check`,
+   `[test].snapshot_check`, or `CI=true`) the missing snapshot instead fails
+   its test and no file is written. Later runs: an equal render passes
    (`snapshots_matched`); a difference fails with a diff, or is rewritten
-   under `--snapshot-update` (`snapshots_updated`).
+   under `--snapshot-update` (`snapshots_updated`), which also overrides
+   check mode.
 4. After the run, Python aggregates the diagnostics into the summary line and
-   reports obsolete snapshots; `gd-tools clean --snapshots` removes the
+   reports obsolete snapshots, except on filtered runs where unexecuted
+   tests' snapshots are not stale; `gd-tools clean --snapshots` removes the
    directory.
 
 Snapshots are plain files under `.gd-tools/snapshots/`; `gd-tools clean

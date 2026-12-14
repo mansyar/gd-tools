@@ -12,8 +12,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 
 from conftest import import_godot_project
+from gd_tools.cli import cli
 
 pytestmark = pytest.mark.e2e
 
@@ -624,6 +626,40 @@ def test_native_snapshot_check_mode(godot_bin, tmp_path):
         / "missing.snap"
     )
     assert not missing.exists()
+
+
+def test_cli_ci_check_mode_fails_missing_snapshot(
+    godot_bin, tmp_path, monkeypatch
+):
+    """CI=true enables check mode at the CLI; --snapshot-update overrides it."""
+    project = _prepare_project(tmp_path, godot_bin)
+    (project / "gd-tools.toml").write_text(
+        "[godot]\nbinary = '" + godot_bin + "'\n[test]\ntest_dirs = ['test']\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(project)
+    args = [
+        "test",
+        "--suite",
+        "NativeSnapshotAssertSuite",
+        "--test",
+        "test_first_run_writes_and_passes",
+        "--timeout",
+        "30",
+    ]
+    snapshots_dir = project / ".gd-tools" / "snapshots"
+
+    # CI=true implies check mode: a missing snapshot fails and is not written.
+    result = CliRunner().invoke(cli, args, env={"CI": "true"})
+    assert result.exit_code == 1, result.output
+    assert not list(snapshots_dir.rglob("*.snap"))
+
+    # --snapshot-update wins over the implicit CI check mode.
+    result = CliRunner().invoke(
+        cli, args + ["--snapshot-update"], env={"CI": "true"}
+    )
+    assert result.exit_code == 0, result.output
+    assert list(snapshots_dir.rglob("*.snap"))
 
 
 ROUND_TRIP_METHOD = "test_snapshot_round_trip_for_godot_types"

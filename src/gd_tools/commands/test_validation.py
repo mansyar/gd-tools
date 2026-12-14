@@ -64,6 +64,8 @@ class FlagState:
     changed: bool = False
     base: str | None = None
     shard: str | None = None
+    snapshot_check: bool = False
+    snapshot_update: bool = False
 
 
 @dataclass(frozen=True)
@@ -115,6 +117,14 @@ TEST_FLAG_RULES: tuple[FlagRule, ...] = (
             "--shard and --watch cannot be combined; --shard is a "
             "CI concern and --watch is a dev-loop concern."
         ),
+    ),
+    FlagRule(
+        kind=RuleKind.EXCLUSIVE,
+        severity=RuleSeverity.ERROR,
+        stage=RuleStage.PRE_CONFIG,
+        flag="snapshot_check",
+        other="snapshot_update",
+        message=("--snapshot-check and --snapshot-update cannot be combined."),
     ),
     FlagRule(
         kind=RuleKind.REQUIRES,

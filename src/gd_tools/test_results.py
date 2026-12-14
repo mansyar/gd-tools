@@ -103,6 +103,8 @@ class TestResult:
 def build_snapshot_summary(
     test_details: list[TestDetail],
     project_root: Path,
+    *,
+    filtered: bool = False,
 ) -> SnapshotSummary | None:
     """Aggregate snapshot activity from test diagnostics and disk state.
 
@@ -111,11 +113,15 @@ def build_snapshot_summary(
     ``snapshots_matched``, and snapshot failures among the recorded
     ``failures`` (assertion ``"assert_snapshot"``). Obsolete snapshots are
     stored files under ``.gd-tools/snapshots/<suite>/<test>/`` whose owning
-    suite ran but whose owning test did not.
+    suite ran but whose owning test did not. On a filtered run the obsolete
+    list is suppressed: snapshots of tests the filter skipped are not
+    stale, and reporting them as obsolete is a false positive.
 
     Args:
         test_details: Per-test breakdown of the finished run.
         project_root: Project root containing the snapshots directory.
+        filtered: Whether the run selected a subset of tests. When true,
+            obsolete snapshot detection is skipped.
 
     Returns:
         A :class:`SnapshotSummary`, or ``None`` when the run shows no
@@ -136,7 +142,9 @@ def build_snapshot_summary(
             if failure.get("assertion") == "assert_snapshot":
                 failed += 1
 
-    obsolete = _find_obsolete_snapshots(test_details, project_root)
+    obsolete = (
+        [] if filtered else _find_obsolete_snapshots(test_details, project_root)
+    )
     if (
         not written
         and not updated
