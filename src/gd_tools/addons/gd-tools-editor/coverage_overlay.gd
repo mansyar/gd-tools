@@ -297,9 +297,11 @@ func _coverage_dir() -> String:
 		var line := file.get_line().strip_edges()
 		if line.is_empty() or line.begins_with("#"):
 			continue
-		if line.begins_with("[") and line.ends_with("]"):
-			section = line.substr(1, line.length() - 2).strip_edges()
-			continue
+		if line.begins_with("["):
+			var close := line.find("]")
+			if close > 0:
+				section = line.substr(1, close - 1).strip_edges()
+				continue
 		if section != "coverage":
 			continue
 		var equal := line.find("=")
@@ -318,13 +320,13 @@ func _coverage_dir() -> String:
 
 ## Decodes one TOML scalar: a single- or double-quoted value (optionally
 ## followed by an inline comment), or a bare value up to a "#" comment.
+## The first closing quote always ends the value, even when a trailing
+## comment itself ends with the same quote character (N2).
 func _toml_scalar(raw: String) -> String:
 	var value := raw.strip_edges()
 	if value.length() >= 2:
 		var quote := value[0]
 		if quote == '"' or quote == "'":
-			if value[value.length() - 1] == quote:
-				return value.substr(1, value.length() - 2)
 			var closing := value.find(quote, 1)
 			return value.substr(1, closing - 1) if closing > 0 else ""
 	var comment := value.find("#")

@@ -68,23 +68,39 @@ def gd_resolve_cli(
 
 
 def gd_append_available_lines(
-    accumulated: str, reads: list[tuple[str, int]], limit: int = 256
-) -> tuple[str, int]:
+    accumulated: str,
+    partial: str,
+    reads: list[tuple[str, int]],
+    limit: int = 256,
+) -> tuple[str, str, int]:
     """Port of ``dock.gd::_append_available_lines`` for one drain frame.
 
-    Each read pairs a line with its ``FileAccess.get_error()`` code. Only a
-    non-OK code ends the frame: an empty line with error OK is a real blank
-    line and must be preserved (F1). A negative limit drains everything.
+    Each read pairs a line with its ``FileAccess.get_error()`` code. An OK
+    code means a complete line -- even an empty one, which is a real blank
+    line and must be preserved. A non-OK code that still returned text is an
+    unterminated line, buffered in ``partial`` instead of being dropped (N1).
+    A negative limit drains everything.
     """
     consumed = 0
     for line, error in reads:
         if limit >= 0 and consumed >= limit:
             break
-        if error != 0:
-            break
-        accumulated += line + "\n"
-        consumed += 1
-    return accumulated, consumed
+        if error == 0:
+            accumulated += partial + line + "\n"
+            partial = ""
+            consumed += 1
+            continue
+        if line:
+            partial += line
+            consumed += 1
+            continue
+        break
+    return accumulated, partial, consumed
+
+
+def gd_flush_partial(accumulated: str, partial: str) -> str:
+    """Port of ``dock.gd::_flush_stream_partials`` for one stream."""
+    return accumulated + partial + "\n" if partial else accumulated
 
 
 def gd_should_render_failure(
@@ -102,9 +118,14 @@ def gd_should_render_failure(
     )
 
 
-def gd_all_tests_passed(failed: int, exit_code: int) -> bool:
-    """Port of the ``dock.gd::_render_results`` success header gate (F6)."""
-    return failed == 0 and exit_code == 0
+def gd_all_tests_passed(
+    failed: int, exit_code: int, has_summary: bool = True
+) -> bool:
+    """Port of the ``dock.gd::_render_results`` success header gate.
+
+    An empty summary has no failures, so it must not claim success (N3).
+    """
+    return has_summary and failed == 0 and exit_code == 0
 
 
 def gd_stale_banner_forward(stale: bool) -> bool | None:
@@ -117,12 +138,10 @@ def gd_stale_banner_forward(stale: bool) -> bool | None:
 
 
 def gd_toml_scalar(raw: str) -> str:
-    """Port of ``dock.gd::_toml_scalar``: decode one TOML scalar (F4)."""
+    """Port of ``dock.gd::_toml_scalar``: decode one TOML scalar (F4, N2)."""
     value = raw.strip()
     if len(value) >= 2 and value[0] in ('"', "'"):
         quote = value[0]
-        if value[-1] == quote:
-            return value[1:-1]
         closing = value.find(quote, 1)
         return value[1:closing] if closing > 0 else ""
     comment = value.find("#")
@@ -139,9 +158,11 @@ def gd_coverage_dir_from_toml(text: str, fallback: str) -> str:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        if line.startswith("[") and line.endswith("]"):
-            section = line[1:-1].strip()
-            continue
+        if line.startswith("["):
+            close = line.find("]")
+            if close > 0:
+                section = line[1:close].strip()
+                continue
         if section != "coverage":
             continue
         if "=" not in line:
@@ -221,26 +242,59 @@ def test_bbcode_brackets_render_literally():
 
 def test_pipe_drain_is_bounded_and_accumulates():
     """A burst is consumed across frames; blank lines survive, EOF ends it."""
-    acc, consumed = gd_append_available_lines(
-        "", [("a", 0), ("", 0), ("c", 0), ("", 18)]
+    acc, partial, consumed = gd_append_available_lines(
+        "", "", [("a", 0), ("", 0), ("c", 0), ("", 18)]
     )
-    assert (acc, consumed) == ("a\n\nc\n", 3)
+    assert (acc, partial, consumed) == ("a\n\nc\n", "", 3)
 
     # ERR_BUSY (no data right now) ends the frame without losing later data.
-    acc, consumed = gd_append_available_lines(acc, [("", 14), ("later", 0)])
-    assert (acc, consumed) == ("a\n\nc\n", 0)
-    acc, consumed = gd_append_available_lines(acc, [("later", 0)], limit=-1)
-    assert (acc, consumed) == ("a\n\nc\nlater\n", 1)
+    acc, partial, consumed = gd_append_available_lines(
+        acc, partial, [("", 14), ("later", 0)]
+    )
+    assert (acc, partial, consumed) == ("a\n\nc\n", "", 0)
+    acc, partial, consumed = gd_append_available_lines(
+        acc, partial, [("later", 0)], limit=-1
+    )
+    assert (acc, partial, consumed) == ("a\n\nc\nlater\n", "", 1)
 
     burst = [(f"line-{i}", 0) for i in range(500)] + [("", 18)]
-    acc, consumed = gd_append_available_lines("", burst)
+    acc, partial, consumed = gd_append_available_lines("", "", burst)
     assert consumed == 256
     assert acc.endswith("line-255\n")
 
     # The remainder is drained by the final unbounded pass without loss.
-    acc, consumed = gd_append_available_lines(acc, burst[256:], limit=-1)
+    acc, partial, consumed = gd_append_available_lines(
+        acc, partial, burst[256:], limit=-1
+    )
     assert consumed == 244
     assert acc.count("line-") == 500
+
+
+def test_pipe_drain_keeps_unterminated_lines():
+    """A line with no newline is buffered, not dropped (N1)."""
+    # A final line at EOF: text returned with ERR_FILE_EOF.
+    acc, partial, consumed = gd_append_available_lines(
+        "", "", [("first", 0), ("", 0), ("tail", 18)]
+    )
+    # Two complete lines (the blank one included) plus the buffered tail.
+    assert (acc, partial, consumed) == ("first\n\n", "tail", 3)
+    assert gd_flush_partial(acc, partial) == "first\n\ntail\n"
+
+    # A partial live write, completed by the next read.
+    acc, partial, consumed = gd_append_available_lines("", "", [("part1", 14)])
+    assert (acc, partial, consumed) == ("", "part1", 1)
+    acc, partial, consumed = gd_append_available_lines(
+        acc, partial, [("part2", 0)]
+    )
+    assert (acc, partial, consumed) == ("part1part2\n", "", 1)
+
+    # A partial write followed by no data keeps both halves pending.
+    acc, partial, consumed = gd_append_available_lines("", "", [("par", 14)])
+    acc, partial, consumed = gd_append_available_lines(
+        acc, partial, [("tial", 14)]
+    )
+    assert (acc, partial) == ("", "partial")
+    assert gd_flush_partial(acc, partial) == "partial\n"
 
 
 def test_fresh_failed_run_renders_results_despite_nonzero_exit():
@@ -254,10 +308,11 @@ def test_fresh_failed_run_renders_results_despite_nonzero_exit():
 
 
 def test_success_header_needs_zero_failures_and_zero_exit():
-    """An empty diagnostics list is not proof that tests passed (F6)."""
+    """An empty diagnostics list is not proof that tests passed (F6, N3)."""
     assert gd_all_tests_passed(0, 0) is True
     assert gd_all_tests_passed(1, 0) is False
     assert gd_all_tests_passed(0, 1) is False
+    assert gd_all_tests_passed(0, 0, has_summary=False) is False
 
 
 def test_dock_source_spawns_with_execute_with_pipe_and_drains_in_process():
@@ -276,7 +331,9 @@ def test_dock_source_spawns_with_execute_with_pipe_and_drains_in_process():
         "\n\nfunc "
     )[0]
     assert "get_line()" in drain_fn
-    assert "get_error() != OK" in drain_fn
+    assert "get_error()" in drain_fn
+    assert "_stream_partials[" in drain_fn
+    assert "_flush_stream_partials()" in source
     assert "MAX_LINES_PER_FRAME" in drain_fn
 
 
@@ -517,6 +574,18 @@ def test_coverage_dir_toml_parser_handles_comments_and_quoting():
             "[coverage]\noutput_dir = 'unterminated\n", fallback
         )
         == fallback
+    )
+
+    # N2: an inline comment ending with the value's own quote character must
+    # not confuse the closing-quote scan, and a section header may carry a
+    # trailing comment.
+    assert (
+        gd_coverage_dir_from_toml(
+            "[coverage] # the coverage block\n"
+            'output_dir = "res://custom" # "docs"\n',
+            fallback,
+        )
+        == "res://custom"
     )
 
 

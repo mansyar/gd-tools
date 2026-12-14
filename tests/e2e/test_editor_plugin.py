@@ -120,22 +120,33 @@ func _initialize() -> void:
 \t# AC-2: bounded pipe drainage, diagnostics, and BBCode escaping.
 \tvar lines_file = FileAccess.open("res://pipe_lines.txt", FileAccess.READ)
 \toverlay.clear()  # Bounds-safe with no painted lines.
-\tdock._append_available_lines(lines_file)
+\tdock._append_available_lines(lines_file, "stdout")
 \t_out["first_drain_lines"] = _line_count(str(dock._captured_output))
-\tdock._append_available_lines(lines_file)
+\tdock._append_available_lines(lines_file, "stdout")
 \t_out["second_drain_lines"] = _line_count(str(dock._captured_output))
 \t# At EOF get_error() is non-OK, so an unbounded final drain adds nothing.
-\tdock._append_available_lines(lines_file, -1)
+\tdock._append_available_lines(lines_file, "stdout", -1)
 \t_out["third_drain_lines"] = _line_count(str(dock._captured_output))
 \tlines_file.close()
 \t# Blank lines are legitimate output: only get_error() ends a drain (F1).
 \tvar blank_file = FileAccess.open("res://pipe_blank.txt", FileAccess.READ)
 \tvar saved_output := str(dock._captured_output)
 \tdock._captured_output = ""
-\tdock._append_available_lines(blank_file, -1)
+\tdock._append_available_lines(blank_file, "stdout", -1)
 \t_out["blank_lines"] = str(dock._captured_output)
 \tdock._captured_output = saved_output
 \tblank_file.close()
+\t# N1: a final line with no trailing newline is kept and flushed.
+\tvar tail_file = FileAccess.open("res://pipe_tail.txt", FileAccess.READ)
+\tdock._captured_output = ""
+\tdock._stream_partials = {"stdout": "", "stderr": ""}
+\tdock._append_available_lines(tail_file, "stdout", -1)
+\t_out["tail_pending"] = str(dock._stream_partials["stdout"])
+\tdock._flush_stream_partials()
+\t_out["tail_flushed"] = str(dock._captured_output)
+\ttail_file.close()
+\tdock._captured_output = saved_output
+\tdock._stream_partials = {"stdout": "", "stderr": ""}
 \t_out["diagnostics"] = dock._format_diagnostics(
 \t\t{
 \t\t\t"status": "error",
@@ -357,6 +368,9 @@ def _write_project(project: Path) -> Path:
     (project / "pipe_blank.txt").write_text(
         "first\n\nthird\n", encoding="utf-8", newline="\n"
     )
+    (project / "pipe_tail.txt").write_text(
+        "no-trailing-newline", encoding="utf-8", newline="\n"
+    )
     (project / "editor_plugin_probe.gd").write_text(
         PROBE_GDSCRIPT, encoding="utf-8", newline="\n"
     )
@@ -443,6 +457,9 @@ def test_pipe_output_is_drained_in_bounded_frames(probe_output):
     assert out["third_drain_lines"] == 300
     # A blank line is preserved; only get_error() ends a drain (F1).
     assert out["blank_lines"] == "first\n\nthird\n"
+    # N1: a tail with no trailing newline is buffered, then flushed as a line.
+    assert out["tail_pending"] == "no-trailing-newline"
+    assert out["tail_flushed"] == "no-trailing-newline\n"
 
 
 @pytest.mark.slow

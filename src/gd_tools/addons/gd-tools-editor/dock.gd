@@ -51,6 +51,10 @@ var _process_id: int = -1
 var _stdout_file: FileAccess = null
 var _stderr_file: FileAccess = null
 var _captured_output: String = ""
+# Text read from each pipe that has not yet reached a newline. A live pipe
+# hands back partial lines and a final line may never be terminated, so the
+# tail is held here until the rest arrives or the process exits (N1).
+var _stream_partials := {"stdout": "", "stderr": ""}
 var _pending_coverage := false
 var _run_cancelled := false
 
@@ -82,17 +86,34 @@ func _process(_delta: float) -> void:
 ## currently buffered line" and is used only by the final pre-close drain;
 ## the per-frame limit keeps a large output burst from stalling the UI.
 func _drain_pipes(limit: int = MAX_LINES_PER_FRAME) -> void:
-	_append_available_lines(_stdout_file, limit)
-	_append_available_lines(_stderr_file, limit)
+	_append_available_lines(_stdout_file, "stdout", limit)
+	_append_available_lines(_stderr_file, "stderr", limit)
+	if limit < 0:
+		# The process has exited: a tail with no trailing newline is a real
+		# line of output, not a partial read, so emit it now (N1).
+		_flush_stream_partials()
 	if _log_label != null and _log_label.text != _captured_output:
 		_log_label.text = _captured_output
 
 
+## Emits any buffered unterminated tail as its own line.
+func _flush_stream_partials() -> void:
+	for key: String in ["stdout", "stderr"]:
+		var pending := str(_stream_partials[key])
+		if pending.is_empty():
+			continue
+		_captured_output += pending + "\n"
+		_stream_partials[key] = ""
+
+
 ## Reads from a non-blocking pipe. An empty string alone is NOT an EOF:
 ## blank lines are legitimate output, while "no data right now" and a real
-## EOF are distinguished by get_error() (ERR_BUSY / ERR_FILE_EOF).
+## EOF are distinguished by get_error() (ERR_BUSY / ERR_FILE_EOF). A non-OK
+## read that still returned text is an unterminated line, which is buffered
+## rather than dropped (N1).
 func _append_available_lines(
 	file: FileAccess,
+	key: String,
 	limit: int = MAX_LINES_PER_FRAME,
 ) -> void:
 	if file == null:
@@ -100,10 +121,17 @@ func _append_available_lines(
 	var consumed := 0
 	while limit < 0 or consumed < limit:
 		var line := file.get_line()
-		if file.get_error() != OK:
-			break
-		_captured_output += line + "\n"
-		consumed += 1
+		var error := file.get_error()
+		if error == OK:
+			_captured_output += str(_stream_partials[key]) + line + "\n"
+			_stream_partials[key] = ""
+			consumed += 1
+			continue
+		if not line.is_empty():
+			_stream_partials[key] = str(_stream_partials[key]) + line
+			consumed += 1
+			continue
+		break
 
 
 func _close_pipes() -> void:
@@ -139,6 +167,7 @@ func _snapshot_launch() -> void:
 		)
 	_run_cancelled = false
 	_captured_output = ""
+	_stream_partials = {"stdout": "", "stderr": ""}
 	if _log_label != null:
 		_log_label.text = ""
 	set_stale_indicator(false)
@@ -442,7 +471,10 @@ func _render_results(
 	# "All tests passed" must reflect the actual result, not the absence of
 	# diagnostics: a run can exit nonzero without a diagnostic line (F6).
 	var failed := int(summary.get("failed", 0))
-	if failed == 0 and exit_code == 0:
+	# Only claim success for a real summary: an empty result set also has
+	# no failures, and it must not print a green header above "No test
+	# artifacts found." (N3)
+	if not summary.is_empty() and failed == 0 and exit_code == 0:
 		lines.append("[color=#4caf50]All tests passed.[/color]")
 	if summary.is_empty():
 		_status_label.text = "Run finished (exit %d)" % exit_code
@@ -539,9 +571,11 @@ func _coverage_dir() -> String:
 		var line := file.get_line().strip_edges()
 		if line.is_empty() or line.begins_with("#"):
 			continue
-		if line.begins_with("[") and line.ends_with("]"):
-			section = line.substr(1, line.length() - 2).strip_edges()
-			continue
+		if line.begins_with("["):
+			var close := line.find("]")
+			if close > 0:
+				section = line.substr(1, close - 1).strip_edges()
+				continue
 		if section != "coverage":
 			continue
 		var equal := line.find("=")
@@ -560,13 +594,13 @@ func _coverage_dir() -> String:
 
 ## Decodes one TOML scalar: a single- or double-quoted value (optionally
 ## followed by an inline comment), or a bare value up to a "#" comment.
+## The first closing quote always ends the value, even when a trailing
+## comment itself ends with the same quote character (N2).
 func _toml_scalar(raw: String) -> String:
 	var value := raw.strip_edges()
 	if value.length() >= 2:
 		var quote := value[0]
 		if quote == '"' or quote == "'":
-			if value[value.length() - 1] == quote:
-				return value.substr(1, value.length() - 2)
 			var closing := value.find(quote, 1)
 			return value.substr(1, closing - 1) if closing > 0 else ""
 	var comment := value.find("#")
