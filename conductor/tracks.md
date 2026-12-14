@@ -390,3 +390,5 @@ _Archived tracks live in `./archive/`._
 - [x] **Track: Unify GDScript coverage collectors and fix playtest/addon parity** — [20261214-unify-coverage-collectors-playtest](./archive/20261214-unify-coverage-collectors-playtest/index.md) — refactor — high
 
 - [x] **Track: Add orphan node/leak detection, autofree helpers, and expect_push_error** — [20261214-orphan-leak-detection-expect-push-error](./archive/20261214-orphan-leak-detection-expect-push-error/index.md) — feature — high
+
+- [ ] **Track: Fix editor plugin coverage heatmap, output capture, and dock polish** — [20261214-editor-plugin-heatmap-capture-polish](./tracks/20261214-editor-plugin-heatmap-capture-polish/index.md) — bug — high
