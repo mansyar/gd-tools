@@ -51,11 +51,15 @@
 - **Covers:** FR-4, FR-5, NFR-1, NFR-3, AC-4
 - **Touches:** `src/gd_tools/addons/gd-tools-test/gd_tools_snapshot_serializer.gd`, `src/gd_tools/addons/gd-tools-test/gd_tools_test.gd`, `tests/fixtures/projects/native_test_project/test/**`, `tests/e2e/test_native_snapshot.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/e2e/test_native_snapshot.py`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** fdbdea4
+- **Evidence:** conductor/tracks/20261214-assertions-doubler-snapshots-godot-types/verification/phase-3.md
+- **Note:** Task commits retained (no squash); fallback range `f2ba6195..fdbdea4`. The exact scoped command exits 1 only on the repo-wide coverage gate (0% data collected) while all 11 tests pass.
 
-- [ ] **P3.T1: Serialize all Godot value, math, `Packed*Array`, `RID`/`Callable`/`Signal`, and bounded `Resource`/`Node` types deterministically** — covers: FR-4
-- [ ] **P3.T2: Update `assert_snapshot` in `gd_tools_test.gd` to fail missing snapshots when `GD_TOOLS_SNAPSHOT_CHECK=1` is set** — covers: FR-5
-- [ ] **P3.T3: Expand snapshot serializer and check-mode E2E tests** — covers: AC-4
+- [x] **P3.T1: Serialize all Godot value, math, `Packed*Array`, `RID`/`Callable`/`Signal`, and bounded `Resource`/`Node` types deterministically** — covers: FR-4
+- [x] **P3.T2: Update `assert_snapshot` in `gd_tools_test.gd` to fail missing snapshots when `GD_TOOLS_SNAPSHOT_CHECK=1` is set** — covers: FR-5
+- [x] **P3.T3: Expand snapshot serializer and check-mode E2E tests** — covers: AC-4
 
 ## Phase 4: Python `--snapshot-check` / CI Mode, Obsolete-Filter Fix & Docs Sync
 

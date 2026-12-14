@@ -74,6 +74,19 @@ Task commit `4fee4a48` retains all code and test changes; no squash, amend, push
 merge, rebase, reset, switch, checkout, tag or stash was performed. Fallback range
 for any revert is `f2ba6195..4fee4a48`.
 
+### Conductor primary re-run
+
+Independently re-run by the conductor on 2026-12-14 against HEAD `fdbdea42`:
+
+| Layer | Command | Exit | Result |
+|---|---|---:|---|
+| e2e (mandated, with coverage) | `$env:CI="true"; python -m pytest tests/e2e/test_native_snapshot.py -q` | 1 | 11 passed in 51.20s; `ERROR: Coverage failure: total of 0 is less than fail-under=80` / `FAIL Required test coverage of 80.0% not reached. Total coverage: 0.00%` (no Python module imported by this Godot-only E2E scope). |
+
+**Primary result:** verified with a recorded deviation. Zero test failures; the only
+non-zero exit is the pre-existing repo-wide coverage gate applied to a scope that
+collects no Python coverage data. Final checkpoint `fdbdea4` (evidence commit),
+code verification HEAD `4fee4a48`, fallback range `f2ba6195..fdbdea4`.
+
 ## Deviations
 
 1. The exact mandated CLI spelling `CI=true pytest ...` is not valid in Windows
