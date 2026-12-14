@@ -50,8 +50,12 @@
 - **Covers:** FR-1, FR-2, FR-3, FR-4, FR-5, FR-6, NFR-1, NFR-2, AC-1, AC-2, AC-3, AC-4, AC-5, AC-6
 - **Touches:** `tests/fixtures/projects/native_test_project/test/`, `tests/e2e/test_native_runtime.py`, `docs/USER_GUIDE.md`, `docs/gut-migration.md`, `docs/ARCHITECTURE.md`
 - **Verification:** `pwsh -c "ruff check src/ tests/ && black --check src/ tests/ && $env:CI='true'; pytest tests/unit -q && pytest tests/integration -q && pytest -m e2e_smoke -q"`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P3.T1: Add native GDScript fixture suite testing auto_free/autofree, add_child_auto_free, assert_no_new_orphans, orphan leak warning vs strict failure, and expect_push_error cases** — covers: FR-1, FR-2, FR-3, FR-4
-- [ ] **P3.T2: Add E2E tests in tests/e2e/test_native_runtime.py verifying all orphan, autofree, strict-orphans, and expect_push_error behaviors** — covers: FR-1, FR-2, FR-3, FR-4, FR-5
-- [ ] **P3.T3: Sync docs/USER_GUIDE.md, docs/gut-migration.md, and docs/ARCHITECTURE.md for the new runtime helpers and flags** — covers: FR-6
+- [x] **P3.T1: Add native GDScript fixture suite testing auto_free/autofree, add_child_auto_free, assert_no_new_orphans, orphan leak warning vs strict failure, and expect_push_error cases** — covers: FR-1, FR-2, FR-3, FR-4
+- [x] **P3.T2: Add E2E tests in tests/e2e/test_native_runtime.py verifying all orphan, autofree, strict-orphans, and expect_push_error behaviors** — covers: FR-1, FR-2, FR-3, FR-4, FR-5
+- [x] **P3.T3: Sync docs/USER_GUIDE.md, docs/gut-migration.md, and docs/ARCHITECTURE.md for the new runtime helpers and flags** — covers: FR-6
+
+**Result:** verified
+**Checkpoint:** 655dd163
+**Evidence:** conductor/tracks/20261214-orphan-leak-detection-expect-push-error/verification/phase-3.md
