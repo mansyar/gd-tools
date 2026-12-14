@@ -110,3 +110,13 @@ before the final `--check`.
   reconciliation, so the full chain — plan → live Godot
   instrumentation failure → `omitted` in `coverage.json` →
   reconciliation warning/figures → exit-2 gate — is exercised.
+
+## Primary verification
+
+- `ruff check src/ tests/` -> exit 0 (`All checks passed!`)
+- `black --check src/ tests/` -> exit 0 (`202 files would be left unchanged.`)
+- `$env:CI="true"; pytest tests/unit -q` -> exit 0 (`1881 passed, 3 skipped in 25.34s`, total coverage `94.97%`)
+- `$env:CI="true"; pytest tests/integration -q --no-cov` -> exit 0 (`122 passed in 44.62s`)
+- `$env:CI="true"; pytest -m e2e_smoke -q --no-cov` -> exit 0 (`5 passed, 2163 deselected in 69.34s`)
+- Reviewed `docs/ARCHITECTURE.md` and `docs/USER_GUIDE.md` diffs for accuracy against Phases 1–2 behavior.
+- Result: verified (checkpoint `9b400b49`).

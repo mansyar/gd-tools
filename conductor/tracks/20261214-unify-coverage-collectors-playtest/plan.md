@@ -54,8 +54,11 @@ The primary appends after acceptance:
 - **Covers:** FR-2, FR-4, FR-5, AC-2, AC-4, AC-5
 - **Touches:** `tests/integration/test_coverage_playtest.py`, `tests/integration/test_coverage_playtest_cli.py`, `docs/ARCHITECTURE.md`, `docs/USER_GUIDE.md`
 - **Verification:** `pwsh -c "ruff check src/ tests/ && black --check src/ tests/ && $env:CI='true'; pytest tests/unit -q && pytest tests/integration -q && pytest -m e2e_smoke -q"`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 9b400b49
+- **Evidence:** conductor/tracks/20261214-unify-coverage-collectors-playtest/verification/phase-3.md
 
-- [ ] **P3.T1: Add Godot playtest integration tests for static func instrumentation, warning_ignores on := expressions, and blank-line body indentation** — covers: FR-2
-- [ ] **P3.T2: Add playtest CLI integration tests verifying omission warnings, instrumented summary output, and --min exit-2 refusal on partial runs** — covers: FR-4
-- [ ] **P3.T3: Update docs/ARCHITECTURE.md and docs/USER_GUIDE.md for coverage_core.gd, playtest gate parity, and dual-addon startup checks** — covers: FR-1, FR-4, FR-5
+- [x] **P3.T1: Add Godot playtest integration tests for static func instrumentation, warning_ignores on := expressions, and blank-line body indentation** — covers: FR-2
+- [x] **P3.T2: Add playtest CLI integration tests verifying omission warnings, instrumented summary output, and --min exit-2 refusal on partial runs** — covers: FR-4
+- [x] **P3.T3: Update docs/ARCHITECTURE.md and docs/USER_GUIDE.md for coverage_core.gd, playtest gate parity, and dual-addon startup checks** — covers: FR-1, FR-4, FR-5
