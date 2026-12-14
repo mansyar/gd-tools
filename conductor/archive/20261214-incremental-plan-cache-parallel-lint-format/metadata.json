@@ -1,0 +1,33 @@
+{
+  "id": "20261214-incremental-plan-cache-parallel-lint-format",
+  "title": "Implement true hash-first incremental plan cache and parallel/cached lint & format",
+  "type": "feature",
+  "status": "complete",
+  "priority": "high",
+  "depends_on": [
+    "20261214-coverage-accuracy-report-fixes"
+  ],
+  "created_at": "2026-12-14T05:38:36Z",
+  "updated_at": "2026-12-14T07:20:00Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "t3/incremental-plan-cache-parallel-lint-format",
+  "base_branch": "main",
+  "base_sha": "a2e95349ca14aa3d83cbabe38771fb2893daf4e5",
+  "progress": {
+    "phases_total": 5,
+    "phases_verified": 5,
+    "tasks_total": 18,
+    "tasks_done": 18
+  },
+  "last_checkpoint": "8a46169b73dff3da193eb67f0e0214e47bb4b291",
+  "review_verdict": "PASS",
+  "review_rounds": 2,
+  "doc_sync": "none",
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/63",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-14T07:20:00Z",
+  "archive_path": "conductor/archive/20261214-incremental-plan-cache-parallel-lint-format"
+}

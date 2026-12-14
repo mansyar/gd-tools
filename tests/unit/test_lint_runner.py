@@ -5,6 +5,11 @@ via gdtoolkit, output formatting, and syntax error handling.
 """
 
 import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
 
 import pytest
 
@@ -12,6 +17,7 @@ from gd_tools.config import GdToolsConfig
 from gd_tools.lint_runner import (
     LintIssue,
     LintResult,
+    _config_hash,
     format_lint_github_actions,
     format_lint_json,
     format_lint_text,
@@ -789,3 +795,342 @@ def test_run_lint_unreadable_file_long_path_not_wrapped_on_stderr(
     target = nested / "unreadable.gd"
     assert str(target) in captured.err
     assert "Skipping" in captured.err
+
+
+# --- Parallel execution and content-hash cache (FR-2 / AC-2) ---
+
+_BAD_SOURCE = "extends Node\n\nfunc BadFunctionName():\n    pass\n"
+_ORDER_SOURCE = "extends Node\n\nvar later = 1\nconst EARLIER = 1\n"
+
+
+def _cache_dir(tmp_path):
+    """Return the lint cache directory a test project would use."""
+    return tmp_path / ".gd-tools" / "cache" / "lint"
+
+
+def _count_lint_calls(monkeypatch):
+    """Wrap ``lint_code`` with the real implementation and a call counter."""
+    import gd_tools.lint_runner as runner
+
+    real = runner.lint_code
+    calls = []
+
+    def counted(code, config):
+        calls.append(code)
+        return real(code, config)
+
+    monkeypatch.setattr(runner, "lint_code", counted)
+    return calls
+
+
+def _issues(result):
+    """Return issues as comparable tuples in result order."""
+    return [
+        (i.file, i.line, i.column, i.rule, i.message, i.severity)
+        for i in result.errors
+    ]
+
+
+def test_parallel_results_match_serial_discovery_order(tmp_path):
+    """Parallel lint output matches serial output in discovery order."""
+    (tmp_path / "a_clean.gd").write_text("extends Node\n", encoding="utf-8")
+    (tmp_path / "b_bad.gd").write_text(_BAD_SOURCE, encoding="utf-8")
+    (tmp_path / "c_broken.gd").write_text(
+        "extends Node\n\nfunc ():\n    pass\n", encoding="utf-8"
+    )
+    (tmp_path / "d_clean.gd").write_text("extends Node\n", encoding="utf-8")
+    config = GdToolsConfig()
+    cache = _cache_dir(tmp_path)
+
+    serial = run_lint(
+        config, [str(tmp_path)], jobs=1, use_cache=False, cache_dir=cache
+    )
+    parallel = run_lint(
+        config, [str(tmp_path)], jobs=4, use_cache=False, cache_dir=cache
+    )
+
+    assert serial.files_checked == parallel.files_checked == 4
+    assert _issues(parallel) == _issues(serial)
+
+
+def test_warm_cache_hit_skips_lint_code(tmp_path, monkeypatch):
+    """A warm cache hit returns identical issues without calling gdlint."""
+    (tmp_path / "bad.gd").write_text(_BAD_SOURCE, encoding="utf-8")
+    calls = _count_lint_calls(monkeypatch)
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    first = run_lint(config, [str(tmp_path)], cache_dir=cache)
+    assert len(calls) == 1
+    assert list(cache.glob("*.json"))
+
+    second = run_lint(config, [str(tmp_path)], cache_dir=cache)
+    assert len(calls) == 1
+    assert _issues(second) == _issues(first)
+
+
+def test_cache_invalidates_on_file_change(tmp_path, monkeypatch):
+    """A changed file is re-linted and its new issues are returned."""
+    target = tmp_path / "bad.gd"
+    target.write_text("extends Node\n", encoding="utf-8")
+    calls = _count_lint_calls(monkeypatch)
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    first = run_lint(config, [str(tmp_path)], cache_dir=cache)
+    assert first.errors == []
+
+    target.write_text(_BAD_SOURCE, encoding="utf-8")
+    second = run_lint(config, [str(tmp_path)], cache_dir=cache)
+
+    assert len(calls) == 2
+    assert [i.rule for i in second.errors] == ["function-name"]
+
+
+def test_touch_with_same_content_hits_cache(tmp_path, monkeypatch):
+    """A changed mtime with unchanged content is still a cache hit."""
+    target = tmp_path / "clean.gd"
+    target.write_text("extends Node\n", encoding="utf-8")
+    calls = _count_lint_calls(monkeypatch)
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    run_lint(config, [str(tmp_path)], cache_dir=cache)
+    assert len(calls) == 1
+
+    stat = target.stat()
+    os.utime(
+        target,
+        ns=(
+            stat.st_atime_ns + 1_000_000_000,
+            stat.st_mtime_ns + 1_000_000_000,
+        ),
+    )
+    run_lint(config, [str(tmp_path)], cache_dir=cache)
+    assert len(calls) == 1
+
+
+def test_cache_invalidates_on_config_change(tmp_path, monkeypatch):
+    """Changing the gdlintrc-derived config hash misses the cache."""
+    (tmp_path / "order.gd").write_text(_ORDER_SOURCE, encoding="utf-8")
+    calls = _count_lint_calls(monkeypatch)
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    disabled = dict(DEFAULT_CONFIG)
+    disabled["disable"] = ["class-definitions-order"]
+    strict = dict(DEFAULT_CONFIG)
+    strict["disable"] = []
+
+    first = run_lint(
+        config, [str(tmp_path)], cache_dir=cache, lint_config=disabled
+    )
+    assert "class-definitions-order" not in [i.rule for i in first.errors]
+
+    second = run_lint(
+        config, [str(tmp_path)], cache_dir=cache, lint_config=strict
+    )
+    assert "class-definitions-order" in [i.rule for i in second.errors]
+    assert len(calls) == 2
+
+
+def test_no_cache_forces_relint(tmp_path, monkeypatch):
+    """``--no-cache`` ignores a warm cache and re-lints every file."""
+    (tmp_path / "clean.gd").write_text("extends Node\n", encoding="utf-8")
+    calls = _count_lint_calls(monkeypatch)
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    run_lint(config, [str(tmp_path)], cache_dir=cache)
+    run_lint(config, [str(tmp_path)], cache_dir=cache)
+    assert len(calls) == 1
+
+    run_lint(config, [str(tmp_path)], use_cache=False, cache_dir=cache)
+    assert len(calls) == 2
+
+
+def test_parallel_warm_cache_hits(tmp_path, monkeypatch):
+    """Concurrent cache writes on a cold run are safely readable on warm."""
+    for index in range(6):
+        source = "extends Node\n" if index % 2 == 0 else _BAD_SOURCE
+        (tmp_path / f"f{index}.gd").write_text(source, encoding="utf-8")
+    calls = _count_lint_calls(monkeypatch)
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    first = run_lint(config, [str(tmp_path)], jobs=4, cache_dir=cache)
+    assert len(calls) == 6
+
+    second = run_lint(config, [str(tmp_path)], jobs=4, cache_dir=cache)
+    assert len(calls) == 6
+    assert _issues(second) == _issues(first)
+
+
+def test_corrupt_cache_entry_fails_open(tmp_path, monkeypatch):
+    """A corrupt cache entry is ignored and the file is re-linted."""
+    (tmp_path / "bad.gd").write_text(_BAD_SOURCE, encoding="utf-8")
+    calls = _count_lint_calls(monkeypatch)
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    run_lint(config, [str(tmp_path)], cache_dir=cache)
+    entries = list(cache.glob("*.json"))
+    assert len(entries) == 1
+    entries[0].write_text("{not json", encoding="utf-8")
+
+    result = run_lint(config, [str(tmp_path)], cache_dir=cache)
+    assert len(calls) == 2
+    assert [i.rule for i in result.errors] == ["function-name"]
+
+
+def test_unwritable_cache_dir_fails_open(tmp_path, monkeypatch):
+    """A cache write failure never crashes the lint command."""
+    import gd_tools.lint_runner as runner
+
+    def fail_write(*args, **kwargs):
+        raise OSError("read-only cache")
+
+    monkeypatch.setattr(runner, "atomic_write_text", fail_write)
+    (tmp_path / "bad.gd").write_text(_BAD_SOURCE, encoding="utf-8")
+
+    result = run_lint(
+        GdToolsConfig(),
+        [str(tmp_path)],
+        cache_dir=_cache_dir(tmp_path),
+    )
+    assert [i.rule for i in result.errors] == ["function-name"]
+
+
+def test_run_lint_rejects_nonpositive_jobs(tmp_path):
+    """Direct callers get a clean error for invalid worker counts."""
+    with pytest.raises(ValueError, match="jobs"):
+        run_lint(
+            GdToolsConfig(),
+            [str(tmp_path)],
+            jobs=0,
+            use_cache=False,
+        )
+
+
+# --- R1 regression tests (review F1/F4/F5) ---
+
+
+def test_config_hash_normalizes_nested_sets_frozensets_and_mappings():
+    """Set-valued config entries hash by sorted contents, not iteration order."""
+    first = {
+        "rules": {
+            "names": frozenset(["b", "a"]),
+            "nested": [{"x"}, {"k": {"y", "z"}}],
+        }
+    }
+    second = {
+        "rules": {
+            "nested": [{"x"}, {"k": frozenset(["z", "y"])}],
+            "names": {"a", "b"},
+        }
+    }
+    assert _config_hash(first) == _config_hash(second)
+    assert isinstance(_config_hash(first), str)
+    assert len(_config_hash(first)) == 64
+
+
+def test_config_hash_stable_for_yaml_set_across_hash_seeds(tmp_path):
+    """A YAML ``!!set`` config value yields one hash under any hash seed."""
+    rc = tmp_path / "gdlintrc"
+    rc.write_text(
+        "max-class-variables: !!set\n  ? alpha\n  ? beta\n  ? gamma\n",
+        encoding="utf-8",
+    )
+    src = Path(__file__).resolve().parents[2] / "src"
+    script = (
+        f"import sys; sys.path.insert(0, {str(src)!r})\n"
+        "from gd_tools.lint_runner import _config_hash, load_gdlint_config\n"
+        f"print(_config_hash(load_gdlint_config({str(rc)!r})))\n"
+    )
+    hashes = []
+    for seed in ("1", "2", "12345"):
+        env = dict(os.environ, PYTHONHASHSEED=seed)
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=True,
+        )
+        hashes.append(proc.stdout.strip())
+    assert len(set(hashes)) == 1
+
+
+def test_warm_cache_hit_does_not_rewrite_entries(tmp_path, monkeypatch):
+    """A true fast hit neither reads nor rewrites the cache entry."""
+    import gd_tools.lint_runner as runner
+
+    (tmp_path / "bad.gd").write_text(_BAD_SOURCE, encoding="utf-8")
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+    run_lint(config, [str(tmp_path)], cache_dir=cache)
+
+    real_write = runner.atomic_write_text
+    writes: list[Path] = []
+
+    def counting_write(path, *args, **kwargs):
+        writes.append(Path(path))
+        return real_write(path, *args, **kwargs)
+
+    monkeypatch.setattr(runner, "atomic_write_text", counting_write)
+    result = run_lint(config, [str(tmp_path)], cache_dir=cache)
+
+    assert writes == []
+    assert [i.rule for i in result.errors] == ["function-name"]
+
+
+def test_warm_cache_hit_is_faster_than_cold(tmp_path):
+    """Skipping gdlint and cache writes makes a warm run measurably faster."""
+    import gc
+
+    # Settle allocations around the timed region so a later GC cannot
+    # land inside a different test's own timing budget.
+    gc.collect()
+    file_count = 100
+    for index in range(file_count):
+        (tmp_path / f"bad_{index:03}.gd").write_text(
+            _BAD_SOURCE, encoding="utf-8"
+        )
+    config = GdToolsConfig()
+    cache = _cache_dir(tmp_path)
+
+    cold_start = time.perf_counter()
+    run_lint(config, [str(tmp_path)], use_cache=False, cache_dir=cache)
+    cold = time.perf_counter() - cold_start
+
+    # Take the best of several warm runs: a single OS/GC pause should not
+    # decide this assertion either way.
+    warm_result = None
+    warm = float("inf")
+    for _ in range(3):
+        warm_start = time.perf_counter()
+        warm_result = run_lint(config, [str(tmp_path)], cache_dir=cache)
+        warm = min(warm, time.perf_counter() - warm_start)
+
+    assert len(warm_result.errors) == file_count
+    assert warm < cold
+    gc.collect()
+
+
+def test_cache_issue_paths_use_current_invocation_spelling(
+    tmp_path, monkeypatch
+):
+    """Cached issues are rebound to the current call's path spelling (F5)."""
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "bad.gd").write_text(_BAD_SOURCE, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    relative = run_lint(config, ["scripts"], cache_dir=cache)
+    absolute = run_lint(config, [str(scripts)], cache_dir=cache)
+
+    assert len(relative.errors) == len(absolute.errors) == 1
+    assert relative.errors[0].file == os.path.join("scripts", "bad.gd")
+    assert absolute.errors[0].file == str(scripts / "bad.gd")

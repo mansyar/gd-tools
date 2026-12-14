@@ -24,7 +24,6 @@
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
 | RM-9 | Add unified check command, doctor --fix, addons update, and JSON/SARIF parity | feature | high | RM-1 | — | user |
-| RM-10 | Implement true hash-first incremental plan cache and parallel/cached lint & format | feature | high | RM-3 | — | user |
 | RM-11 | Upgrade assertions, Doubler, and snapshot serializer for Godot types & CI check mode | feature | high | RM-2 | — | user |
 | RM-21 | Add universal --json CLI envelope, strict stdout/stderr hygiene, and compact agent failure & uncovered-coverage output | feature | high | RM-3 | — | user |
 | RM-12 | Build GDScript/scene dependency graph for --changed and interactive --watch v2 | feature | medium | RM-2 | — | user |

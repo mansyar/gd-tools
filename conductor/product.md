@@ -71,7 +71,7 @@ This positioning avoids leading with the riskiest, most complex feature while ma
 | **Migration-friendly testing** | `gd-tools migrate` converts legacy GUT suites and configuration to the native runtime with reviewable changes, without making GUT a permanent architectural dependency. |
 | **Standalone compatibility** | gdlint and gdformat continue to work if invoked directly. GUT is not supported since v0.6.0; `gd-tools migrate` is the supported path off it. `gd-tools` is a layer on top, not a lock-in. |
 | **Convention over configuration** | Sensible defaults out of the box; config for when conventions don't fit. |
-| **Workspace hygiene** | `gd-tools clean` removes generated artifacts under `.gd-tools/` (coverage output, native artifacts, baselines, worker cache) with a safe no-flag inventory, `--dry-run`, and hard protection for project files and addons. |
+| **Workspace hygiene** | `gd-tools clean` removes generated artifacts under `.gd-tools/` (coverage output, native artifacts, baselines, worker cache, and lint/format tool caches via `--cache`/`--all`) with a safe no-flag inventory, `--dry-run`, and hard protection for project files and addons. |
 | **Pre-commit integration** | `gd-tools install-hooks` wires the format check, lint, and test suite into the pre-commit framework, with merge-by-id updates that never clobber foreign hooks. |
 
 ## 6. Design Philosophy

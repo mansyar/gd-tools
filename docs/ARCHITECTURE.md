@@ -1594,19 +1594,25 @@ Snapshots are plain files under `.gd-tools/snapshots/`; `gd-tools clean
 
 ## Caching Architecture
 
-The test pipeline uses three independent, content-hash caches. All three
-follow the same conventions: they are pure optimizations that fail open
-(any read or write error degrades to the uncached behavior with unchanged
-exit codes and report output), they are keyed by SHA-256 digests, they
-report hit/miss reasons under `--verbose` only, they live under
-`.gd-tools/`, `gd-tools clean --cache` removes them, and the global
-`--no-cache` flag bypasses each one for both reads and writes.
+The test and tooling pipeline uses independent, content-hash caches. All
+of them follow the same conventions: they are pure optimizations that fail
+open (any read or write error degrades to the uncached behavior with
+unchanged exit codes and report output), they are keyed by SHA-256 digests,
+they report hit/miss reasons under `--verbose` only, and they live under
+`.gd-tools/`. `gd-tools clean --cache` removes the tool caches under
+`.gd-tools/cache/` (the coverage plan cache is removed by
+`gd-tools clean --coverage`). `--no-cache` bypasses cache *reads*: lint
+and format still re-analyze every file and refresh their per-file cache
+entries so the next invocation is warm, while `test --coverage --no-cache`
+fully regenerates the plan and its sidecar.
 
 | Cache | Module | Storage | Keyed by | Eliminates |
 | --- | --- | --- | --- | --- |
-| Coverage plan | `coverage/plan_generator.py` (`generate_plan_cached`) | `.gd-tools/coverage/plan.json` | Source file paths + hashes in the plan | AST plan generation |
+| Coverage plan | `coverage/plan_generator.py` (`generate_plan_cached`) | `.gd-tools/coverage/plan.json` + `plan.meta.json` sidecar | Source file paths + hashes in the plan | AST plan generation |
 | Import freshness | `native_test/import_cache.py` (`check_import_cache` / `store_import_freshness`) | `.gd-tools/native/import-cache/state.json` | `project.godot`, all import-relevant project files (scripts, shaders, scenes, resources, `.import` sidecars, metadata, assets, addons), Godot version | The `godot --headless --import` process |
 | Integration preflight | `native_test/preflight_cache.py` (`run_preflight_cached`) | `.gd-tools/native/preflight-cache/<key>.json` | Discovered suites, test-file contents, `project.godot`, Godot version, bundled addon scripts | The preflight Godot process |
+| Lint results | `lint_runner.py` (`run_lint`) | `.gd-tools/cache/lint/<key>.json` | File contents, lint config hash, `gdtoolkit` version, cache schema | Per-file `gdlint` analysis |
+| Format checks | `format_runner.py` (`run_format`) | `.gd-tools/cache/format/<key>.json` | File contents, formatter config hash, `gdtoolkit` version, cache schema | Per-file `gdformat` analysis |
 
 The import cache is consulted first: `run_native_test_command` gates its
 import step through `_ensure_project_imported()`, which computes the
@@ -1618,3 +1624,12 @@ plan cache is consulted when `--coverage` is active. A cache write race
 between concurrent runs is benign: writes are atomic
 (`write_json_atomic`), and a lost race only means one redundant import,
 preflight, or plan generation.
+
+The lint and format caches need no Godot binary. `run_lint` and
+`run_format` discover `.gd` files, hash each file together with the
+relevant config and the `gdtoolkit` version, and fan the work out across
+`--jobs` workers. A cached file skips its linter/formatter call entirely;
+a cold run still populates the cache so the next invocation is warm.
+Both caches use atomic writes and fail open like the caches above. Opt-in
+warm-cache benchmarks under `tests/performance/` measure the difference
+(`GD_TOOLS_RUN_BENCHMARK=1 pytest tests/performance`).

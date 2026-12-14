@@ -23,7 +23,14 @@ STATUS_ABSENT = "absent"
 # Structural protection: every target is a fixed constant under
 # <project_root>/.gd-tools. Nothing outside this tree is ever a target,
 # and the project's configuration/addons always survive a clean run.
-TARGET_NAMES = ("coverage", "artifacts", "baselines", "cache", "snapshots")
+TARGET_NAMES = (
+    "coverage",
+    "artifacts",
+    "baselines",
+    "cache",
+    "tool_cache",
+    "snapshots",
+)
 
 
 @dataclass(frozen=True)
@@ -32,7 +39,7 @@ class TargetResult:
 
     Attributes:
         name: Target identifier (``coverage``, ``artifacts``,
-            ``baselines``, ``cache``).
+            ``baselines``, ``cache``, ``tool_cache``, ``snapshots``).
         path: Absolute path of the target (directory or file).
         status: One of the ``STATUS_*`` constants.
         freed_bytes: Bytes freed (or that *would* be freed on a dry
@@ -97,6 +104,7 @@ def _target_paths(project_root: Path) -> dict[str, Path]:
         "artifacts": gd / "artifacts",
         "baselines": gd / "coverage" / "baseline.json",
         "cache": gd / "native",
+        "tool_cache": gd / "cache",
         "snapshots": gd / "snapshots",
     }
 
@@ -168,7 +176,9 @@ def run_clean(
         artifacts: Remove the native test artifacts directory.
         baselines: Remove only ``baseline.json`` from the coverage
             output.
-        cache: Remove the native worker scratch directory.
+        cache: Remove cached data: the native worker scratch directory
+            (``.gd-tools/native``) and the lint/format cache root
+            (``.gd-tools/cache``).
         snapshots: Remove the stored snapshots directory
             (``.gd-tools/snapshots``).
         all: Remove every target directory (subsumes all other flags).
@@ -210,13 +220,18 @@ def run_clean(
         )
         if flag
     }
+    # --cache (and --all, which sets it) covers both the legacy native
+    # scratch directory and the shared lint/format cache root. Keep the
+    # two as separate targets so each reports its own freed bytes.
+    if cache:
+        selected.add("tool_cache")
 
     entries: list[TargetResult] = []
     for name, path in paths.items():
         if name not in selected:
             continue
         # Subsumption: --baselines is covered by --coverage, and both
-        # explicit flags are covered by --all (which selects all four).
+        # explicit flags are covered by --all (which selects every target).
         if name == "baselines" and "coverage" in selected:
             entries.append(
                 TargetResult(

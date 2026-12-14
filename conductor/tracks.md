@@ -390,3 +390,5 @@ _Archived tracks live in `./archive/`._
 - [x] **Track: Unify GDScript coverage collectors and fix playtest/addon parity** — [20261214-unify-coverage-collectors-playtest](./archive/20261214-unify-coverage-collectors-playtest/index.md) — refactor — high
 
 - [x] **Track: Add orphan node/leak detection, autofree helpers, and expect_push_error** — [20261214-orphan-leak-detection-expect-push-error](./archive/20261214-orphan-leak-detection-expect-push-error/index.md) — feature — high
+
+- [x] **Track: Implement true hash-first incremental plan cache and parallel/cached lint & format** — [20261214-incremental-plan-cache-parallel-lint-format](./archive/20261214-incremental-plan-cache-parallel-lint-format/index.md) — feature — high
