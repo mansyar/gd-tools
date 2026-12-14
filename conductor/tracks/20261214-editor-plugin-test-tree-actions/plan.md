@@ -14,14 +14,14 @@
 - **Covers:** FR-1, FR-2, NFR-1, AC-1, AC-2
 - **Touches:** `src/gd_tools/addons/gd-tools-editor/dock.gd`, `tests/e2e/test_editor_plugin.py`, `tests/unit/test_editor_plugin_*.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/e2e/test_editor_plugin.py tests/unit/test_editor_plugin_capture_polish.py tests/unit/test_editor_plugin_coverage_parity.py --no-cov`
-- **Status:** pending
-- **Result:** none
-- **Checkpoint:** none
-- **Evidence:** none
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** b7ded84b
+- **Evidence:** conductor/tracks/20261214-editor-plugin-test-tree-actions/verification/phase-1.md
 
-- [ ] **P1.T1: Build pure suite/test tree model and failure jump-target (`res://` path + line) resolution helpers in `dock.gd`** — covers: FR-1, FR-2, NFR-1
-- [ ] **P1.T2: Render interactive Suite → Test `Tree` in `dock.gd` with status styling, failure selection, and `EditorInterface.edit_script()` jump handler** — covers: FR-1, FR-2
-- [ ] **P1.T3: Add headless Godot E2E and unit tests for tree population, stale/failed clearing, and click-to-jump target resolution (including parameterized/path-normalized cases)** — covers: AC-1, AC-2
+- [x] **P1.T1: Build pure suite/test tree model and failure jump-target (`res://` path + line) resolution helpers in `dock.gd`** — covers: FR-1, FR-2, NFR-1
+- [x] **P1.T2: Render interactive Suite → Test `Tree` in `dock.gd` with status styling, failure selection, and `EditorInterface.edit_script()` jump handler** — covers: FR-1, FR-2
+- [x] **P1.T3: Add headless Godot E2E and unit tests for tree population, stale/failed clearing, and click-to-jump target resolution (including parameterized/path-normalized cases)** — covers: AC-1, AC-2
 
 ## Phase 2: Targeted Test Runs (Run File / Run Selected) & Lint/Format Actions
 

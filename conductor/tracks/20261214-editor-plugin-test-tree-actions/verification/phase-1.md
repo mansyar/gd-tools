@@ -46,3 +46,16 @@
 - New tree fixtures live under `res://tree-fixtures/` and `res://test/` (outside `.gd-tools/artifacts/`) so they do not become the "latest" index and break existing stale/fresh assertions.
 - Reliability fixes made during development: typed the probe model as `Array` (dock is loaded dynamically → Variant); guarded `Tree.get_root()` after `Tree.clear()`; prevented an infinite loop in `_extract_location` when a `.gd:` marker has no following digits.
 - No blockers, no product/design decisions required, no files outside the Phase 1 Touches modified.
+
+## Primary verification
+
+- **Date:** 2026-12-15
+- **Checkpoint verified:** `b7ded84b` (after squashing `bd325390`, `30ca088c`, `4130bf62`)
+- **Phase verification command:** `$env:CI = 'true'; ruff check src/ tests/; black --check src/ tests/; pytest tests/e2e/test_editor_plugin.py tests/unit/test_editor_plugin_capture_polish.py tests/unit/test_editor_plugin_coverage_parity.py --no-cov` (PowerShell equivalent of `CI=true pytest ...`)
+  - `ruff check src/ tests/` — exit 0, All checks passed
+  - `black --check src/ tests/` — exit 0, 210 files unchanged
+  - pytest — exit 0, 61 passed in 1.15s
+- **Full `verify_phase` (Windows adaptation of `CI=true pytest`):** `$env:CI='true'; pytest`
+  - exit 0, 2370 passed, 10 skipped in 967.08s; total coverage 95.53% (required 80.0% reached)
+- **Independent checks:** working tree clean before state commit; no state-file or secret violations; no files outside Phase 1 Touches; reported commits matched `f703fa76..HEAD` and were squash-eligible.
+- **Result:** PASS — phase accepted with the PowerShell `CI` env-var adaptation documented above.
