@@ -185,3 +185,20 @@ pre-existing failures appeared; no out-of-scope RM-20 / RM-24 issues touched.
   "notes": "AC-3 and existing cleanup coverage already green on this checkout, so no product code changed (negative finding). Added the missing after_each-after-failing-body regression; full suite green with 0 failures and 0 deselections. The substantive code commit is 2bbf284a; this evidence file is added in a separate docs: commit whose SHA is reported in the final turn."
 }
 ```
+
+## Primary verification
+
+Independent re-run of the phase verification command by the primary agent on the
+same tree (`git status --porcelain` clean, HEAD `4d9fdc90`):
+
+| Command | Exit code | Result |
+|---|---|---|
+| `ruff check src/ tests/` | 0 | `All checks passed!` |
+| `black --check src/ tests/` | 0 | `210 files would be left unchanged.` |
+| `$env:CI="true"; python -m pytest` | 0 | `2349 passed, 10 skipped in 1880.89s (0:31:20)` |
+
+Coverage on the primary run: `TOTAL 6405 233 2032 130 96%`,
+`Required test coverage of 80.0% reached. Total coverage: 95.53%`. Zero
+failures, zero deselections, zero retries. Logs:
+`.conductor/evidence/phase2-primary-summary.txt`,
+`.conductor/evidence/phase2-primary-pytest.log`.

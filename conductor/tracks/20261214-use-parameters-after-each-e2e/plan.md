@@ -29,11 +29,11 @@
 - **Covers:** FR-2, FR-3, NFR-2, NFR-3, AC-3, AC-4
 - **Touches:** `src/gd_tools/addons/gd-tools-test/gd_tools_test_runner.gd`, `src/gd_tools/addons/gd-tools-test/gd_tools_test.gd`, `src/gd_tools/native_test/**`, `tests/e2e/test_native_cli.py`, `tests/unit/**`, `tests/integration/**`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest`
-- **Status:** pending
-- **Result:** none
-- **Checkpoint:** none
-- **Evidence:** none
+- **Status:** verified
+- **Result:** Same negative finding as Phase 1: once the harness stopped exercising the stale installed release, AC-3 passed on this checkout unchanged, so no product code was modified. `gd_tools_test_runner.gd` already escalates `after_each` failures to `"error"`, keeps body diagnostics in the combined message, and `_record_test_result()` treats `"error"` as dominant over `"failed"`/`"timeout"`. The genuine gap was coverage, not behavior: a new `tests/e2e/test_native_integration.py` regression pins an `after_each()` failure that follows an already-failing body, asserting the test is `"error"` while both the body assertion and the cleanup failure stay visible in `message` and `diagnostics["failures"]`. Full suite: 2349 passed, 10 skipped, 0 failed, 0 deselected, 95.53% coverage.
+- **Checkpoint:** `4d9fdc90` (implementation `2bbf284a`; primary verification re-ran the full suite green)
+- **Evidence:** [verification/phase-2.md](./verification/phase-2.md)
 
-- [ ] **P2.T1: Diagnose and fix `after_each` cleanup failure `"error"` classification and suite error precedence** — covers: FR-2, FR-3, NFR-2
-- [ ] **P2.T2: Verify `test_native_cli_error_status_dominates_failed_in_both_orders` and add regression tests for hook failure classification** — covers: AC-3
-- [ ] **P2.T3: Run full static, unit, integration, and E2E verification suite without deselections** — covers: NFR-3, AC-4
+- [x] **P2.T1: Diagnose and fix `after_each` cleanup failure `"error"` classification and suite error precedence** — covers: FR-2, FR-3, NFR-2
+- [x] **P2.T2: Verify `test_native_cli_error_status_dominates_failed_in_both_orders` and add regression tests for hook failure classification** — covers: AC-3
+- [x] **P2.T3: Run full static, unit, integration, and E2E verification suite without deselections** — covers: NFR-3, AC-4
