@@ -30,6 +30,11 @@ var _engine_warnings: Array[String] = []
 # They are the omission's evidence (R1/R4), not a run failure, so they are
 # demoted to warnings before the engine-error promotion runs.
 var _activation_engine_errors: Array[String] = []
+# `push_error()` messages matched by `expect_push_error()` during test
+# bodies. Demoted count-aware in `_finish_with_status()`, one log
+# occurrence per match, so an expected error exits 0 while an identical
+# unexpected one still escalates to exit 2.
+var _expected_push_errors: Array[String] = []
 
 var _coverage_omissions: Array = []
 var _log_path := ""
@@ -390,9 +395,16 @@ func _run_test_attempt(
 	_begin_test_timeout(timeout_seconds)
 	var timed_out := false
 	var method_name := str(test_data.get("method", test_name))
+	# Baseline before `before_each` (FR-3): orphans created by the hook or
+	# the body are this test's leaks, orphans from earlier tests are not.
+	var orphan_baseline: int = test_context._gd_tools_begin_orphan_tracking()
 
 	if test_context.has_method("before_each"):
+		_begin_error_trap(test_context)
 		await _await_test_call(test_context, "before_each")
+		# Script errors in hooks keep their existing log-scan escalation;
+		# only `push_error` matches are collected from hook segments.
+		_end_error_trap()
 		timed_out = _test_timeout_reached
 
 	var script_errors: Array = []
@@ -401,15 +413,12 @@ func _run_test_attempt(
 			test_context._gd_tools_case_index = int(test_data.get("parameters_index", 0))
 			test_context._gd_tools_snapshot_suite_name = suite_name
 			test_context._gd_tools_snapshot_test_name = test_name
-			if _script_error_trap == null:
-				_script_error_trap = _GdToolsScriptErrorTrap.new()
-			_script_error_trap.hits.clear()
-			OS.add_logger(_script_error_trap)
+			_begin_error_trap(test_context)
 			await _await_test_call(
 				test_context, method_name, test_data.get("parameters_values", [])
 			)
-			OS.remove_logger(_script_error_trap)
-			script_errors = _script_error_trap.hits.duplicate()
+			var trap_result := _end_error_trap()
+			script_errors = trap_result.get("script_errors", [])
 			if _test_timeout_reached:
 				timed_out = true
 		else:
@@ -423,6 +432,7 @@ func _run_test_attempt(
 				"started_at": started_at,
 				"finished_at": _timestamp(),
 			}
+			test_context._gd_tools_cleanup_auto_free()
 			await _teardown_integration(test_context)
 			test_context.queue_free()
 			await process_frame
@@ -432,14 +442,21 @@ func _run_test_attempt(
 	var cleanup_failures: Array[Dictionary] = []
 	var cleanup_timed_out := false
 	if test_context.has_method("after_each"):
+		_begin_error_trap(test_context)
 		if timed_out:
 			await _run_cleanup(test_context, "after_each", timeout_seconds)
 		else:
 			await _await_test_call(test_context, "after_each")
+		_end_error_trap()
 		cleanup_timed_out = _test_timeout_reached
 		if cleanup_timed_out:
 			timed_out = true
 		cleanup_failures = _failures_since(test_context, cleanup_failure_start)
+	# `auto_free` teardown runs after `after_each` (FR-1), then unmet
+	# `expect_push_error()` expectations fail the test (FR-4). Both happen
+	# before the failures snapshot below so their verdicts are included.
+	test_context._gd_tools_cleanup_auto_free()
+	test_context._gd_tools_record_unmet_push_error_expectations()
 
 	var failures: Array[Dictionary] = test_context.get_failures()
 	var status := "failed" if not failures.is_empty() else "passed"
@@ -506,6 +523,33 @@ func _run_test_attempt(
 	await _teardown_integration(test_context)
 	test_context.queue_free()
 	await process_frame
+	# Re-measure only now (FR-3): after `after_each`, `auto_free` cleanup,
+	# integration teardown, and the test node's own deletion, so anything
+	# still counted is a genuine leak rather than a pending teardown node.
+	var orphan_delta := maxi(_orphan_node_count() - orphan_baseline, 0)
+	if orphan_delta > 0:
+		diagnostics["orphan_nodes_leaked"] = orphan_delta
+		var leak_message := "Test %s/%s leaked %d orphan node(s)" % [
+			suite_name, test_name, orphan_delta
+		]
+		push_warning(leak_message)
+		if _strict_orphans_enabled() and status != "error" and status != "timeout":
+			failures.append(
+				{
+					"assertion": "assert_no_new_orphans",
+					"message": leak_message,
+					"actual": str(orphan_delta),
+					"expected": "0",
+					"source": "gd_tools_test_runner.gd",
+					"line": 0,
+				}
+			)
+			status = "failed"
+			message = (
+				"%s; %s" % [message, leak_message]
+				if not message.is_empty()
+				else leak_message
+			)
 	return {
 		"status": status,
 		"duration_seconds": duration,
@@ -811,6 +855,45 @@ func _script_error_message(script_errors: Array) -> String:
 	return message
 
 
+func _strict_orphans_enabled() -> bool:
+	## `GD_TOOLS_STRICT_ORPHANS=1` promotes an orphan leak from a warning
+	## with diagnostics to a test failure (FR-3). Default stays permissive
+	## so existing suites that leak nodes keep their previous verdict.
+	return OS.get_environment("GD_TOOLS_STRICT_ORPHANS") == "1"
+
+
+func _orphan_node_count() -> int:
+	return int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+
+func _begin_error_trap(test_context: GdToolsTest) -> void:
+	## Arm the logger trap for one lifecycle segment, clearing the hits
+	## collected by any earlier segment of the same attempt.
+	if _script_error_trap == null:
+		_script_error_trap = _GdToolsScriptErrorTrap.new()
+	_script_error_trap.hits.clear()
+	_script_error_trap.push_hits.clear()
+	_script_error_trap.target_test = test_context
+	OS.add_logger(_script_error_trap)
+
+
+func _end_error_trap() -> Dictionary:
+	## Disarm the trap and return its hits. Matched `push_error` messages
+	## are queued for count-aware demotion in `_finish_with_status()`.
+	var script_hits: Array = []
+	var push_hits: Array = []
+	if _script_error_trap != null:
+		script_hits = _script_error_trap.hits.duplicate()
+		push_hits = _script_error_trap.push_hits.duplicate()
+		_script_error_trap.target_test = null
+		OS.remove_logger(_script_error_trap)
+	for hit in push_hits:
+		if bool(hit.get("matched", false)):
+			var matched_message := str(hit.get("message", "")).split("\n")[0].strip_edges()
+			_expected_push_errors.append(matched_message)
+	return {"script_errors": script_hits, "push_errors": push_hits}
+
+
 func _failure_message(failures: Array[Dictionary]) -> String:
 	var message := ""
 	for failure in failures:
@@ -908,6 +991,15 @@ func _finish_with_status() -> void:
 		if index != -1:
 			_engine_errors.remove_at(index)
 			_engine_warnings.append(activation_error)
+	# Demote `push_error()` calls matched by `expect_push_error()` (FR-4),
+	# count-aware like the activation errors above: one log occurrence per
+	# match, so a second identical but unexpected `push_error()` still
+	# escalates the run to the `<engine>` error below.
+	for expected_push_error in _expected_push_errors:
+		var push_index := _engine_errors.find(expected_push_error)
+		if push_index != -1:
+			_engine_errors.remove_at(push_index)
+			_engine_warnings.append(expected_push_error)
 	if _coverage_enabled:
 		# R5: surface the collector's omissions through the existing warning
 		# channel. Warnings never escalate the status (only _engine_errors
@@ -1004,12 +1096,17 @@ func _write_result() -> void:
 		push_error("Unable to finalize native result: %s" % result_path)
 
 
-## Captures engine-reported script runtime errors while a single test body
-## runs. Godot 4.5+ delivers script errors to registered Loggers with
-## ERROR_TYPE_SCRIPT, so the runner can attribute body aborts to the exact
-## test that triggered them instead of relying on post-run log scanning.
+## Captures engine-reported errors while a single test runs. Godot 4.5+
+## delivers script errors to registered Loggers with ERROR_TYPE_SCRIPT, so
+## the runner can attribute body aborts to the exact test that triggered
+## them instead of relying on post-run log scanning. It also captures
+## `push_error()` calls (ERROR_TYPE_ERROR) and offers each one to the test
+## instance synchronously, so `expect_push_error()` matching is already
+## settled on the next line of test code.
 class _GdToolsScriptErrorTrap extends Logger:
 	var hits: Array = []
+	var push_hits: Array = []
+	var target_test: GdToolsTest = null
 
 	func _log_error(
 		function: String,
@@ -1023,3 +1120,13 @@ class _GdToolsScriptErrorTrap extends Logger:
 	) -> void:
 		if error_type == Logger.ERROR_TYPE_SCRIPT:
 			hits.append({"code": str(code), "file": str(file), "line": line})
+		elif error_type == Logger.ERROR_TYPE_ERROR:
+			# `push_error()` reports its message as `code` (rationale empty);
+			# fall back to the rationale for engine errors lacking one.
+			var captured := str(code)
+			if captured.is_empty():
+				captured = str(rationale)
+			var matched := false
+			if target_test != null and is_instance_valid(target_test):
+				matched = target_test._gd_tools_capture_push_error(captured)
+			push_hits.append({"message": captured, "matched": matched})
