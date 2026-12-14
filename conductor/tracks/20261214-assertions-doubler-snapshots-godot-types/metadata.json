@@ -2,16 +2,16 @@
   "id": "20261214-assertions-doubler-snapshots-godot-types",
   "title": "Upgrade assertions, Doubler, and snapshot serializer for Godot types & CI check mode",
   "type": "feature",
-  "status": "new",
+  "status": "in_progress",
   "priority": "high",
   "depends_on": [
     "20261214-native-runtime-orchestrator-cache-bugs"
   ],
   "created_at": "2026-12-14T05:38:36Z",
-  "updated_at": "2026-12-14T05:38:36Z",
+  "updated_at": "2026-12-14T05:42:29.8668233Z",
   "spec": "spec.md",
   "plan": "plan.md",
-  "branch": "feat/20261214-assertions-doubler-snapshots-godot-types",
+  "branch": "t3/assertions-doubler-snapshots-godot-types",
   "base_branch": "main",
   "base_sha": "a2e95349ca14aa3d83cbabe38771fb2893daf4e5",
   "progress": {
