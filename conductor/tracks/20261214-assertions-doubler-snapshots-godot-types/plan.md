@@ -86,13 +86,17 @@
 - **Covers:** F1, F2, F3, F4, F5, F6, F7, F8, F9
 - **Touches:** `src/gd_tools/addons/gd-tools-test/gd_tools_test.gd`, `src/gd_tools/addons/gd-tools-test/gd_tools_mock.gd`, `tests/fixtures/projects/native_test_project/test/**`, `tests/e2e/test_native_runtime.py`, `docs/USER_GUIDE.md`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest --deselect tests/e2e/test_native_cli.py::test_native_cli_selects_use_parameters_case_by_original_index --deselect tests/e2e/test_native_cli.py::test_native_cli_error_status_dominates_failed_in_both_orders`
-- **Status:** pending
+- **Status:** verified
+**Result:** verified
+**Checkpoint:** 86eef6ca
+**Evidence:** conductor/tracks/20261214-assertions-doubler-snapshots-godot-types/verification/phase-R1.md
+**Note:** All nine review findings F1-F9 fixed with named regressions. Accepted deviation: support fixtures scripts/doubler_edge_subject.gd and scripts/mock_subject.gd (outside the test/** glob) provide the types exercised by the typed-Dictionary and freed-guard regressions. RM-25's two pre-existing E2E tests remain deselected and out of scope.
 
-- [ ] **R1.T1: Resolve F1 (freed instance through typed `target: Object` doubles API)** — covers: F1
-- [ ] **R1.T2: Resolve F2 (unguarded `is` checks on freed instances in helper predicates)** — covers: F2
-- [ ] **R1.T3: Resolve F3 (typed `Dictionary[K, V]` return defaults)** — covers: F3
-- [ ] **R1.T4: Resolve F4 (`assert_called(..., [])` zero-argument matching)** — covers: F4
-- [ ] **R1.T5: Resolve F5 (mixed `int`/`float` in `assert_almost_eq`/`assert_almost_ne`)** — covers: F5
-- [ ] **R1.T6: Resolve F6 (`partial_double` proxy leaks wrapped real `Node`)** — covers: F6
-- [ ] **R1.T7: Resolve F7 (`assert_is_instance_of` GDScript base-script inheritance)** — covers: F7
-- [ ] **R1.T8: Resolve F8 and F9 (`USER_GUIDE` auto-free text; freed-instance failure rendering)** — covers: F8, F9
+- [x] **R1.T1: Resolve F1 (freed instance through typed `target: Object` doubles API)** — covers: F1
+- [x] **R1.T2: Resolve F2 (unguarded `is` checks on freed instances in helper predicates)** — covers: F2
+- [x] **R1.T3: Resolve F3 (typed `Dictionary[K, V]` return defaults)** — covers: F3
+- [x] **R1.T4: Resolve F4 (`assert_called(..., [])` zero-argument matching)** — covers: F4
+- [x] **R1.T5: Resolve F5 (mixed `int`/`float` in `assert_almost_eq`/`assert_almost_ne`)** — covers: F5
+- [x] **R1.T6: Resolve F6 (`partial_double` proxy leaks wrapped real `Node`)** — covers: F6
+- [x] **R1.T7: Resolve F7 (`assert_is_instance_of` GDScript base-script inheritance)** — covers: F7
+- [x] **R1.T8: Resolve F8 and F9 (`USER_GUIDE` auto-free text; freed-instance failure rendering)** — covers: F8, F9
