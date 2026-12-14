@@ -395,7 +395,7 @@ gd-tools test [PATHS]... [OPTIONS]
 |---|---|---|---|
 | `--coverage` | flag | `false` | Generate a coverage report during the test run. |
 | `--min` | integer | None | Minimum coverage percentage threshold. Fails if coverage is below this value. Requires `--coverage`; pass both together. |
-| `--min-branch` | integer | None | Minimum branch coverage threshold. Fails (exit 1) if branch coverage is below this value. Requires `--coverage`; ternary arms and boolean-operator/assert arms (`and_site`/`and_right`/`and_short`, `or_*`, `assert_true`/`assert_false`) are measured independently, so an uncovered arm fails this gate. Projects with zero branch points are exempt (pass with a note). |
+| `--min-branch` | integer | None | Minimum branch coverage threshold. Fails (exit 1) if branch coverage is below this value. Requires `--coverage`; ternary arms and boolean-operator/assert arms (`and_right`/`and_short`, `or_*`, `assert_true`/`assert_false`) are measured independently, so an uncovered arm fails this gate. Projects with zero branch points are exempt (pass with a note). |
 | `--suite` | string | None | Run only the specified test suite. |
 | `--test` | string | None | Run only the specified test. |
 | `--tag` | string, repeatable | Config `[test].tags` | Run native suites matching a class-level tag. |
@@ -1248,6 +1248,15 @@ gd-tools coverage report [OPTIONS]
 > Prefer `--report-format`, which is the canonical flag across all
 > `coverage` subcommands (`report`, `run`, `diff`).
 
+**Output files** (in `--output-dir`): `html` → `index.html` (+ per-file
+pages); `lcov` → `coverage.info` (one `BRDA` record per branch arm);
+`cobertura` → `cobertura.xml` (class filenames have the `res://` prefix
+stripped, per-arm `condition-coverage`); `text` → `coverage_report.txt`
+(plain text with no ANSI color codes); `json` → `coverage_report.json`
+(the raw `coverage.json` data file is left intact); `github-actions` →
+`coverage.github-actions.txt`. Lines shared by several tracking points
+count once, with the maximum hits across those points, in every format.
+
 **Examples:**
 
 ```bash
@@ -1288,7 +1297,7 @@ summary plus one page per measured file:
   line-level anchors from the dashboard and the uncovered-lines panel.
 - **Branch-arm detail** — uncovered branches are labeled to match the
   terminal report (`if`/`elif`/`else`, ternary true/false, `and`/`or`
-  site/right-operand/short-circuit arm, `assert_true`/`assert_false`), with
+  right-operand/short-circuit arm, `assert_true`/`assert_false`), with
   inline per-arm badges on each branch line.
 - **Exclusions** — lines carrying a `# gd-tools: no cover` annotation show a
   chip with the annotation text and remain outside the coverage totals.

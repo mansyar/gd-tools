@@ -775,8 +775,123 @@ def test_generate_report_json_format(tmp_path):
     data = read_coverage_json(_PARTIAL_COV)
     result = generate_report(plan, data, tmp_path, format="json")
     assert result.format == "json"
-    assert result.output_path.name == "coverage.json"
+    assert result.output_path.name == "coverage_report.json"
     assert result.output_path.exists()
+
+
+def _shared_line_plan_and_data():
+    """Plan where several points share lines (dedup/max-hit parity)."""
+    from gd_tools.coverage.plan_generator import PLAN_VERSION
+
+    plan = CoveragePlan(
+        version=PLAN_VERSION,
+        generated_by="gd-tools",
+        files=[
+            FilePlan(
+                file_id=0,
+                path="res://shared.gd",
+                source_hash="sha256:x",
+                lines=[
+                    LinePlan(line=10, id=0, type="statement"),
+                    LinePlan(
+                        line=10, id=1, type="branch", branch_type="if_true"
+                    ),
+                    LinePlan(
+                        line=10, id=2, type="branch", branch_type="if_false"
+                    ),
+                    LinePlan(line=11, id=3, type="statement"),
+                    LinePlan(
+                        line=12, id=4, type="site", branch_type="and_site"
+                    ),
+                    LinePlan(
+                        line=12, id=5, type="branch", branch_type="and_right"
+                    ),
+                    LinePlan(
+                        line=12, id=6, type="branch", branch_type="and_short"
+                    ),
+                    LinePlan(line=13, id=7, type="statement"),
+                ],
+            )
+        ],
+    )
+    data = CoverageData(
+        version=1,
+        files=[
+            FileCoverage(
+                file_id=0,
+                hits={
+                    "0": 0,
+                    "1": 2,
+                    "2": 0,
+                    "3": 0,
+                    "4": 3,
+                    "5": 0,
+                    "6": 0,
+                    "7": 1,
+                },
+            )
+        ],
+    )
+    return plan, data
+
+
+def test_shared_line_dedup_max_hit_and_cross_format_parity(tmp_path):
+    """AC-3/AC-7: shared lines dedup to max hit; lcov/cobertura/json agree."""
+    import xml.etree.ElementTree as ET
+
+    from gd_tools.coverage.cobertura_reporter import generate_cobertura_report
+    from gd_tools.coverage.lcov_reporter import generate_lcov_report
+
+    plan, data = _shared_line_plan_and_data()
+    fs = compute_file_summary(plan.files[0], data.files[0])
+    assert fs.total_lines == 4
+    assert fs.covered_lines == 3
+    assert fs.uncovered_lines == [11]
+    assert fs.total_branches == 4
+    assert fs.covered_branches == 1
+
+    lcov = (
+        generate_lcov_report(plan, data, tmp_path / "coverage.info")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
+    assert "DA:10,2" in lcov
+    assert "DA:12,3" in lcov
+    assert lcov.count("DA:10,2") == 1
+    assert "BRDA:10,0,0,2" in lcov
+    assert "BRDA:10,0,1,0" in lcov
+    assert "BRDA:12,0,0,0" in lcov
+    assert "BRDA:12,0,1,0" in lcov
+    assert "BRF:4" in lcov
+    assert "BRH:1" in lcov
+    assert "LF:4" in lcov
+    assert "LH:3" in lcov
+
+    generate_cobertura_report(plan, data, tmp_path / "cobertura.xml")
+    root = ET.parse(tmp_path / "cobertura.xml").getroot()
+    assert root.get("lines-valid") == "4"
+    assert root.get("lines-covered") == "3"
+    assert root.get("branches-valid") == "4"
+    assert root.get("branches-covered") == "1"
+    cls = root.find(".//class")
+    assert cls.get("filename") == "shared.gd"
+    by_num = {int(ln.get("number")): ln for ln in cls.findall(".//line")}
+    assert by_num[10].get("hits") == "2"
+    assert by_num[10].get("condition-coverage") == "50% (1/2)"
+    assert by_num[12].get("hits") == "3"
+    assert by_num[12].get("condition-coverage") == "0% (0/2)"
+    assert by_num[11].get("branch") == "false"
+
+    raw = tmp_path / "coverage.json"
+    raw.write_text("raw sentinel", encoding="utf-8")
+    result = generate_report(plan, data, tmp_path, format="json")
+    assert result.output_path.name == "coverage_report.json"
+    assert raw.read_text(encoding="utf-8") == "raw sentinel"
+    payload = json.loads(result.output_path.read_text(encoding="utf-8"))
+    assert payload["totals"]["total_lines"] == 4
+    assert payload["totals"]["covered_lines"] == 3
+    assert payload["totals"]["total_branches"] == 4
+    assert payload["totals"]["covered_branches"] == 1
 
 
 def test_generate_report_json_structure(tmp_path):

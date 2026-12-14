@@ -364,27 +364,37 @@ func _derive_short_arms(file_id: int, lines: Array) -> void:
 	## point ids so coverage aggregation can derive short-circuit hits.
 	##
 	## Short-circuit arms have no span of their own: the collector records
-	## the site whenever the whole expression evaluates and the right arm
-	## whenever the right operand evaluates, so ``short = site - right``
-	## counts the evaluations the operator skipped. The plan emits each
-	## right operand immediately followed by its short arm, so pairing by
-	## most recent same-operator right is exact, including for chains.
-	var site_by_operator: Dictionary = {}
+	## the site whenever the whole expression evaluates and each right arm
+	## whenever that right operand evaluates. The plan emits, per operator
+	## node, ``site -> right_0 -> short_0 -> right_1 -> short_1 -> ...``,
+	## so each short arm is the evaluations its preceding link reached but
+	## the next right operand never did: ``short_0 = site - right_0`` and,
+	## for ``k >= 1``, ``short_k = right_{k-1} - right_k``. Pairing every
+	## short with the site would overcount later links in a chain (with
+	## ``a`` false in ``a and b and c``, both shorts would fire although
+	## the second operator was never reached). So ``prev_arm`` starts at
+	## the site for a new operator node (reset on each ``<op>_site``,
+	## which also drops any stale right from a nested or mixed operator)
+	## and advances to each right operand after its short arm is paired.
+	var prev_arm_by_operator: Dictionary = {}
 	var last_right: Dictionary = {}
 	var pairs: Dictionary = {}
 	for entry in lines:
 		var branch_type := str(entry.get("branch_type", ""))
 		if branch_type.ends_with("_site"):
-			site_by_operator[branch_type.trim_suffix("_site")] = int(entry["id"])
+			var site_operator := branch_type.trim_suffix("_site")
+			prev_arm_by_operator[site_operator] = int(entry["id"])
+			last_right.erase(site_operator)
 		elif branch_type.ends_with("_right"):
 			last_right[branch_type.trim_suffix("_right")] = int(entry["id"])
 		elif branch_type.ends_with("_short"):
 			var operator := branch_type.trim_suffix("_short")
-			if site_by_operator.has(operator) and last_right.has(operator):
+			if prev_arm_by_operator.has(operator) and last_right.has(operator):
 				pairs[int(entry["id"])] = [
-					site_by_operator[operator],
+					prev_arm_by_operator[operator],
 					last_right[operator],
 				]
+				prev_arm_by_operator[operator] = last_right[operator]
 	if not pairs.is_empty():
 		_derived[file_id] = pairs
 
@@ -429,6 +439,117 @@ static func _detect_body_indent(source_lines: PackedStringArray, pattern_index: 
 	return _extract_indent(source_lines[pattern_index]) + "\t"
 
 
+static func _find_header_end(source_lines: PackedStringArray, start_index: int) -> int:
+	## Scan forward from a branch header start line to its terminating colon.
+	##
+	## Returns the 0-based line index holding the trailing `:` at
+	## bracket-depth 0 outside strings and comments, or -1 when it cannot
+	## be resolved. The
+	## caller fails open on -1 by keeping the historical insertion position
+	## rather than corrupting the source. Port of the native collector's
+	## `_find_header_end` in `gd_tools_native_coverage.gd`.
+	var size := source_lines.size()
+	if start_index < 0 or start_index >= size:
+		return -1
+	var depth := 0
+	var in_single := ""
+	var in_triple := ""
+	var escaped := false
+	var i := start_index
+	while i < size:
+		var line := source_lines[i]
+		var last_code := ""
+		var j := 0
+		var length := line.length()
+		while j < length:
+			if not in_triple.is_empty():
+				if escaped:
+					escaped = false
+					j += 1
+					continue
+				if line.substr(j, 1) == "\\":
+					escaped = true
+					j += 1
+					continue
+				if line.substr(j, 3) == in_triple:
+					in_triple = ""
+					j += 3
+					continue
+				j += 1
+				continue
+			if not in_single.is_empty():
+				if escaped:
+					escaped = false
+					j += 1
+					continue
+				if line.substr(j, 1) == "\\":
+					escaped = true
+					j += 1
+					continue
+				if line.substr(j, 1) == in_single:
+					in_single = ""
+					j += 1
+					continue
+				j += 1
+				continue
+			var ch := line.substr(j, 1)
+			if ch == "#":
+				break
+			if ch == "\"" or ch == "'":
+				var triple := ch + ch + ch
+				if line.substr(j, 3) == triple:
+					in_triple = triple
+					escaped = false
+					j += 3
+					continue
+				in_single = ch
+				escaped = false
+				j += 1
+				continue
+			if ch == "(" or ch == "[" or ch == "{":
+				depth += 1
+				last_code = ch
+				j += 1
+				continue
+			if ch == ")" or ch == "]" or ch == "}":
+				depth = maxi(0, depth - 1)
+				last_code = ch
+				j += 1
+				continue
+			if ch == ":":
+				if depth == 0:
+					# MED-1: only a trailing header colon terminates the
+					# header. A colon with more code after it on the line
+					# is a type annotation (`for x: int in [...]`) or an
+					# inline block; keep scanning and fail open to -1 for
+					# single-line inline statements.
+					var rest := line.substr(j + 1).strip_edges()
+					if rest.is_empty() or rest.begins_with("#"):
+						return i
+				last_code = ch
+				j += 1
+				continue
+			if ch == " " or ch == "\t" or ch == "\r":
+				j += 1
+				continue
+			if ch == "\\":
+				last_code = ch
+				j += 1
+				continue
+			last_code = ch
+			j += 1
+		if not in_single.is_empty():
+			in_single = ""
+			escaped = false
+		else:
+			escaped = false
+		if depth > 0 or last_code == "\\":
+			i += 1
+			continue
+		return -1
+	return -1
+
+
 static func _inject_trackers(source: String, file_id: int, lines: Array) -> String:
 	var wrapped := _wrap_expression_operands(source, file_id, lines)
 	var source_lines: PackedStringArray = wrapped.split("\n")
@@ -457,14 +578,25 @@ static func _inject_trackers(source: String, file_id: int, lines: Array) -> Stri
 			branch_type = ""
 		var insert_index: int
 		var indent: String
-		if branch_type in ["match_case", "if_false", "elif_true"]:
-			# Inject AFTER the branch line (inside the body).
-			# match_case patterns, else: and elif: lines must have trackers
-			# placed inside their body — injecting before these lines would
-			# insert a statement between the if/elif/else keywords, breaking
-			# the GDScript block structure (orphaned else/elif = syntax error).
-			insert_index = target_index + 1
-			indent = _detect_body_indent(source_lines, target_index)
+		if branch_type in ["match_case", "if_false", "elif_true", "if_true", "loop_body"]:
+			# Inject AFTER the branch header (inside the body).
+			# match_case patterns, if/elif/else headers, and loop headers
+			# must have trackers placed inside their body — injecting before
+			# these lines would record a hit even when the branch or loop
+			# body never runs, and inserting a statement between an
+			# if/elif/else keyword chain and its body breaks the GDScript
+			# block structure (orphaned else/elif = syntax error). A
+			# multiline header is resolved to its terminating colon line;
+			# when that cannot be resolved (-1), fail open to just after
+			# the recorded line.
+			var header_end := _find_header_end(source_lines, target_index)
+			var pattern_index: int = target_index
+			if header_end >= 0:
+				pattern_index = header_end
+				insert_index = header_end + 1
+			else:
+				insert_index = target_index + 1
+			indent = _detect_body_indent(source_lines, pattern_index)
 		else:
 			# Inject BEFORE the tracked line (existing behavior)
 			insert_index = target_index

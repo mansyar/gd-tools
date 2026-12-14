@@ -139,9 +139,17 @@ def _assert_hits(plan: dict, data: dict) -> dict[tuple, int]:
 
 
 def _run_coverage_suite(
-    tmp_path, godot_bin, suite: str, extra: list[str] | None = None
+    tmp_path,
+    godot_bin,
+    suite: str,
+    extra: list[str] | None = None,
+    extra_files: dict[str, str] | None = None,
 ):
     project = _setup_project(tmp_path)
+    for relative_path, content in (extra_files or {}).items():
+        target = project / relative_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8", newline="\n")
     assert (
         _run_cli(["init", "--non-interactive"], project, godot_bin).returncode
         == 0
@@ -224,10 +232,44 @@ def test_chained_and_arms_measured_independently(tmp_path, godot_bin):
     # evaluates, the second (c) never does.
     assert _hits_for(hits, "and_site", 14) == [1]
     assert _hits_for(hits, "and_right", 14) == [1, 0]
-    # Short arms derived per operator: b's operator short-circuited on the
-    # second operator, so its short arm fired once; b evaluated, so the
-    # first operator's short arm never fired.
+    # Short arms derive from the preceding link: short_0 = site - right_0
+    # and short_1 = right_0 - right_1. b evaluated (first short never
+    # fired) but c never did (second short fired once).
     assert _hits_for(hits, "and_short", 14) == [0, 1]
+
+
+@pytest.mark.slow
+def test_chained_and_short_arms_derive_from_preceding_link(tmp_path, godot_bin):
+    """A chain short-circuited at its first link fires only ``short_0``.
+
+    Regression: deriving every ``<op>_short`` as ``site - right`` pairs
+    short_1 with the site, so with ``a`` false both shorts report 1 even
+    though the second operator was never reached. Chaining each short to
+    its preceding link (``short_1 = right_0 - right_1``) gives [1, 0].
+    """
+    suite_source = (
+        "extends GdToolsTest\n"
+        "class_name ChainShortSuite\n"
+        "\n"
+        "\n"
+        "func test_chain_short_circuits_at_first_operator() -> void:\n"
+        "\t# a and b and c with a=false: neither b nor c evaluates.\n"
+        "\tassert_eq(BoolopCoverageSubject.new().chain(false, true, true), false)\n"
+    )
+    project, result = _run_coverage_suite(
+        tmp_path,
+        godot_bin,
+        "ChainShortSuite",
+        extra_files={"test/boolop_chain_short_suite.gd": suite_source},
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    plan, data = _coverage_artifacts(project)
+    hits = _boolop_hits(plan, data)
+
+    assert _hits_for(hits, "and_site", 14) == [1]
+    assert _hits_for(hits, "and_right", 14) == [0, 0]
+    assert _hits_for(hits, "and_short", 14) == [1, 0]
 
 
 @pytest.mark.slow

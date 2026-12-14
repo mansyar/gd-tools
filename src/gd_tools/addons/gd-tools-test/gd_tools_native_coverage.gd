@@ -259,27 +259,37 @@ static func _derive_short_arms(file_id: int, lines: Array) -> void:
 	## point ids so :meth:`write` can derive short-circuit hits.
 	##
 	## Short-circuit arms have no span of their own: the collector records
-	## the site whenever the whole expression evaluates and the right arm
-	## whenever the right operand evaluates, so ``short = site - right``
-	## counts the evaluations the operator skipped. The plan emits each
-	## right operand immediately followed by its short arm, so pairing by
-	## most recent same-operator right is exact, including for chains.
-	var site_by_operator: Dictionary = {}
+	## the site whenever the whole expression evaluates and each right arm
+	## whenever that right operand evaluates. The plan emits, per operator
+	## node, ``site -> right_0 -> short_0 -> right_1 -> short_1 -> ...``,
+	## so each short arm is the evaluations its preceding link reached but
+	## the next right operand never did: ``short_0 = site - right_0`` and,
+	## for ``k >= 1``, ``short_k = right_{k-1} - right_k``. Pairing every
+	## short with the site would overcount later links in a chain (with
+	## ``a`` false in ``a and b and c``, both shorts would fire although
+	## the second operator was never reached). So ``prev_arm`` starts at
+	## the site for a new operator node (reset on each ``<op>_site``,
+	## which also drops any stale right from a nested or mixed operator)
+	## and advances to each right operand after its short arm is paired.
+	var prev_arm_by_operator: Dictionary = {}
 	var last_right: Dictionary = {}
 	var pairs: Dictionary = {}
 	for entry in lines:
 		var branch_type := str(entry.get("branch_type", ""))
 		if branch_type.ends_with("_site"):
-			site_by_operator[branch_type.trim_suffix("_site")] = int(entry["id"])
+			var site_operator := branch_type.trim_suffix("_site")
+			prev_arm_by_operator[site_operator] = int(entry["id"])
+			last_right.erase(site_operator)
 		elif branch_type.ends_with("_right"):
 			last_right[branch_type.trim_suffix("_right")] = int(entry["id"])
 		elif branch_type.ends_with("_short"):
 			var operator := branch_type.trim_suffix("_short")
-			if site_by_operator.has(operator) and last_right.has(operator):
+			if prev_arm_by_operator.has(operator) and last_right.has(operator):
 				pairs[int(entry["id"])] = [
-					site_by_operator[operator],
+					prev_arm_by_operator[operator],
 					last_right[operator],
 				]
+				prev_arm_by_operator[operator] = last_right[operator]
 	if not pairs.is_empty():
 		_derived[file_id] = pairs
 
@@ -357,14 +367,19 @@ static func _inject_trackers(
 			continue
 		var branch_type = str(entry.get("branch_type", ""))
 		var insert_index := target_index
-		if branch_type in ["match_case", "if_false", "elif_true"]:
+		var pattern_index := -1
+		if branch_type in ["match_case", "if_false", "elif_true", "if_true", "loop_body"]:
 			var header_end := _find_header_end(source_lines, target_index)
+			pattern_index = target_index
 			if header_end >= 0:
+				pattern_index = header_end
 				insert_index = header_end + 1
 			else:
 				insert_index = target_index + 1
 		var indent := ""
-		if insert_index >= 0 and insert_index < source_lines.size():
+		if pattern_index >= 0:
+			indent = _detect_body_indent(source_lines, pattern_index)
+		elif insert_index >= 0 and insert_index < source_lines.size():
 			indent = _extract_indent(source_lines[insert_index])
 		if indent.is_empty():
 			indent = _extract_indent(source_lines[target_index])
@@ -520,11 +535,28 @@ static func _extract_indent(line: String) -> String:
 	return indent
 
 
+static func _detect_body_indent(source_lines: PackedStringArray, pattern_index: int) -> String:
+	## Scan lines after the pattern line to find the next non-empty line
+	## and use its indentation as the body indent. Port of
+	## `_detect_body_indent` in `coverage.gd`. MED-2: a blank line right
+	## after the header colon must not fall back to the header indent,
+	## which would dedent the tracker out of the block.
+	var i: int = pattern_index + 1
+	while i < source_lines.size():
+		var line: String = source_lines[i]
+		if not line.strip_edges().is_empty():
+			return _extract_indent(line)
+		i += 1
+	# Fallback: if no non-empty line found, use the pattern indent plus one tab.
+	return _extract_indent(source_lines[pattern_index]) + "\t"
+
+
 static func _find_header_end(source_lines: PackedStringArray, start_index: int) -> int:
 	## Scan forward from a branch header start line to its terminating colon.
 	##
-	## Returns the 0-based line index holding the first `:` at bracket-depth 0
-	## outside strings and comments, or -1 when it cannot be resolved. The
+	## Returns the 0-based line index holding the trailing `:` at
+	## bracket-depth 0 outside strings and comments, or -1 when it cannot
+	## be resolved. The
 	## caller fails open on -1 by keeping the historical insertion position
 	## rather than corrupting the source.
 	var size := source_lines.size()
@@ -597,7 +629,14 @@ static func _find_header_end(source_lines: PackedStringArray, start_index: int) 
 				continue
 			if ch == ":":
 				if depth == 0:
-					return i
+					# MED-1: only a trailing header colon terminates the
+					# header. A colon with more code after it on the line
+					# is a type annotation (`for x: int in [...]`) or an
+					# inline block; keep scanning and fail open to -1 for
+					# single-line inline statements.
+					var rest := line.substr(j + 1).strip_edges()
+					if rest.is_empty() or rest.begins_with("#"):
+						return i
 				last_code = ch
 				j += 1
 				continue
