@@ -73,12 +73,15 @@
 - **Covers:** F1, F2, F3, F4, F5, F6, F7
 - **Touches:** `src/gd_tools/addons/gd-tools-editor/dock.gd`, `src/gd_tools/addons/gd-tools-editor/coverage_overlay.gd`, `src/gd_tools/addons/gd-tools-editor/plugin.gd`, `docs/USER_GUIDE.md`, `tests/**`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest -m "unit or integration"` plus bounded `CI=true pytest tests/e2e/test_editor_plugin.py -q --no-cov`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** d21dac53
+- **Evidence:** conductor/tracks/20261214-editor-plugin-heatmap-capture-polish/verification/phase-R1.md
 
-- [ ] **R1.T1: Fix F1 — non-blocking `OS.execute_with_pipe()` and EOF-safe, blank-line-preserving pipe draining with a complete final drain**
-- [ ] **R1.T2: Fix F2 — escape BBCode opening brackets with `[lb]` and assert via `RichTextLabel.get_parsed_text()`**
-- [ ] **R1.T3: Fix F3 — stop routing fresh failing test/threshold runs to `_render_failure()`; render structured results, coverage summary, and diagnostics with `exit_code`**
-- [ ] **R1.T4: Fix F4 — parse `[coverage].output_dir` as TOML text (comments, quotes, `$schema`) in both `dock.gd` and `coverage_overlay.gd`**
-- [ ] **R1.T5: Fix F5 and F6 — keep the dock stale banner set until covered scripts are fresh, and gate `All tests passed.` on `failed == 0`**
-- [ ] **R1.T6: Fix F7 — correct the heatmap legend to reference `# gd-tools: no cover` annotations**
-- [ ] **R1.T7: Write `verification/phase-R1.md` with check results and a finding-by-finding resolution table**
+- [x] **R1.T1: Fix F1 — non-blocking `OS.execute_with_pipe()` and EOF-safe, blank-line-preserving pipe draining with a complete final drain**
+- [x] **R1.T2: Fix F2 — escape BBCode opening brackets with `[lb]` and assert via `RichTextLabel.get_parsed_text()`**
+- [x] **R1.T3: Fix F3 — stop routing fresh failing test/threshold runs to `_render_failure()`; render structured results, coverage summary, and diagnostics with `exit_code`**
+- [x] **R1.T4: Fix F4 — parse `[coverage].output_dir` as TOML text (comments, quotes, `$schema`) in both `dock.gd` and `coverage_overlay.gd`**
+- [x] **R1.T5: Fix F5 and F6 — keep the dock stale banner set until covered scripts are fresh, and gate `All tests passed.` on `failed == 0`**
+- [x] **R1.T6: Fix F7 — correct the heatmap legend to reference `# gd-tools: no cover` annotations**
+- [x] **R1.T7: Write `verification/phase-R1.md` with check results and a finding-by-finding resolution table**

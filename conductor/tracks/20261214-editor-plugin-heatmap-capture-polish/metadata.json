@@ -8,7 +8,7 @@
     "20261214-coverage-accuracy-report-fixes"
   ],
   "created_at": "2026-12-14T05:38:36Z",
-  "updated_at": "2026-12-14T08:12:00Z",
+  "updated_at": "2026-12-14T08:36:00Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "fix/20261214-editor-plugin-heatmap-capture-polish",
@@ -20,7 +20,7 @@
     "tasks_total": 20,
     "tasks_done": 20
   },
-  "last_checkpoint": "6954ac10",
+  "last_checkpoint": "d21dac53",
   "review_verdict": "BLOCK",
   "review_rounds": 1,
   "doc_sync": "pending",
