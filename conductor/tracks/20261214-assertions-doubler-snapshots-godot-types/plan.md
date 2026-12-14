@@ -1,0 +1,64 @@
+# Upgrade assertions, Doubler, and snapshot serializer for Godot types & CI check mode — Implementation Plan
+
+> **Branch:** `feat/20261214-assertions-doubler-snapshots-godot-types`
+> **Base:** `main` @ `a2e95349ca14aa3d83cbabe38771fb2893daf4e5`
+>
+> Phase states are `pending`, `in_progress`, `verified`, `failed`, or `blocked`.
+> Only the primary agent writes this file. Phase subagents report results and the
+> primary records them.
+
+## Phase 1: Godot-Type Assertions, Formatting & Validity Guards
+
+- **Goal:** Upgrade `gd_tools_test.gd` with type-aware failure diagnostics, Godot math/vector `assert_almost_eq`/`assert_almost_ne`, missing ergonomic assertions, `PackedVector4Array` support, and null/freed-instance safety guards.
+- **Depends on:** none
+- **Covers:** FR-1, NFR-1, NFR-2, AC-1
+- **Touches:** `src/gd_tools/addons/gd-tools-test/gd_tools_test.gd`, `tests/fixtures/projects/native_test_project/test/**`, `tests/e2e/test_native_runtime.py`
+- **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_native_protocol.py tests/e2e/test_native_runtime.py`
+- **Status:** pending
+
+- [ ] **P1.T1: Add type-aware failure formatting and extend `assert_almost_eq` / add `assert_almost_ne` for Godot math types** — covers: FR-1
+  - [ ] **P1.T1.1: Enrich `_gd_tools_record_failure` and `assert_eq`/`assert_ne` diagnostics for strings, floats, nodes, and objects**
+  - [ ] **P1.T1.2: Support `Vector2/3/4`, `Color`, `Quaternion`, `Basis`, `Transform2D/3D`, `Rect2`, `AABB`, and `Plane` tolerances in `assert_almost_eq` & `assert_almost_ne`**
+- [ ] **P1.T2: Add `assert_is_instance_of`, `assert_typeof`, negative/membership/signal/string/freed assertions, `PackedVector4Array`, and `is_instance_valid` guards** — covers: FR-1
+- [ ] **P1.T3: Add E2E fixture suites and assertions verifying all new assertion behaviors and freed-object failure paths** — covers: AC-1
+
+## Phase 2: Doubler Fixes, Constructor Args & Spy/Callable Stubs
+
+- **Goal:** Fix Doubler inheritance/coroutine/collection edge cases, support inner scripts/`ClassDB`/`PackedScene`/`_init` args/`Node` auto-free, and add `spy()`, `to_call()`, `to_do_nothing()`, and `assert_called` arg matching.
+- **Depends on:** Phase 1
+- **Covers:** FR-2, FR-3, NFR-1, NFR-2, AC-2, AC-3
+- **Touches:** `src/gd_tools/addons/gd-tools-test/gd_tools_mock.gd`, `src/gd_tools/addons/gd-tools-test/gd_tools_test.gd`, `tests/fixtures/projects/native_test_project/test/**`, `tests/e2e/test_native_runtime.py`
+- **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/e2e/test_native_runtime.py`
+- **Status:** pending
+
+- [ ] **P2.T1: Fix `Doubler` method filtering, void `await super()`, `TYPE_SIGNAL`, typed collection coercion, and deep arg capture** — covers: FR-2
+- [ ] **P2.T2: Support inner/in-memory scripts, native `ClassDB` classes, `PackedScene`, constructor `init_args`, and `Node` `auto_free()` registration** — covers: FR-2
+- [ ] **P2.T3: Implement `spy(instance)` proxy recorder, `to_call(callable)` / `to_do_nothing()` stubs, and `assert_called` expected-args overload** — covers: FR-3
+- [ ] **P2.T4: Expand fixture mocking/stubbing/spy suites and E2E verification tests** — covers: AC-2, AC-3
+
+## Phase 3: Godot-Type Snapshot Serializer & GDScript Check Mode
+
+- **Goal:** Extend `gd_tools_snapshot_serializer.gd` to serialize all Godot built-in types and bounded `Resource`/`Node` properties deterministically, and add `GD_TOOLS_SNAPSHOT_CHECK` / `CI=true` handling to `assert_snapshot`.
+- **Depends on:** Phase 1
+- **Covers:** FR-4, FR-5, NFR-1, NFR-3, AC-4
+- **Touches:** `src/gd_tools/addons/gd-tools-test/gd_tools_snapshot_serializer.gd`, `src/gd_tools/addons/gd-tools-test/gd_tools_test.gd`, `tests/fixtures/projects/native_test_project/test/**`, `tests/e2e/test_native_snapshot.py`
+- **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/e2e/test_native_snapshot.py`
+- **Status:** pending
+
+- [ ] **P3.T1: Serialize all Godot value, math, `Packed*Array`, `RID`/`Callable`/`Signal`, and bounded `Resource`/`Node` types deterministically** — covers: FR-4
+- [ ] **P3.T2: Update `assert_snapshot` in `gd_tools_test.gd` to fail missing snapshots when `GD_TOOLS_SNAPSHOT_CHECK=1` is set** — covers: FR-5
+- [ ] **P3.T3: Expand snapshot serializer and check-mode E2E tests** — covers: AC-4
+
+## Phase 4: Python `--snapshot-check` / CI Mode, Obsolete-Filter Fix & Docs Sync
+
+- **Goal:** Wire `--snapshot-check`, `[test].snapshot_check`, `CI=true` default check mode, and filtered-run obsolete snapshot suppression across the Python CLI, orchestrator, watch mode, schema, tests, and docs.
+- **Depends on:** Phase 3
+- **Covers:** FR-5, NFR-3, AC-5
+- **Touches:** `src/gd_tools/commands/test.py`, `src/gd_tools/commands/test_validation.py`, `src/gd_tools/config.py`, `docs/gd-tools.schema.json`, `src/gd_tools/native_test/command.py`, `src/gd_tools/native_test/orchestrator.py`, `src/gd_tools/watch/session.py`, `src/gd_tools/test_results.py`, `tests/unit/**`, `tests/integration/**`, `docs/**`
+- **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest`
+- **Status:** pending
+
+- [ ] **P4.T1: Add `--snapshot-check`, `[test].snapshot_check`, validation rules, and regenerated `docs/gd-tools.schema.json`** — covers: FR-5
+- [ ] **P4.T2: Propagate `GD_TOOLS_SNAPSHOT_CHECK` / `CI=true` resolution and env hygiene across `command.py`, `orchestrator.py`, and `watch/session.py`** — covers: FR-5
+- [ ] **P4.T3: Suppress false-positive obsolete snapshot warnings on filtered `--test`/`--tag`/`--changed` runs in `test_results.py`** — covers: FR-5
+- [ ] **P4.T4: Add unit/integration tests and synchronize assertion, Doubler, and snapshot documentation** — covers: AC-5
