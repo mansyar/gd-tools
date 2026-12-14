@@ -111,6 +111,12 @@ func test_auto_free_already_freed_target_is_ignored() -> void:
 	node.free()
 	assert_false(is_instance_valid(node), "target was freed manually")
 
+func test_auto_free_passed_already_freed_target_is_ignored() -> void:
+	var node := Node.new()
+	node.free()
+	var returned = auto_free(node)
+	assert_false(is_instance_valid(returned), "passing freed object does not error")
+
 func test_auto_free_queued_target_is_ignored() -> void:
 	var node := add_child_auto_free(Node.new())
 	node.queue_free()

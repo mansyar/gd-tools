@@ -4,8 +4,8 @@
 - **Type:** `feature`
 - **Branch:** `feat/20261214-orphan-leak-detection-expect-push-error`
 - **Range:** `9d1a6ee9bd4c9c66ce583ac408897919c63f0e6a..7975d6c9`
-- **Date:** `2026-12-14T12:15:00+11:00`
-- **Verdict:** `PASS WITH FINDINGS`
+- **Date:** `2026-12-14T12:20:00+11:00`
+- **Verdict:** `PASS`
 
 ## Summary
 
@@ -57,29 +57,29 @@ The implementation delivers `GdToolsTest` cleanup helpers (`auto_free`, `autofre
 
 ### Medium
 
-- **M-1 — Parent-environment `GD_TOOLS_STRICT_ORPHANS` leaks when `strict_orphans=False`**
-  - **File:** `src/gd_tools/native_test/orchestrator.py:678-679`
+- **M-1 — Parent-environment `GD_TOOLS_STRICT_ORPHANS` leaks when `strict_orphans=False` (Resolved in Round 1)**
+  - **File:** `src/gd_tools/native_test/orchestrator.py:678-683`
   - **What:** `_execute_suite()` copies `os.environ` and sets `env["GD_TOOLS_STRICT_ORPHANS"] = "1"` only when `context.strict_orphans` is `True`, without clearing any inherited `GD_TOOLS_STRICT_ORPHANS` when `context.strict_orphans` is `False`.
   - **Why:** Violates the invariant documented in `docs/ARCHITECTURE.md:1175-1179` (*"when disabled the variable is left unset, so the runner's default (warn-only) applies and no stale value can leak in from the parent environment"*); a parent shell variable would silently override `--no-strict-orphans` or `[test].strict_orphans = false`.
-  - **Fix:** Add `else: env.pop("GD_TOOLS_STRICT_ORPHANS", None)` in `_execute_suite()` and add a regression test in `tests/unit/test_native_orchestrator.py`.
+  - **Fix:** Added `else: env.pop("GD_TOOLS_STRICT_ORPHANS", None)` in `_execute_suite()` and regression test `test_suite_env_clears_inherited_strict_orphans_when_disabled` in `tests/unit/test_native_orchestrator.py`.
   - **Requirement:** `FR-5`, `AC-5`
-  - **Test gap:** `test_suite_env_omits_strict_orphans_by_default` does not test with `GD_TOOLS_STRICT_ORPHANS=1` set in the parent process environment.
+  - **Test gap:** Resolved.
 
 ### Low
 
-- **L-1 — `auto_free(obj)` checks `obj is Object` before `is_instance_valid(obj)`**
+- **L-1 — `auto_free(obj)` checks `obj is Object` before `is_instance_valid(obj)` (Resolved in Round 1)**
   - **File:** `src/gd_tools/addons/gd-tools-test/gd_tools_test.gd:148`
   - **What:** `if obj == null or not (obj is Object):` evaluates `is Object` before `is_instance_valid(obj)`.
   - **Why:** In GDScript, evaluating `is` on an already-freed instance triggers a script error rather than safely ignoring it per NFR-2.
-  - **Fix:** Guard `if obj == null or typeof(obj) != TYPE_OBJECT or not is_instance_valid(obj): return obj` and cover passing an already-freed instance to `auto_free()` in `orphan_autofree_suite.gd`.
+  - **Fix:** Updated guard to `if obj == null or typeof(obj) != TYPE_OBJECT or not is_instance_valid(obj): return obj` and added `test_auto_free_passed_already_freed_target_is_ignored` in `orphan_autofree_suite.gd` + `ORPHAN_AUTOFREE_PASSING_METHODS` in `tests/e2e/test_native_runtime.py`.
   - **Requirement:** `FR-1`, `NFR-2`
-  - **Test gap:** `orphan_autofree_suite.gd` only tested freeing *after* `auto_free()`, not *before*.
+  - **Test gap:** Resolved.
 
-- **L-2 — `docs/gut-migration.md` dropped `assert_push_error()` from the scanner-flagged constructs column**
+- **L-2 — `docs/gut-migration.md` dropped `assert_push_error()` from the scanner-flagged constructs column (Resolved in Round 1)**
   - **File:** `docs/gut-migration.md:69`
   - **What:** `assert_push_error()` was removed from the "Constructs" column of the "What has no native equivalent" table even though `bridge_scan.py:32` intentionally still flags `"assert_push_"` for manual migration to `expect_push_error()`.
   - **Why:** Leaves the table inaccurate about what `gd-tools migrate` reports.
-  - **Fix:** Restore `assert_push_error()` in the "Constructs" column on line 69 alongside the note pointing to `expect_push_error(pattern)`.
+  - **Fix:** Restored `assert_push_error()` in the "Constructs" column on line 69 alongside the note pointing to `expect_push_error(pattern)`.
   - **Requirement:** `FR-6`, `AC-6`
   - **Test gap:** none
 
@@ -102,10 +102,11 @@ All 3 phases (11 tasks) are marked `[x]` with verified checkpoints (`726264de`, 
 
 ## Doc sync
 
-`pending`
+`updated` — restored `assert_push_error()` in `docs/gut-migration.md` table (`L-2`); `phase-R1.md` verified updated behavior and tests.
 
 ## History
 
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | PASS WITH FINDINGS | 0 | 0 | 1 | 2 | 0 |
+| 1 | PASS WITH FINDINGS | 0 | 0 | 1 | 2 | 3 |
+| 2 | PASS | 0 | 0 | 0 | 0 | 0 |

@@ -145,10 +145,11 @@ func auto_free(obj):
 	## `RefCounted` releases itself when its last reference goes away and
 	## must never be freed by hand. Registering a `Node` that stays outside
 	## the tree does not count against `assert_no_new_orphans()`.
-	if obj == null or not (obj is Object):
+	if obj == null or typeof(obj) != TYPE_OBJECT or not is_instance_valid(obj):
 		# Nothing to register: only live `Object` instances can be freed at
-		# teardown, and keeping non-Objects out of the list also lets the
-		# teardown loops call `is_instance_valid()` on every entry safely.
+		# teardown, and checking `typeof` + `is_instance_valid` before any `is`
+		# test avoids script errors on freed instances while keeping
+		# non-Objects out of `_gd_tools_auto_free_objects`.
 		return obj
 	if _gd_tools_orphan_baseline < 0:
 		_gd_tools_orphan_baseline = get_orphan_node_count()

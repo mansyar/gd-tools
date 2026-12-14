@@ -66,7 +66,7 @@ and line:
 | Category | Constructs | Migrate to |
 |---|---|---|
 | Property/interactive assertions | `assert_setget()`, `assert_accessors()`, `assert_exports()`, `assert_property_with_backing_variable()`, `assert_freed()`, `pause_before_teardown()` | Direct `get`/`set` assertions; `is_instance_valid()` checks; cleanup in `postrun_teardown` |
-| Engine-error assertions | `assert_engine_error()`, `assert_engine_error_count()`, `assert_push_warning()`, and count variants | GdToolsTest collects engine errors and warnings natively; use its diagnostics. For GUT's `assert_push_error()`, queue `expect_push_error(pattern)` instead |
+| Engine-error assertions | `assert_engine_error()`, `assert_engine_error_count()`, `assert_push_error()`, `assert_push_warning()`, and count variants | GdToolsTest collects engine errors and warnings natively; use its diagnostics. For GUT's `assert_push_error()` (still flagged by `gd-tools migrate`), queue `expect_push_error(pattern)` instead |
 | Signal helpers without a native equivalent | `assert_signal_emitted_with_parameters` (rename to `assert_signal_emitted_with_args`), `assert_has_signal`, `assert_connected`, `assert_not_connected` | Rework around `watch_signals` + `assert_signal_emitted*`, or assert connection state directly |
 | Legacy async aliases | `yield_for`, `yield_to`, `yield_frames`, `wait_until`, `wait_while`, `wait_frames`, `wait_idle_frames`, `wait_process_frames` | The native `wait_seconds`, `wait_for_signal`, `wait_process_frame`, `wait_physics_frames` equivalents, or plain `await` |
 | Version-gated skips | `skip_if_godot_version_lt()`, `skip_if_godot_version_ne()` | `skip_test()` guarded by an `Engine.get_version_info()` check |

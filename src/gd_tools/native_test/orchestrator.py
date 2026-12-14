@@ -677,6 +677,10 @@ def _execute_suite(
         env["GD_TOOLS_SNAPSHOT_UPDATE"] = "1"
     if context.strict_orphans:
         env["GD_TOOLS_STRICT_ORPHANS"] = "1"
+    else:
+        # Clear any inherited value so disabled/default runs never inherit
+        # strict orphan enforcement from a caller's environment.
+        env.pop("GD_TOOLS_STRICT_ORPHANS", None)
     command = [context.godot_binary]
     if (
         suite.integration is None

@@ -1609,6 +1609,26 @@ def test_suite_env_omits_strict_orphans_by_default(tmp_path):
     assert "GD_TOOLS_STRICT_ORPHANS" not in envs[0]
 
 
+def test_suite_env_clears_inherited_strict_orphans_when_disabled(
+    tmp_path, monkeypatch
+):
+    """Disabled strict_orphans strips any inherited GD_TOOLS_STRICT_ORPHANS."""
+    monkeypatch.setenv("GD_TOOLS_STRICT_ORPHANS", "1")
+    envs = []
+    with patch(
+        "gd_tools.native_test.orchestrator._spawn_process",
+        side_effect=_spawn_adapter(_env_collecting_runner(envs)),
+    ):
+        run_native_tests(
+            tmp_path,
+            [_suite("FirstSuite")],
+            godot_binary="godot",
+            strict_orphans=False,
+        )
+
+    assert "GD_TOOLS_STRICT_ORPHANS" not in envs[0]
+
+
 def test_worker_slot_cycles_across_pool(tmp_path):
     """The worker slot is the suite index modulo the worker count.
 

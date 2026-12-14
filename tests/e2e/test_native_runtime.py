@@ -3414,6 +3414,7 @@ ORPHAN_AUTOFREE_PASSING_METHODS = [
     "test_auto_free_refcounted_target_is_returned_and_skipped",
     "test_auto_free_non_node_object_is_returned",
     "test_auto_free_already_freed_target_is_ignored",
+    "test_auto_free_passed_already_freed_target_is_ignored",
     "test_auto_free_queued_target_is_ignored",
     "test_auto_free_null_is_ignored",
     "test_get_orphan_node_count_tracks_untracked_nodes",
