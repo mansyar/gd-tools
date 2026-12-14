@@ -60,3 +60,18 @@
 - [x] **P4.T2: Include `.gd-tools/cache` in `clean.py` / `commands/clean.py` `--cache` and `--all` cleanup targets** — covers: FR-4
 - [x] **P4.T3: Add warm-cache benchmark/performance tests and update unit tests for `clean` and `config` schema** — covers: AC-4
 - [x] **P4.T4: Synchronize CLI/user docs covering `--jobs`, `--no-cache`, incremental plan cache, and `clean --cache`** — covers: FR-1, FR-2, FR-3, FR-4
+
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings F1–F8: deterministic lint config hashing, skipped-file metadata persistence, plan/meta consistency, fast-key lint/format cache reads and writes, cached issue path parity, and doc/schema alignment.
+- **Depends on:** Phase 4 (verified at `e87be674`)
+- **Covers:** F1, F2, F3, F4, F5, F6, F7, F8
+- **Touches:** `src/gd_tools/lint_runner.py`, `src/gd_tools/coverage/plan_generator.py`, `src/gd_tools/format_runner.py`, `src/gd_tools/config.py`, `docs/gd-tools.schema.json`, `docs/ARCHITECTURE.md`, `tests/unit/test_lint_runner.py`, `tests/unit/test_plan_generator.py`, `tests/unit/test_format_runner.py`, `tests/performance/test_warm_cache_benchmark.py`, `conductor/tracks/20261214-incremental-plan-cache-parallel-lint-format/verification/phase-R1.md`
+- **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit tests/integration --no-cov` plus `GD_TOOLS_RUN_BENCHMARK=1 pytest tests/performance -q`. (The repo-wide `--cov=gd_tools` `fail_under=80` gate cannot pass on phase-scoped subsets; full unit+integration coverage is reported separately from `verification/integrated.md`.)
+- **Status:** pending
+
+- [ ] **R1.T1: Fix F1/F4/F5 — normalize sets in `_config_hash`, consult the `(mtime_ns, size)` fast key before reading/hashing, avoid redundant cache writes and double reads, and rebind cached issue paths** — covers: F1, F4, F5
+- [ ] **R1.T2: Fix F2/F3 — persist metadata for changed skipped files and validate reused `FilePlan` entries against `plan.meta.json` status/hash** — covers: F2, F3
+- [ ] **R1.T3: Fix F6 — apply the format fast-key/hash reuse without redundant file reads** — covers: F6
+- [ ] **R1.T4: Fix F7/F8 — align `docs/ARCHITECTURE.md`, `config.py` docstrings, and the regenerated schema snapshot with actual `--no-cache` and config-key behavior** — covers: F7, F8
+- [ ] **R1.T5: Add regression tests for F1–F5 and a warm-vs-cold lint benchmark assertion; write `verification/phase-R1.md`** — covers: F1, F2, F3, F4, F5
