@@ -18,6 +18,8 @@ from gd_tools.coverage.playtest import run_playtest_coverage
 from gd_tools.errors import GdToolsError
 from gd_tools.godot import GodotInfo
 
+pytestmark = pytest.mark.unit
+
 GODOT_INFO = GodotInfo(path="godot-fake", version="4.7.1", is_valid=True)
 
 PROJECT_GODOT_TEMPLATE = """
