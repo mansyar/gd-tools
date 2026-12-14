@@ -70,7 +70,7 @@ tower:
   enabled: true
   max_parallel: 3
   report_mode: "queue"
-  impl_model: "opencode:opencode-go/hy4-flash"
+  impl_model: "opencode:opencode-go/deepseek-v4.1-flash"
 ```
 
 ## Development Commands
