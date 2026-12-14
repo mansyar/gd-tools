@@ -657,6 +657,122 @@ def test_native_integration_cleanup_error_after_failing_body_keeps_body_diagnost
     assert "cleanup exploded" in messages, failures
 
 
+def _after_each_timeout_files() -> dict[str, str]:
+    """Return a suite whose body fails before its after_each hook times out."""
+    return {
+        **_teardown_files(),
+        "test/teardown_suite.gd": """
+            extends GdToolsTest
+            class_name AfterEachTimeoutSuite
+
+            const INTEGRATION := {
+                "scene": "res://scenes/teardown.tscn",
+                "resources": {}
+            }
+
+            func after_each() -> void:
+                await get_tree().create_timer(1.0).timeout
+
+            func test_body_fails_then_after_each_times_out() -> void:
+                assert_true(false, "body failed first")
+        """,
+    }
+
+
+def test_native_integration_after_each_timeout_after_failing_body_is_error(
+    tmp_path, godot_bin
+):
+    """A timed-out after_each outranks a body failure and is an error.
+
+    FR-2: an after_each hook that exceeds the per-test timeout classifies the
+    test as ``error`` (not ``failed``), while the body's own failure stays
+    visible in the message. The timeout is driven through ``_run_native``'s
+    existing ``test_timeout`` helper, which sets the manifest's per-test
+    timeout; no new configuration mechanism is introduced.
+    """
+    project = _prepare_project(tmp_path, godot_bin, _after_each_timeout_files())
+    preflight, result = _run_native(
+        project,
+        godot_bin,
+        project / "test" / "teardown_suite.gd",
+        test_timeout=0.5,
+    )
+
+    assert preflight.status == "ok"
+    assert result.status == "error"
+    assert len(result.tests) == 1
+    test = result.tests[0]
+    assert test.status == "error"
+    assert "body failed first" in test.message, test.message
+    assert "after_each timed out" in test.message, test.message
+
+
+def _after_each_script_error_files() -> dict[str, str]:
+    """Return a suite whose after_each hook raises a real GDScript error."""
+    return {
+        **_teardown_files(),
+        "test/teardown_suite.gd": """
+            extends GdToolsTest
+            class_name AfterEachScriptErrorSuite
+
+            const INTEGRATION := {
+                "scene": "res://scenes/teardown.tscn",
+                "resources": {}
+            }
+
+            func after_each() -> void:
+                # Calling a nonexistent method through a Variant aborts the
+                # hook with a real SCRIPT ERROR that the runner's logger trap
+                # captures, unlike push_error().
+                var value: Variant = RefCounted.new()
+                value.nonexistent_method_in_after_each()
+
+            func test_after_each_script_error() -> void:
+                assert_true(true, "body passed")
+        """,
+    }
+
+
+def test_native_integration_after_each_script_error_is_the_tests_error(
+    tmp_path, godot_bin
+):
+    """A script error in after_each is attributed to that test, exit 2.
+
+    FR-2: before the fix, the post-run engine-log scan escalated the suite via
+    a synthetic ``<engine>`` entry while the offending test kept its original
+    verdict. The runner must classify the test itself as ``error``.
+    """
+    project = _prepare_project(
+        tmp_path, godot_bin, _after_each_script_error_files()
+    )
+    suites = discover_native_suites(
+        project, [str(project / "test" / "teardown_suite.gd")]
+    )
+    preflight = run_native_preflight(
+        project,
+        NativeManifest(
+            project_root=project, runtime=RuntimeMode.NATIVE, suites=suites
+        ),
+        godot_binary=godot_bin,
+        run_dir=project / ".gd-tools" / "artifacts" / "direct" / "preflight",
+        timeout_seconds=30,
+    )
+    assert preflight.status == "ok"
+
+    returncode, result = _run_runner_headless(
+        project, godot_bin, preflight.suites
+    )
+
+    assert result.status == "error"
+    assert returncode == 2, result.tests
+    by_name = {test.name: test for test in result.tests}
+    offending = by_name["test_after_each_script_error"]
+    assert offending.status == "error", offending.message
+    assert (
+        "nonexistent_method_in_after_each" in offending.message
+    ), offending.message
+
+
 def _windowed_files(mode: str, failing: bool) -> dict[str, str]:
     assertion = "assert_true(false, 'windowed failure')" if failing else "pass"
     return {
