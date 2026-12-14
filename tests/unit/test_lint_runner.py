@@ -6,6 +6,10 @@ via gdtoolkit, output formatting, and syntax error handling.
 
 import json
 import os
+import subprocess
+import sys
+import time
+from pathlib import Path
 
 import pytest
 
@@ -13,6 +17,7 @@ from gd_tools.config import GdToolsConfig
 from gd_tools.lint_runner import (
     LintIssue,
     LintResult,
+    _config_hash,
     format_lint_github_actions,
     format_lint_json,
     format_lint_text,
@@ -1005,3 +1010,127 @@ def test_run_lint_rejects_nonpositive_jobs(tmp_path):
             jobs=0,
             use_cache=False,
         )
+
+
+# --- R1 regression tests (review F1/F4/F5) ---
+
+
+def test_config_hash_normalizes_nested_sets_frozensets_and_mappings():
+    """Set-valued config entries hash by sorted contents, not iteration order."""
+    first = {
+        "rules": {
+            "names": frozenset(["b", "a"]),
+            "nested": [{"x"}, {"k": {"y", "z"}}],
+        }
+    }
+    second = {
+        "rules": {
+            "nested": [{"x"}, {"k": frozenset(["z", "y"])}],
+            "names": {"a", "b"},
+        }
+    }
+    assert _config_hash(first) == _config_hash(second)
+    assert isinstance(_config_hash(first), str)
+    assert len(_config_hash(first)) == 64
+
+
+def test_config_hash_stable_for_yaml_set_across_hash_seeds(tmp_path):
+    """A YAML ``!!set`` config value yields one hash under any hash seed."""
+    rc = tmp_path / "gdlintrc"
+    rc.write_text(
+        "max-class-variables: !!set\n  ? alpha\n  ? beta\n  ? gamma\n",
+        encoding="utf-8",
+    )
+    src = Path(__file__).resolve().parents[2] / "src"
+    script = (
+        f"import sys; sys.path.insert(0, {str(src)!r})\n"
+        "from gd_tools.lint_runner import _config_hash, load_gdlint_config\n"
+        f"print(_config_hash(load_gdlint_config({str(rc)!r})))\n"
+    )
+    hashes = []
+    for seed in ("1", "2", "12345"):
+        env = dict(os.environ, PYTHONHASHSEED=seed)
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=True,
+        )
+        hashes.append(proc.stdout.strip())
+    assert len(set(hashes)) == 1
+
+
+def test_warm_cache_hit_does_not_rewrite_entries(tmp_path, monkeypatch):
+    """A true fast hit neither reads nor rewrites the cache entry."""
+    import gd_tools.lint_runner as runner
+
+    (tmp_path / "bad.gd").write_text(_BAD_SOURCE, encoding="utf-8")
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+    run_lint(config, [str(tmp_path)], cache_dir=cache)
+
+    real_write = runner.atomic_write_text
+    writes: list[Path] = []
+
+    def counting_write(path, *args, **kwargs):
+        writes.append(Path(path))
+        return real_write(path, *args, **kwargs)
+
+    monkeypatch.setattr(runner, "atomic_write_text", counting_write)
+    result = run_lint(config, [str(tmp_path)], cache_dir=cache)
+
+    assert writes == []
+    assert [i.rule for i in result.errors] == ["function-name"]
+
+
+def test_warm_cache_hit_is_faster_than_cold(tmp_path):
+    """Skipping gdlint and cache writes makes a warm run measurably faster."""
+    import gc
+
+    # Settle allocations around the timed region so a later GC cannot
+    # land inside a different test's own timing budget.
+    gc.collect()
+    file_count = 100
+    for index in range(file_count):
+        (tmp_path / f"bad_{index:03}.gd").write_text(
+            _BAD_SOURCE, encoding="utf-8"
+        )
+    config = GdToolsConfig()
+    cache = _cache_dir(tmp_path)
+
+    cold_start = time.perf_counter()
+    run_lint(config, [str(tmp_path)], use_cache=False, cache_dir=cache)
+    cold = time.perf_counter() - cold_start
+
+    # Take the best of several warm runs: a single OS/GC pause should not
+    # decide this assertion either way.
+    warm_result = None
+    warm = float("inf")
+    for _ in range(3):
+        warm_start = time.perf_counter()
+        warm_result = run_lint(config, [str(tmp_path)], cache_dir=cache)
+        warm = min(warm, time.perf_counter() - warm_start)
+
+    assert len(warm_result.errors) == file_count
+    assert warm < cold
+    gc.collect()
+
+
+def test_cache_issue_paths_use_current_invocation_spelling(
+    tmp_path, monkeypatch
+):
+    """Cached issues are rebound to the current call's path spelling (F5)."""
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "bad.gd").write_text(_BAD_SOURCE, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    relative = run_lint(config, ["scripts"], cache_dir=cache)
+    absolute = run_lint(config, [str(scripts)], cache_dir=cache)
+
+    assert len(relative.errors) == len(absolute.errors) == 1
+    assert relative.errors[0].file == os.path.join("scripts", "bad.gd")
+    assert absolute.errors[0].file == str(scripts / "bad.gd")

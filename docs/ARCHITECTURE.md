@@ -1601,8 +1601,10 @@ unchanged exit codes and report output), they are keyed by SHA-256 digests,
 they report hit/miss reasons under `--verbose` only, and they live under
 `.gd-tools/`. `gd-tools clean --cache` removes the tool caches under
 `.gd-tools/cache/` (the coverage plan cache is removed by
-`gd-tools clean --coverage`), and each command's `--no-cache` flag bypasses
-its cache for both reads and writes.
+`gd-tools clean --coverage`). `--no-cache` bypasses cache *reads*: lint
+and format still re-analyze every file and refresh their per-file cache
+entries so the next invocation is warm, while `test --coverage --no-cache`
+fully regenerates the plan and its sidecar.
 
 | Cache | Module | Storage | Keyed by | Eliminates |
 | --- | --- | --- | --- | --- |

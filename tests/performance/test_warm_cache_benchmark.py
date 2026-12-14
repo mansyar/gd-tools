@@ -171,7 +171,11 @@ def test_lint_cache_warm_runs_serve_cached_results(
             )
             warm_times.append(elapsed)
 
-    _report("lint_cache", record_property, cold, warm_times)
+    warm_median = _report("lint_cache", record_property, cold, warm_times)
+    assert warm_median < cold, (
+        f"warm lint run ({warm_median:.3f}s) was not faster than cold "
+        f"({cold:.3f}s)"
+    )
 
 
 def test_format_cache_warm_runs_serve_cached_results(

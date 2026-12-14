@@ -791,3 +791,31 @@ def test_run_format_rejects_nonpositive_jobs(tmp_path):
     """Direct callers get a clean error for invalid worker counts."""
     with pytest.raises(ValueError, match="jobs"):
         run_format(GdToolsConfig(), [str(tmp_path)], jobs=0, use_cache=False)
+
+
+def test_warm_format_cache_hit_does_not_read_file(tmp_path, monkeypatch):
+    """A fast clean-file hit is decided from stat data alone (F6)."""
+    from pathlib import Path
+
+    from gdtoolkit.formatter import format_code
+
+    clean = format_code(_UNFORMATTED, max_line_length=100)
+    source = tmp_path / "clean.gd"
+    source.write_text(clean, encoding="utf-8")
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+    run_format(config, [str(tmp_path)], check=True, cache_dir=cache)
+
+    real_read = Path.read_bytes
+    reads: list[str] = []
+
+    def counting_read(self):
+        reads.append(str(self))
+        return real_read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", counting_read)
+    result = run_format(config, [str(tmp_path)], check=True, cache_dir=cache)
+
+    assert reads == []
+    assert result.files_checked == 1
+    assert result.files_needing_format == 0

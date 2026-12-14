@@ -15,6 +15,7 @@ import json
 import os
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -107,14 +108,24 @@ def _read_cached_clean(
     file_path: str | Path,
     stat: os.stat_result,
     max_line_length: int,
-) -> bool:
-    """Return True if a trustworthy clean verdict exists for ``file_path``."""
+    source_reader: Callable[[], tuple[str, str] | None] | None = None,
+) -> tuple[bool, bool]:
+    """Check for a trustworthy clean verdict for ``file_path``.
+
+    ``(mtime_ns, size)`` is the fast check and needs no source read. On a
+    stat mismatch the content hash is compared so a ``touch`` still hits;
+    ``source_reader`` provides the precomputed ``(sha256, source)`` pair and
+    avoids reading the file a second time.
+
+    Returns ``(clean_hit, fast_hit)``. ``fast_hit`` marks a stat-only hit
+    whose cache entry is already current and must not be rewritten.
+    """
     try:
         data = json.loads(cache_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return False
+        return False, False
     if not isinstance(data, dict):
-        return False
+        return False, False
 
     gd_version, gdtoolkit_version = _tool_versions()
     if (
@@ -125,7 +136,7 @@ def _read_cached_clean(
         or data.get("path") != str(Path(file_path).resolve())
         or data.get("clean") is not True
     ):
-        return False
+        return False, False
 
     if (
         isinstance(data.get("mtime_ns"), int)
@@ -133,15 +144,21 @@ def _read_cached_clean(
         and data["mtime_ns"] == stat.st_mtime_ns
         and data["size"] == stat.st_size
     ):
-        return True
+        return True, True
 
     if not isinstance(data.get("sha256"), str):
-        return False
-    try:
-        digest = hashlib.sha256(Path(file_path).read_bytes()).hexdigest()
-    except OSError:
-        return False
-    return digest == data["sha256"]
+        return False, False
+    if source_reader is not None:
+        source = source_reader()
+        if source is None:
+            return False, False
+        digest = source[0]
+    else:
+        try:
+            digest = hashlib.sha256(Path(file_path).read_bytes()).hexdigest()
+        except OSError:
+            return False, False
+    return digest == data["sha256"], False
 
 
 def _write_cached_clean(
@@ -205,31 +222,55 @@ def _format_one_file(
     Returns:
         _FormatOutcome describing the result for the main thread.
     """
+    path = Path(file_path)
     try:
-        raw = Path(file_path).read_bytes()
-        # Hash raw bytes for the cache, but normalize newlines for the
-        # formatter: the previous text-mode read used universal newlines
-        # on Windows, where write_text stores CRLF.
-        original_code = (
-            raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-        )
-        stat = Path(file_path).stat()
-    except (OSError, UnicodeDecodeError) as e:
+        stat = path.stat()
+    except OSError as e:
         return _FormatOutcome(warning=f"Warning: Skipping {file_path}: {e}")
+
+    # Read the source at most once and only when the stat key does not
+    # settle the cache verdict: a fast hit must avoid the read entirely.
+    source: tuple[str, str] | None = None
+    source_error: OSError | UnicodeDecodeError | None = None
+
+    def load_source() -> tuple[str, str] | None:
+        nonlocal source, source_error
+        if source is None and source_error is None:
+            try:
+                raw = path.read_bytes()
+                # Hash raw bytes for the cache, but normalize newlines for
+                # the formatter: the previous text-mode read used universal
+                # newlines on Windows, where write_text stores CRLF.
+                code = (
+                    raw.decode("utf-8")
+                    .replace("\r\n", "\n")
+                    .replace("\r", "\n")
+                )
+                source = (hashlib.sha256(raw).hexdigest(), code)
+            except (OSError, UnicodeDecodeError) as e:
+                source_error = e
+        return source
 
     cache_path = (
         _cache_path_for(cache_root, file_path)
         if cache_root is not None
         else None
     )
-    content_hash = hashlib.sha256(raw).hexdigest()
-
-    if (
-        use_cache
-        and cache_path is not None
-        and _read_cached_clean(cache_path, file_path, stat, max_line_length)
-    ):
+    clean_hit = False
+    fast_hit = False
+    if use_cache and cache_path is not None:
+        clean_hit, fast_hit = _read_cached_clean(
+            cache_path, file_path, stat, max_line_length, load_source
+        )
+    if clean_hit:
         return _FormatOutcome(verbose=True)
+
+    loaded = load_source()
+    if loaded is None:
+        return _FormatOutcome(
+            warning=f"Warning: Skipping {file_path}: {source_error}"
+        )
+    content_hash, original_code = loaded
 
     try:
         with _FORMAT_LOCK:
@@ -259,7 +300,8 @@ def _format_one_file(
         )
 
     if formatted_code == original_code:
-        if cache_path is not None:
+        if cache_path is not None and not fast_hit:
+            # A fast hit has already current stat data; avoid rewriting.
             _write_cached_clean(
                 cache_path,
                 file_path,

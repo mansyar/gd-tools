@@ -1435,6 +1435,152 @@ def test_added_zero_point_file_stays_a_hit(tmp_path, monkeypatch):
     assert entry["status"] == "empty_skip"
 
 
+def test_edited_skipped_file_refreshes_sidecar_and_stays_a_hit(
+    tmp_path, monkeypatch
+):
+    """An edit that leaves a skipped file skipped is still persisted (F2)."""
+    cache_path, _plan = _prime_cache(
+        tmp_path, {"code.gd": _SIMPLE_SRC, "data.gd": _DATA_ONLY_SRC}
+    )
+    old_entry = _load_meta(tmp_path)["files"]["res://data.gd"]
+    (tmp_path / "data.gd").write_text(
+        _DATA_ONLY_SRC.replace("Vector2(0, 0)", "Vector2(1, 1)"),
+        encoding="utf-8",
+    )
+    calls = _count_parses(monkeypatch)
+
+    fresh, status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+    assert status.hit is True
+    assert len(calls) == 1  # only the edited skipped file is re-parsed
+    assert [fp.path for fp in fresh.files] == ["res://code.gd"]
+
+    new_entry = _load_meta(tmp_path)["files"]["res://data.gd"]
+    stat = (tmp_path / "data.gd").stat()
+    assert new_entry["mtime_ns"] == stat.st_mtime_ns
+    assert new_entry["sha256"] != old_entry["sha256"]
+    assert new_entry["status"] == "empty_skip"
+
+    calls.clear()
+    again, again_status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+    assert again_status.hit is True
+    assert calls == []  # refreshed sidecar prevents a second parse
+    assert again.files == fresh.files
+
+
+def test_stale_plan_missing_file_entry_forces_rebuild(tmp_path, monkeypatch):
+    """A cached plan missing a tracked FilePlan cannot be reused (F3)."""
+    cache_path, _plan = _prime_cache(tmp_path, {"player.gd": _SIMPLE_SRC})
+    write_plan_json(
+        CoveragePlan(version=PLAN_VERSION, generated_by="gd-tools", files=[]),
+        str(cache_path),
+    )
+    calls = _count_parses(monkeypatch)
+
+    fresh, status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+
+    assert status.hit is False
+    assert [fp.path for fp in fresh.files] == ["res://player.gd"]
+    assert calls  # re-parsed because the cached plan was inconsistent
+
+
+def test_stale_plan_source_hash_forces_rebuild(tmp_path, monkeypatch):
+    """A reused FilePlan must agree with its sidecar hash (F3)."""
+    cache_path, plan = _prime_cache(tmp_path, {"player.gd": _SIMPLE_SRC})
+    stale = CoveragePlan(
+        version=plan.version,
+        generated_by=plan.generated_by,
+        files=[
+            FilePlan(
+                file_id=0,
+                path="res://player.gd",
+                source_hash="sha256:stale",
+            )
+        ],
+    )
+    write_plan_json(stale, str(cache_path))
+    calls = _count_parses(monkeypatch)
+
+    fresh, status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+
+    assert status.hit is False
+    assert fresh.files[0].source_hash == plan.files[0].source_hash
+    assert calls
+
+
+def test_stale_plan_entry_for_skipped_file_forces_rebuild(
+    tmp_path, monkeypatch
+):
+    """A skipped sidecar entry must have no matching FilePlan (F3)."""
+    cache_path, _plan = _prime_cache(
+        tmp_path, {"code.gd": _SIMPLE_SRC, "data.gd": _DATA_ONLY_SRC}
+    )
+    stale = CoveragePlan(
+        version=PLAN_VERSION,
+        generated_by="gd-tools",
+        files=[
+            FilePlan(
+                file_id=0,
+                path="res://code.gd",
+                source_hash="sha256:stale-code",
+            ),
+            FilePlan(
+                file_id=1,
+                path="res://data.gd",
+                source_hash="sha256:stale-data",
+            ),
+        ],
+    )
+    write_plan_json(stale, str(cache_path))
+    calls = _count_parses(monkeypatch)
+
+    fresh, status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+
+    assert status.hit is False
+    assert [fp.path for fp in fresh.files] == ["res://code.gd"]
+    assert calls
+
+
+def test_stale_plan_bogus_skipped_entry_alone_forces_rebuild(
+    tmp_path, monkeypatch
+):
+    """A plan entry for a skipped file is stale even if nothing else is (F3)."""
+    cache_path, plan = _prime_cache(
+        tmp_path, {"code.gd": _SIMPLE_SRC, "data.gd": _DATA_ONLY_SRC}
+    )
+    stale = CoveragePlan(
+        version=PLAN_VERSION,
+        generated_by="gd-tools",
+        files=[
+            *plan.files,
+            FilePlan(
+                file_id=1,
+                path="res://data.gd",
+                source_hash="sha256:stale-data",
+            ),
+        ],
+    )
+    write_plan_json(stale, str(cache_path))
+    calls = _count_parses(monkeypatch)
+
+    fresh, status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+
+    assert status.hit is False
+    assert [fp.path for fp in fresh.files] == ["res://code.gd"]
+    assert calls
+
+
 def test_write_plan_json_failure_keeps_previous_file(tmp_path, monkeypatch):
     """A failed cache write must not truncate the previous plan."""
     path = tmp_path / "plan.json"

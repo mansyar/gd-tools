@@ -121,12 +121,11 @@ class LintConfig(BaseModel):
 
     Attributes:
         exclude: List of directories excluded from linting.
-        jobs: Number of parallel lint workers (at least 1), or None to
-            let the linter choose its default. The ``--jobs`` CLI flag
-            takes precedence when supplied.
-        cache: Whether lint results may be read from and written to the
-            per-file cache. The ``--no-cache`` CLI flag overrides it at
-            runtime.
+        jobs: Optional persistent worker count (at least 1), or None.
+            Validated by the config schema; an invocation sets its worker
+            count with ``--jobs`` / ``-j``.
+        cache: Optional cache toggle. Validated by the config schema; an
+            invocation currently disables lint caching with ``--no-cache``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -142,12 +141,11 @@ class FormatConfig(BaseModel):
     Attributes:
         exclude: List of directories excluded from formatting.
         max_line_length: Maximum line length for formatted output.
-        jobs: Number of parallel format workers (at least 1), or None
-            to let the formatter choose its default. The ``--jobs`` CLI
-            flag takes precedence when supplied.
-        cache: Whether format results may be read from and written to
-            the per-file cache. The ``--no-cache`` CLI flag overrides it
-            at runtime.
+        jobs: Optional persistent worker count (at least 1), or None.
+            Validated by the config schema; an invocation sets its worker
+            count with ``--jobs`` / ``-j``.
+        cache: Optional cache toggle. Validated by the config schema; an
+            invocation currently disables format caching with ``--no-cache``.
     """
 
     model_config = ConfigDict(extra="forbid")

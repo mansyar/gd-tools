@@ -13,7 +13,7 @@ import json
 import os
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -166,14 +166,42 @@ def _tool_versions() -> tuple[str, str]:
     return __version__, gdtoolkit_version
 
 
+def _normalize_config_value(value: object) -> object:
+    """Recursively normalize config values for stable JSON serialization.
+
+    Sets and frozensets have no meaningful iteration order: ``str(set)``
+    depends on the interpreter's hash seed, which would produce a different
+    cache key on every process. Sorting their elements by ``str`` gives one
+    canonical representation. Mappings and sequences are normalized too, so
+    a set nested anywhere in the config is handled the same way.
+    """
+    if isinstance(value, (set, frozenset)):
+        return sorted(
+            (_normalize_config_value(item) for item in value), key=str
+        )
+    if isinstance(value, Mapping):
+        return {
+            str(key): _normalize_config_value(item)
+            for key, item in sorted(
+                value.items(), key=lambda pair: str(pair[0])
+            )
+        }
+    if isinstance(value, (list, tuple)):
+        return [_normalize_config_value(item) for item in value]
+    return value
+
+
 def _config_hash(lint_config: Mapping) -> str:
     """Return a stable sha256 of the resolved gdlint config.
 
     The whole config is hashed, so any gdlintrc change that affects which
-    rules fire invalidates every cached entry.
+    rules fire invalidates every cached entry. Set-valued entries (including
+    YAML ``!!set`` values) are normalized so the hash is independent of the
+    process hash seed and of insertion order.
     """
-    values = {key: lint_config[key] for key in sorted(lint_config)}
-    payload = json.dumps(values, sort_keys=True, default=str)
+    payload = json.dumps(
+        _normalize_config_value(lint_config), sort_keys=True, default=str
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -224,18 +252,27 @@ def _read_cached_issues(
     file_path: str,
     stat: os.stat_result,
     config_hash: str,
-) -> list[LintIssue] | None:
-    """Read a valid cache entry for ``file_path``, or ``None`` on a miss.
+    source_reader: Callable[[], tuple[str, str] | None] | None = None,
+) -> tuple[list[LintIssue] | None, bool]:
+    """Read a valid cache entry for ``file_path``.
 
-    ``(mtime_ns, size)`` is the fast check. When it differs, the file's
-    sha256 is compared so a mere ``touch`` still hits the cache.
+    ``(mtime_ns, size)`` is the fast check: a match is trusted without
+    touching the source at all. When it differs, the content hash is
+    compared so a mere ``touch`` still hits the cache. ``source_reader``
+    supplies the precomputed ``(sha256, decoded_source)`` pair, avoiding a
+    second read of a file that the caller also needs to lint.
+
+    Returns ``(issues, fast_hit)``: ``fast_hit`` marks a stat-only hit whose
+    cache entry is already current and must not be rewritten. Every hydrated
+    issue is rebound to the path of the current invocation, because the same
+    file can be discovered under different path spellings.
     """
     try:
         data = json.loads(cache_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-        return None
+        return None, False
     if not isinstance(data, dict):
-        return None
+        return None, False
 
     gd_version, gdtoolkit_version = _tool_versions()
     if (
@@ -245,16 +282,17 @@ def _read_cached_issues(
         or data.get("config_hash") != config_hash
         or data.get("path") != str(Path(file_path).resolve())
     ):
-        return None
+        return None, False
 
     raw_issues = data.get("issues")
     if not isinstance(raw_issues, list):
-        return None
+        return None, False
     issues: list[LintIssue] = []
     for raw in raw_issues:
         issue = _issue_from_json(raw)
         if issue is None:
-            return None
+            return None, False
+        issue.file = file_path
         issues.append(issue)
 
     fast_hit = (
@@ -264,17 +302,25 @@ def _read_cached_issues(
         and data["size"] == stat.st_size
     )
     if fast_hit:
-        return issues
+        return issues, True
 
     if not isinstance(data.get("sha256"), str):
-        return None
-    try:
-        content_hash = hashlib.sha256(Path(file_path).read_bytes()).hexdigest()
-    except OSError:
-        return None
+        return None, False
+    if source_reader is not None:
+        source = source_reader()
+        if source is None:
+            return None, False
+        content_hash = source[0]
+    else:
+        try:
+            content_hash = hashlib.sha256(
+                Path(file_path).read_bytes()
+            ).hexdigest()
+        except OSError:
+            return None, False
     if content_hash != data["sha256"]:
-        return None
-    return issues
+        return None, False
+    return issues, False
 
 
 def _write_cached_issues(
@@ -322,27 +368,48 @@ def _lint_one_file(
     use_cache: bool,
 ) -> _FileOutcome:
     """Lint one file, using and refreshing its cache entry when allowed."""
+    path = Path(file_path)
     try:
-        path = Path(file_path)
         stat = path.stat()
-        raw = path.read_bytes()
-        # Hash the raw bytes: text-mode reads normalize newlines on
-        # Windows, which would make a ``touch`` look like a content change.
-        content_hash = hashlib.sha256(raw).hexdigest()
-        code = raw.decode("utf-8")
-    except (OSError, UnicodeDecodeError) as e:
+    except OSError as e:
         return _FileOutcome([], f"Warning: Skipping {file_path}: {e}")
 
+    # The source is read at most once and only when needed: a true fast
+    # cache hit must not pay for a read, a hash or a cache rewrite.
+    source: tuple[str, str] | None = None
+    source_error: OSError | UnicodeDecodeError | None = None
+
+    def load_source() -> tuple[str, str] | None:
+        nonlocal source, source_error
+        if source is None and source_error is None:
+            try:
+                raw = path.read_bytes()
+                # Hash the raw bytes: text-mode reads normalize newlines on
+                # Windows, which would make a ``touch`` look like a content
+                # change.
+                source = (hashlib.sha256(raw).hexdigest(), raw.decode("utf-8"))
+            except (OSError, UnicodeDecodeError) as e:
+                source_error = e
+        return source
+
     issues: list[LintIssue] | None = None
+    fast_hit = False
     if use_cache and cache_root is not None:
-        issues = _read_cached_issues(
+        issues, fast_hit = _read_cached_issues(
             _cache_path_for(cache_root, file_path),
             file_path,
             stat,
             config_hash,
+            load_source,
         )
 
     if issues is None:
+        loaded = load_source()
+        if loaded is None:
+            return _FileOutcome(
+                [], f"Warning: Skipping {file_path}: {source_error}"
+            )
+        code = loaded[1]
         try:
             with _LINT_LOCK:
                 problems = lint_code(code, lint_config)
@@ -370,13 +437,17 @@ def _lint_one_file(
                 for problem in problems
             ]
 
-    if cache_root is not None:
+    if cache_root is not None and not fast_hit:
+        # A true fast hit already wrote the current stat data; rewriting it
+        # would only add I/O and race windows to the warm path. Touch hits
+        # still refresh their entry because the stat data has changed.
+        loaded = load_source()
         _write_cached_issues(
             _cache_path_for(cache_root, file_path),
             file_path,
             stat,
             config_hash,
-            content_hash,
+            loaded[0] if loaded is not None else "",
             issues,
         )
     return _FileOutcome(issues)

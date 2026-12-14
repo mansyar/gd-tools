@@ -1498,9 +1498,27 @@ def generate_plan_cached(
     console = Console()
     stderr_console = Console(file=sys.stderr, soft_wrap=True)
 
+    def reusable_for(res_path: str, entry: _FileMetaEntry) -> FilePlan | None:
+        """Return a cached plan only when the sidecar vouches for it.
+
+        A stale ``plan.json`` may name a file the sidecar marks skipped, or
+        carry a different source hash. Such an entry must not survive a
+        fast/SHA hit; the caller re-parses the file instead.
+        """
+        file_plan = cached_by_path.get(res_path)
+        if file_plan is None:
+            return None
+        if (
+            entry.status != _FILE_TRACKED
+            or entry.sha256 != file_plan.source_hash
+        ):
+            return None
+        return file_plan
+
     new_entries: dict[str, dict[str, object]] = {}
     reusable: dict[str, FilePlan] = {}
     plan_changed = False
+    meta_changed = False
     touched = False
     added = 0
     deleted = 0
@@ -1508,11 +1526,14 @@ def generate_plan_cached(
 
     def process(res_path: str, gd_file: str) -> None:
         """Parse a changed/added file and record its new metadata."""
-        nonlocal plan_changed
+        nonlocal plan_changed, meta_changed
         file_plan, entry = _process_file(
             gd_file, project_root, console, stderr_console
         )
         new_entries[res_path] = entry.to_json()
+        # A file that changed but remained skipped does not alter the
+        # plan, yet its refreshed stat/hash must reach the sidecar.
+        meta_changed = True
         if file_plan is not None:
             plan_changed = True
             reusable[res_path] = file_plan
@@ -1534,10 +1555,22 @@ def generate_plan_cached(
 
         mtime_ns, size = state
         if (mtime_ns, size) == (entry.mtime_ns, entry.size):
-            # Fast path: no hash, no parse.
+            # Fast path: no hash, no parse — but the plan entry must
+            # still agree with what the sidecar says about this file.
+            valid_plan = reusable_for(res_path, entry)
+            if valid_plan is None and (
+                entry.status == _FILE_TRACKED or res_path in cached_by_path
+            ):
+                if res_path in cached_by_path:
+                    # The plan itself is stale: it must be rewritten
+                    # without the unvouched-for entry.
+                    plan_changed = True
+                changed += 1
+                process(res_path, gd_file)
+                continue
             new_entries[res_path] = entry.to_json()
-            if res_path in cached_by_path:
-                reusable[res_path] = cached_by_path[res_path]
+            if valid_plan is not None:
+                reusable[res_path] = valid_plan
             continue
 
         try:
@@ -1548,11 +1581,17 @@ def generate_plan_cached(
         if _source_hash(source) == entry.sha256:
             # Touch / checkout: content matches, only stat data changed.
             touched = True
-            new_entries[res_path] = _FileMetaEntry(
-                mtime_ns, size, entry.sha256, entry.status
-            ).to_json()
-            if res_path in cached_by_path:
-                reusable[res_path] = cached_by_path[res_path]
+            updated = _FileMetaEntry(mtime_ns, size, entry.sha256, entry.status)
+            valid_plan = reusable_for(res_path, updated)
+            if valid_plan is None and (
+                updated.status == _FILE_TRACKED or res_path in cached_by_path
+            ):
+                changed += 1
+                process(res_path, gd_file)
+                continue
+            new_entries[res_path] = updated.to_json()
+            if valid_plan is not None:
+                reusable[res_path] = valid_plan
         else:
             changed += 1
             process(res_path, gd_file)
@@ -1564,7 +1603,7 @@ def generate_plan_cached(
                 plan_changed = True
 
     if not plan_changed:
-        if touched or set(new_entries) != set(meta_files):
+        if meta_changed or touched or set(new_entries) != set(meta_files):
             _write_meta(
                 meta_path, _build_meta(exclude_dirs, test_dirs, new_entries)
             )

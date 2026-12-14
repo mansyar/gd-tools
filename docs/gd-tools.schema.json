@@ -44,7 +44,7 @@
     },
     "FormatConfig": {
       "additionalProperties": false,
-      "description": "Configuration for formatting.\n\nAttributes:\n    exclude: List of directories excluded from formatting.\n    max_line_length: Maximum line length for formatted output.\n    jobs: Number of parallel format workers (at least 1), or None\n        to let the formatter choose its default. The ``--jobs`` CLI\n        flag takes precedence when supplied.\n    cache: Whether format results may be read from and written to\n        the per-file cache. The ``--no-cache`` CLI flag overrides it\n        at runtime.",
+      "description": "Configuration for formatting.\n\nAttributes:\n    exclude: List of directories excluded from formatting.\n    max_line_length: Maximum line length for formatted output.\n    jobs: Optional persistent worker count (at least 1), or None.\n        Validated by the config schema; an invocation sets its worker\n        count with ``--jobs`` / ``-j``.\n    cache: Optional cache toggle. Validated by the config schema; an\n        invocation currently disables format caching with ``--no-cache``.",
       "properties": {
         "exclude": {
           "items": {
@@ -102,7 +102,7 @@
     },
     "LintConfig": {
       "additionalProperties": false,
-      "description": "Configuration for linting.\n\nAttributes:\n    exclude: List of directories excluded from linting.\n    jobs: Number of parallel lint workers (at least 1), or None to\n        let the linter choose its default. The ``--jobs`` CLI flag\n        takes precedence when supplied.\n    cache: Whether lint results may be read from and written to the\n        per-file cache. The ``--no-cache`` CLI flag overrides it at\n        runtime.",
+      "description": "Configuration for linting.\n\nAttributes:\n    exclude: List of directories excluded from linting.\n    jobs: Optional persistent worker count (at least 1), or None.\n        Validated by the config schema; an invocation sets its worker\n        count with ``--jobs`` / ``-j``.\n    cache: Optional cache toggle. Validated by the config schema; an\n        invocation currently disables lint caching with ``--no-cache``.",
       "properties": {
         "exclude": {
           "items": {
