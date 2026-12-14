@@ -193,3 +193,128 @@ def test_lint_explicit_config_path_flag(tmp_path, monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert "class-definitions-order" not in result.output
+
+
+# --- Parallel / cached lint CLI (FR-2 / AC-2) ---
+
+
+def _count_lint_calls(monkeypatch):
+    """Wrap ``lint_code`` with the real implementation and a call counter."""
+    import gd_tools.lint_runner as runner
+
+    real = runner.lint_code
+    calls = []
+
+    def counted(code, config):
+        calls.append(code)
+        return real(code, config)
+
+    monkeypatch.setattr(runner, "lint_code", counted)
+    return calls
+
+
+def test_lint_jobs_flag_matches_serial(tmp_path):
+    """``--jobs 4`` produces byte-identical JSON to ``--jobs 1``."""
+    _copy_fixture(tmp_path, "clean.gd")
+    _copy_fixture(tmp_path, "bad.gd")
+    runner = CliRunner()
+    mock_config = GdToolsConfig()
+
+    with patch("gd_tools.commands.lint.load_config", return_value=mock_config):
+        serial = runner.invoke(
+            cli,
+            [
+                "lint",
+                str(tmp_path),
+                "--report-format",
+                "json",
+                "--jobs",
+                "1",
+                "--no-cache",
+            ],
+        )
+        parallel = runner.invoke(
+            cli,
+            [
+                "lint",
+                str(tmp_path),
+                "--report-format",
+                "json",
+                "--jobs",
+                "4",
+                "--no-cache",
+            ],
+        )
+
+    assert serial.exit_code == 1
+    assert parallel.exit_code == 1
+    assert json.loads(parallel.output) == json.loads(serial.output)
+
+
+def test_lint_short_jobs_flag(tmp_path):
+    """The ``-j`` shorthand is accepted and linting still works."""
+    _copy_fixture(tmp_path, "clean.gd")
+    runner = CliRunner()
+    mock_config = GdToolsConfig()
+    args = [
+        "lint",
+        str(tmp_path),
+        "--report-format",
+        "json",
+        "-j",
+        "2",
+        "--no-cache",
+    ]
+
+    with patch("gd_tools.commands.lint.load_config", return_value=mock_config):
+        result = runner.invoke(cli, args)
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["files_checked"] == 1
+
+
+@pytest.mark.parametrize("value", ["0", "-2"])
+def test_lint_invalid_jobs_exits_2(tmp_path, value):
+    """Non-positive job counts are argument errors (exit 2)."""
+    runner = CliRunner()
+    result = runner.invoke(cli, ["lint", str(tmp_path), "--jobs", value])
+    assert result.exit_code == 2
+
+
+def test_lint_no_cache_flag_forces_relint(tmp_path, monkeypatch):
+    """A warm run hits the cache; ``--no-cache`` re-lints the files."""
+    _copy_fixture(tmp_path, "clean.gd")
+    calls = _count_lint_calls(monkeypatch)
+    runner = CliRunner()
+    mock_config = GdToolsConfig()
+    args = ["lint", str(tmp_path), "--report-format", "json"]
+
+    with patch("gd_tools.commands.lint.load_config", return_value=mock_config):
+        first = runner.invoke(cli, args)
+        second = runner.invoke(cli, args)
+        third = runner.invoke(cli, args + ["--no-cache"])
+
+    assert len(calls) == 2
+    assert json.loads(first.output) == json.loads(second.output)
+    assert json.loads(third.output) == json.loads(first.output)
+
+
+def test_lint_fix_flag_bypasses_cache(tmp_path, monkeypatch):
+    """``--fix`` re-lints instead of returning stale cached issues."""
+    bad_file = _copy_fixture(tmp_path, "bad.gd")
+    original = bad_file.read_text(encoding="utf-8")
+    calls = _count_lint_calls(monkeypatch)
+    runner = CliRunner()
+    mock_config = GdToolsConfig()
+    args = ["lint", str(tmp_path), "--report-format", "json"]
+
+    with patch("gd_tools.commands.lint.load_config", return_value=mock_config):
+        first = runner.invoke(cli, args)
+        fixed = runner.invoke(cli, args + ["--fix"])
+
+    assert len(calls) == 2
+    assert "gdlint is read-only" in fixed.output
+    assert bad_file.read_text(encoding="utf-8") == original
+    # CliRunner mixes stderr into output, so skip the --fix warning line.
+    payload = fixed.output[fixed.output.index("{") :]
+    assert json.loads(payload) == json.loads(first.output)

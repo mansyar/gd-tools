@@ -33,7 +33,19 @@ from ..lint_runner import (
         "project's gdlintrc discovered like bare gdlint does."
     ),
 )
-def lint(paths, report_format, fix, lint_config):
+@click.option(
+    "--jobs",
+    "-j",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Number of parallel lint workers (default: up to 8).",
+)
+@click.option(
+    "--no-cache",
+    is_flag=True,
+    help="Ignore cached lint results and re-lint every file.",
+)
+def lint(paths, report_format, fix, lint_config, jobs, no_cache):
     """Lint GDScript files."""
     if fix:
         click.echo(
@@ -48,7 +60,13 @@ def lint(paths, report_format, fix, lint_config):
         ctx.exit(2)
 
     result = run_lint(
-        config, list(paths), report_format, lint_config_path=lint_config
+        config,
+        list(paths),
+        report_format,
+        lint_config_path=lint_config,
+        jobs=jobs,
+        # --fix must see current file contents, never a cached verdict.
+        use_cache=not no_cache and not fix,
     )
 
     if report_format == "json":
