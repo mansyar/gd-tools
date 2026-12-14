@@ -64,13 +64,13 @@ pr:
   watch_timeout_minutes: 15
   merge_method: "merge"
 agents:
-  phase: "opencode:opencode-go/deepseek-v4.1-flash"
+  phase: "opencode:opencode-go/hy4-flash"
   reviewer: "antigravity:gemini-4-hydrogen"
 tower:
   enabled: true
   max_parallel: 3
   report_mode: "queue"
-  impl_model: "opencode:opencode-go/deepseek-v4.1-flash"
+  impl_model: "opencode:opencode-go/hy4-flash"
 ```
 
 ## Development Commands
