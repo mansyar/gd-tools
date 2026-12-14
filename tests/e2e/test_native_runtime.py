@@ -4057,3 +4057,82 @@ def test_native_packed_vector4_element_mismatch_fails_cleanly(
     )
     assert "expects" in failure["message"], failure
     assert "argument 2" in failure["message"], failure
+
+
+# --- Phase 2: Doubler edge cases & spy/stub ergonomics (FR-2, FR-3) ---------
+
+DOUBLER_EDGE_METHODS = [
+    "test_deep_captured_arguments_are_isolated_from_mutation",
+    "test_void_coroutine_super_is_awaited",
+    "test_signal_return_default_is_a_signal",
+    "test_typed_array_return_default_is_typed",
+    "test_typed_dictionary_return_default_is_empty",
+    "test_collect_methods_filters_synthetic_and_duplicate_names",
+    "test_inner_class_script_can_be_doubled",
+    "test_in_memory_script_can_be_doubled",
+    "test_class_db_class_can_be_doubled",
+    "test_packed_scene_script_can_be_doubled",
+    "test_init_args_are_forwarded_to_constructor",
+    "test_node_double_is_registered_for_auto_free",
+]
+
+SPY_STUB_METHODS = [
+    "test_spy_forwards_calls_to_the_real_instance",
+    "test_spy_records_forwarded_calls",
+    "test_to_call_invokes_the_callable_with_arguments",
+    "test_to_do_nothing_prevents_partial_super",
+    "test_assert_called_matches_expected_arguments",
+    "test_assert_called_expected_arguments_failure_is_clean",
+]
+
+
+def test_native_doubler_edge_cases(godot_bin, tmp_path):
+    """The Doubler handles coroutines, typed returns and unusual targets (AC-2)."""
+    project = _prepare_project(tmp_path, godot_bin)
+    result_path = tmp_path / "doubler-edge.json"
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/doubler_edge_suite.gd",
+            DOUBLER_EDGE_METHODS,
+            "NativeDoublerEdgeSuite",
+        ),
+        result_path,
+        log_path=tmp_path / "doubler-edge.log",
+    )
+
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert len(payload["tests"]) == len(DOUBLER_EDGE_METHODS), payload
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert payload["status"] == "passed"
+    assert payload["engine_errors"] == [], payload["engine_errors"]
+    for entry in payload["tests"]:
+        assert entry["status"] == "passed", (entry["name"], entry["message"])
+
+
+def test_native_spy_and_callable_stubs(godot_bin, tmp_path):
+    """spy(), to_call(), to_do_nothing() and assert_called args work (AC-3)."""
+    project = _prepare_project(tmp_path, godot_bin)
+    result_path = tmp_path / "spy-stub.json"
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/spy_stub_suite.gd",
+            SPY_STUB_METHODS,
+            "NativeSpyStubSuite",
+        ),
+        result_path,
+        log_path=tmp_path / "spy-stub.log",
+    )
+
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert len(payload["tests"]) == len(SPY_STUB_METHODS), payload
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert payload["status"] == "passed"
+    assert payload["engine_errors"] == [], payload["engine_errors"]
+    for entry in payload["tests"]:
+        assert entry["status"] == "passed", (entry["name"], entry["message"])
