@@ -91,3 +91,12 @@ budget); it passed standalone and the full re-run passed.
   report is still written before any partial-gate refusal.
 - `check_addon_version()` keeps its fail-silently contract: the
   per-addon loop runs inside the existing blanket `try/except`.
+
+## Primary verification
+
+- `ruff check src/ tests/` -> exit 0 (`All checks passed!`)
+- `black --check src/ tests/` -> exit 0 (`202 files would be left unchanged.`)
+- `$env:CI="true"; pytest tests/unit -q` -> exit 0 (`1881 passed, 3 skipped in 26.16s`, total coverage `94.97%`)
+- `$env:CI="true"; pytest tests/integration -q --no-cov` -> exit 0 (`117 passed in 41.46s`)
+- Reviewed `src/` diff and accepted the single outside-`Touches` deviation in `tests/integration/test_coverage_playtest_cli.py` (`env={"GD_TOOLS_NO_UPDATE_CHECK": "1"}` in `_run_cli` so the integration fixture without `_version.txt` or `gd-tools-test` exercises playtest launch end to end).
+- Result: verified (checkpoint `b6d598b8`).

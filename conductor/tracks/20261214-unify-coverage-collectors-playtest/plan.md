@@ -38,11 +38,14 @@ The primary appends after acceptance:
 - **Covers:** FR-4, FR-5, AC-4, AC-5
 - **Touches:** `src/gd_tools/coverage/playtest.py`, `src/gd_tools/commands/coverage.py`, `src/gd_tools/addon_check.py`, `tests/unit/test_addon_check.py`, `tests/unit/test_coverage_playtest.py`, `tests/unit/test_cli_coverage.py`
 - **Verification:** `pwsh -c "ruff check src/ tests/ && black --check src/ tests/ && $env:CI='true'; pytest tests/unit -q"`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** b6d598b8
+- **Evidence:** conductor/tracks/20261214-unify-coverage-collectors-playtest/verification/phase-2.md
 
-- [ ] **P2.T1: Enforce check_coverage_addon_gate(), _GDTCoverage autoload verification, godot_info.is_valid warning, and reconcile_omissions() partial-gate handling in commands/coverage.py and playtest.py** — covers: FR-4
-- [ ] **P2.T2: Extend check_addon_version() in addon_check.py to check both gd-tools-coverage and gd-tools-test _version.txt files** — covers: FR-5
-- [ ] **P2.T3: Add unit tests covering playtest addon/autoload/Godot gates, omission reconciliation, and addon_check gd-tools-test warnings** — covers: FR-4, FR-5
+- [x] **P2.T1: Enforce check_coverage_addon_gate(), _GDTCoverage autoload verification, godot_info.is_valid warning, and reconcile_omissions() partial-gate handling in commands/coverage.py and playtest.py** — covers: FR-4
+- [x] **P2.T2: Extend check_addon_version() in addon_check.py to check both gd-tools-coverage and gd-tools-test _version.txt files** — covers: FR-5
+- [x] **P2.T3: Add unit tests covering playtest addon/autoload/Godot gates, omission reconciliation, and addon_check gd-tools-test warnings** — covers: FR-4, FR-5
 
 ## Phase 3: Live Playtest Regression Tests & Documentation Sync
 
