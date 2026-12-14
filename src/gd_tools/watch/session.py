@@ -74,6 +74,7 @@ def run_watch_mode(
     parallel: int | None = None,
     durations: int | None = None,
     snapshot_update: bool = False,
+    snapshot_check: bool = False,
     exitfirst: bool = False,
     random_order: bool = False,
     seed: int | None = None,
@@ -109,6 +110,8 @@ def run_watch_mode(
             re-run; 0 lists every test, None disables the report.
         snapshot_update: Rewrite mismatched snapshots instead of failing
             their tests, on every watch re-run.
+        snapshot_check: Fail missing snapshots instead of writing them,
+            on every watch re-run.
         random_order: Shuffle the execution order of the selected suites
             and of the test methods within each suite, on every re-run.
         seed: Shuffle seed forwarded to every re-run. Passing one pins the
@@ -196,6 +199,7 @@ def run_watch_mode(
                 parallel=parallel,
                 durations=durations,
                 snapshot_update=snapshot_update,
+                snapshot_check=snapshot_check,
                 exitfirst=exitfirst,
                 random_order=random_order,
                 seed=session_seed,

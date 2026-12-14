@@ -12,8 +12,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 
 from conftest import import_godot_project
+from gd_tools.cli import cli
 
 pytestmark = pytest.mark.e2e
 
@@ -549,3 +551,165 @@ def test_native_snapshot_diff_direction_on_replacement_and_deletion(
     assert '+   "a": 1' in message, message
     assert '-   "a": 1' not in message, message
     assert message.index("- [") < message.index("+ {"), message
+
+
+GODOT_TYPES_METHODS = [
+    "test_renders_string_name_and_node_path",
+    "test_renders_vector_types",
+    "test_renders_rect_aabb_plane_basis_quaternion",
+    "test_renders_transform_projection_and_color",
+    "test_renders_opaque_engine_refs",
+    "test_renders_all_packed_arrays",
+    "test_escapes_carriage_return",
+    "test_sorts_dictionary_keys_by_type_then_text",
+    "test_renders_scriptless_node_spatial_properties",
+    "test_renders_scriptless_resource_properties",
+]
+
+CHECK_MODE_METHODS = [
+    "test_check_mode_fails_missing_snapshot",
+    "test_check_mode_accepts_existing_snapshot",
+]
+
+
+def test_native_snapshot_serializer_godot_types(godot_bin, tmp_path):
+    """Every Godot built-in type renders into deterministic canonical text."""
+    project = _prepare_project(tmp_path, godot_bin)
+    result_path = tmp_path / "snapshot-godot-types.json"
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        _snapshot_manifest(
+            project,
+            GODOT_TYPES_METHODS,
+            suite_name="NativeSnapshotGodotTypesSuite",
+            suite_path="res://test/snapshot_godot_types_suite.gd",
+        ),
+        result_path,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert len(payload["tests"]) == len(GODOT_TYPES_METHODS)
+    for entry in payload["tests"]:
+        assert entry["status"] == "passed", (entry["name"], entry["message"])
+
+
+def test_native_snapshot_check_mode(godot_bin, tmp_path):
+    """Check mode fails a missing snapshot and never creates the file."""
+    project = _prepare_project(tmp_path, godot_bin)
+    result_path = tmp_path / "snapshot-check-mode.json"
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        _snapshot_manifest(
+            project,
+            CHECK_MODE_METHODS,
+            suite_name="NativeSnapshotCheckModeSuite",
+            suite_path="res://test/snapshot_check_mode_suite.gd",
+        ),
+        result_path,
+        extra_env={"GD_TOOLS_SNAPSHOT_CHECK": "1"},
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    for entry in payload["tests"]:
+        assert entry["status"] == "passed", (entry["name"], entry["message"])
+
+    missing = (
+        project
+        / ".gd-tools"
+        / "snapshots"
+        / "NativeSnapshotCheckModeSuite"
+        / "test_check_mode_fails_missing_snapshot"
+        / "missing.snap"
+    )
+    assert not missing.exists()
+
+
+def test_cli_ci_check_mode_fails_missing_snapshot(
+    godot_bin, tmp_path, monkeypatch
+):
+    """CI=true enables check mode at the CLI; --snapshot-update overrides it."""
+    project = _prepare_project(tmp_path, godot_bin)
+    (project / "gd-tools.toml").write_text(
+        "[godot]\nbinary = '" + godot_bin + "'\n[test]\ntest_dirs = ['test']\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(project)
+    args = [
+        "test",
+        "--suite",
+        "NativeSnapshotAssertSuite",
+        "--test",
+        "test_first_run_writes_and_passes",
+        "--timeout",
+        "30",
+    ]
+    snapshots_dir = project / ".gd-tools" / "snapshots"
+
+    # CI=true implies check mode: a missing snapshot fails and is not written.
+    result = CliRunner().invoke(cli, args, env={"CI": "true"})
+    assert result.exit_code == 1, result.output
+    assert not list(snapshots_dir.rglob("*.snap"))
+
+    # --snapshot-update wins over the implicit CI check mode.
+    result = CliRunner().invoke(
+        cli, args + ["--snapshot-update"], env={"CI": "true"}
+    )
+    assert result.exit_code == 0, result.output
+    assert list(snapshots_dir.rglob("*.snap"))
+
+
+ROUND_TRIP_METHOD = "test_snapshot_round_trip_for_godot_types"
+ROUND_TRIP_SNAPSHOT_COUNT = 35
+
+
+def test_native_snapshot_godot_types_round_trip(godot_bin, tmp_path):
+    """Godot type baselines are written once, then matched byte-for-byte."""
+    project = _prepare_project(tmp_path, godot_bin)
+    manifest = _snapshot_manifest(
+        project,
+        [ROUND_TRIP_METHOD],
+        suite_name="NativeSnapshotGodotTypesSuite",
+        suite_path="res://test/snapshot_godot_types_suite.gd",
+    )
+
+    first_path = tmp_path / "snapshot-godot-types-round-trip-1.json"
+    first = _run_native_manifest(project, godot_bin, manifest, first_path)
+    assert first.returncode == 0, first.stdout + first.stderr
+    first_payload = json.loads(first_path.read_text(encoding="utf-8"))
+    entry = first_payload["tests"][0]
+    assert entry["status"] == "passed", (entry["name"], entry["message"])
+    written = entry.get("diagnostics", {}).get("snapshots_written", [])
+    assert len(written) == ROUND_TRIP_SNAPSHOT_COUNT, written
+
+    snapshot_dir = (
+        project
+        / ".gd-tools"
+        / "snapshots"
+        / "NativeSnapshotGodotTypesSuite"
+        / ROUND_TRIP_METHOD
+    )
+    files = sorted(snapshot_dir.glob("*.snap"))
+    assert len(files) == ROUND_TRIP_SNAPSHOT_COUNT, files
+    for path in files:
+        content = path.read_text(encoding="utf-8")
+        assert content.startswith("# gd-tools snapshot v1\n"), path
+        assert "\r" not in content, path
+    assert "Vector2(1.0, 2.0)" in (snapshot_dir / "vector2.snap").read_text(
+        encoding="utf-8"
+    )
+
+    second_path = tmp_path / "snapshot-godot-types-round-trip-2.json"
+    second = _run_native_manifest(project, godot_bin, manifest, second_path)
+    assert second.returncode == 0, second.stdout + second.stderr
+    second_payload = json.loads(second_path.read_text(encoding="utf-8"))
+    entry = second_payload["tests"][0]
+    assert entry["status"] == "passed", (entry["name"], entry["message"])
+    diagnostics = entry.get("diagnostics", {})
+    assert diagnostics.get("snapshots_written", []) == [], diagnostics
+    assert (
+        diagnostics.get("snapshots_matched", 0) == ROUND_TRIP_SNAPSHOT_COUNT
+    ), diagnostics

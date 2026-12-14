@@ -1,0 +1,33 @@
+{
+  "id": "20261214-assertions-doubler-snapshots-godot-types",
+  "title": "Upgrade assertions, Doubler, and snapshot serializer for Godot types & CI check mode",
+  "type": "feature",
+  "status": "complete",
+  "priority": "high",
+  "depends_on": [
+    "20261214-native-runtime-orchestrator-cache-bugs"
+  ],
+  "created_at": "2026-12-14T05:38:36Z",
+  "updated_at": "2026-12-14T10:23:33.0586597Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "t3/assertions-doubler-snapshots-godot-types",
+  "base_branch": "main",
+  "base_sha": "a2e95349ca14aa3d83cbabe38771fb2893daf4e5",
+  "progress": {
+    "phases_total": 4,
+    "phases_verified": 4,
+    "tasks_total": 16,
+    "tasks_done": 16
+  },
+  "last_checkpoint": "f6dd4ad9",
+  "review_verdict": "PASS",
+  "review_rounds": 2,
+  "doc_sync": "updated",
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/65",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-14T10:23:33.0586597Z",
+  "archive_path": "conductor/archive/20261214-assertions-doubler-snapshots-godot-types"
+}

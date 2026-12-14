@@ -1576,6 +1576,59 @@ def test_suite_env_omits_snapshot_update_by_default(tmp_path):
     assert "GD_TOOLS_SNAPSHOT_UPDATE" not in envs[0]
 
 
+def test_suite_env_carries_snapshot_check_flag(tmp_path):
+    """The snapshot-check flag flows to the runner as a 1-valued env var."""
+    envs = []
+    with patch(
+        "gd_tools.native_test.orchestrator._spawn_process",
+        side_effect=_spawn_adapter(_env_collecting_runner(envs)),
+    ):
+        run_native_tests(
+            tmp_path,
+            [_suite("FirstSuite")],
+            godot_binary="godot",
+            snapshot_check=True,
+        )
+
+    assert envs[0]["GD_TOOLS_SNAPSHOT_CHECK"] == "1"
+
+
+def test_suite_env_omits_snapshot_check_by_default(tmp_path):
+    """Without the flag, no snapshot-check variable reaches the runner."""
+    envs = []
+    with patch(
+        "gd_tools.native_test.orchestrator._spawn_process",
+        side_effect=_spawn_adapter(_env_collecting_runner(envs)),
+    ):
+        run_native_tests(
+            tmp_path,
+            [_suite("FirstSuite")],
+            godot_binary="godot",
+        )
+
+    assert "GD_TOOLS_SNAPSHOT_CHECK" not in envs[0]
+
+
+def test_suite_env_clears_inherited_snapshot_check_when_disabled(
+    tmp_path, monkeypatch
+):
+    """Disabled snapshot_check strips any inherited GD_TOOLS_SNAPSHOT_CHECK."""
+    monkeypatch.setenv("GD_TOOLS_SNAPSHOT_CHECK", "1")
+    envs = []
+    with patch(
+        "gd_tools.native_test.orchestrator._spawn_process",
+        side_effect=_spawn_adapter(_env_collecting_runner(envs)),
+    ):
+        run_native_tests(
+            tmp_path,
+            [_suite("FirstSuite")],
+            godot_binary="godot",
+            snapshot_check=False,
+        )
+
+    assert "GD_TOOLS_SNAPSHOT_CHECK" not in envs[0]
+
+
 def test_suite_env_carries_strict_orphans_flag(tmp_path):
     """strict_orphans flows to the runner as a 1-valued env var."""
     envs = []

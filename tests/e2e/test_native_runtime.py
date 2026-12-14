@@ -2128,7 +2128,7 @@ def test_native_coverage_annotates_inferred_declarations(godot_bin, tmp_path):
     ]
 
     manifest = {
-        "protocol_version": 3,
+        "protocol_version": 4,
         "project_root": str(project),
         "runtime": "native",
         "suites": [
@@ -2244,7 +2244,7 @@ def test_coverage_repro_omission_classes_from_bug_report(godot_bin, tmp_path):
     assert "res://scripts/inferred_subject.gd" in planned_paths, planned_paths
 
     manifest = {
-        "protocol_version": 3,
+        "protocol_version": 4,
         "project_root": str(project),
         "runtime": "native",
         "suites": [
@@ -2320,7 +2320,7 @@ def test_native_omission_reports_reload_error_code(godot_bin, tmp_path):
     )
 
     manifest = {
-        "protocol_version": 3,
+        "protocol_version": 4,
         "project_root": str(project),
         "runtime": "native",
         "suites": [
@@ -3781,3 +3781,412 @@ def test_native_script_error_is_not_swallowed_by_expect_push_error(
     assert any(
         "no_such_method_exists" in error for error in payload["engine_errors"]
     ), payload["engine_errors"]
+
+
+# --- Phase 1: Godot-type assertions (FR-1, NFR-1, NFR-2, AC-1) -------------
+
+GODOT_TYPE_PASSING_METHODS = [
+    "test_almost_eq_vector2_passes",
+    "test_almost_eq_vector3_passes",
+    "test_almost_eq_vector4_passes",
+    "test_almost_eq_color_passes",
+    "test_almost_eq_quaternion_passes",
+    "test_almost_eq_basis_passes",
+    "test_almost_eq_transform2d_passes",
+    "test_almost_eq_transform3d_passes",
+    "test_almost_eq_rect2_passes",
+    "test_almost_eq_aabb_passes",
+    "test_almost_eq_plane_passes",
+    "test_almost_eq_numeric_still_passes",
+    "test_almost_eq_mixed_numeric_passes",
+    "test_almost_ne_mixed_numeric_passes",
+    "test_almost_ne_math_types_pass",
+    "test_is_instance_of_accepts_script",
+    "test_is_instance_of_accepts_class_name",
+    "test_is_instance_of_accepts_subclass_script",
+    "test_is_instance_of_accepts_base_class_name",
+    "test_typeof_passes",
+    "test_not_in_passes_when_absent",
+    "test_does_not_have_passes_when_absent",
+    "test_not_has_method_passes_when_absent",
+    "test_has_signal_passes_when_present",
+    "test_empty_passes_when_empty",
+    "test_not_empty_passes_when_populated",
+    "test_freed_passes_for_null_and_freed_instance",
+    "test_string_contains_passes",
+    "test_match_passes",
+    "test_packed_vector4_membership_passes",
+]
+
+GODOT_TYPE_FAILING_METHODS = [
+    "test_almost_eq_vector2_fails_outside_delta",
+    "test_almost_eq_vector3_fails_outside_delta",
+    "test_almost_eq_vector4_fails_outside_delta",
+    "test_almost_eq_color_fails_outside_delta",
+    "test_almost_eq_quaternion_fails_outside_delta",
+    "test_almost_eq_basis_fails_outside_delta",
+    "test_almost_eq_transform2d_fails_outside_delta",
+    "test_almost_eq_transform3d_fails_outside_delta",
+    "test_almost_eq_rect2_fails_outside_delta",
+    "test_almost_eq_aabb_fails_outside_delta",
+    "test_almost_eq_plane_fails_outside_delta",
+    "test_almost_ne_fails_when_values_match",
+    "test_almost_ne_fails_numeric_when_values_match",
+    "test_is_instance_of_fails_wrong_script",
+    "test_is_instance_of_fails_wrong_class_name",
+    "test_typeof_fails_wrong_type",
+    "test_not_in_fails_when_present",
+    "test_does_not_have_fails_when_present",
+    "test_not_has_method_fails_when_present",
+    "test_has_signal_fails_when_absent",
+    "test_empty_fails_when_populated",
+    "test_not_empty_fails_when_empty",
+    "test_freed_fails_for_live_object",
+    "test_string_contains_fails_when_absent",
+    "test_match_fails_when_no_match",
+    "test_eq_formats_string_failure",
+    "test_eq_formats_float_failure",
+    "test_eq_formats_node_failure",
+    "test_eq_formats_object_failure",
+    "test_typeof_formats_freed_failure",
+]
+
+FREED_SAFETY_METHODS = [
+    "test_has_method_on_freed_node",
+    "test_has_signal_on_null",
+    "test_is_instance_of_on_freed_node",
+    "test_not_has_method_on_freed_node",
+    "test_property_is_on_freed_node",
+    "test_empty_on_null",
+    "test_is_on_freed_node",
+]
+
+FREED_ARGUMENT_METHODS = [
+    "test_stub_on_freed_node",
+    "test_spy_on_freed_node",
+    "test_assert_called_on_freed_node",
+    "test_watch_signals_on_freed_node",
+    "test_assert_has_on_freed_node",
+    "test_assert_not_in_on_freed_node",
+    "test_assert_string_contains_on_freed_node",
+    "test_assert_match_on_freed_node",
+    "test_assert_gt_on_freed_node",
+]
+
+
+def test_native_godot_type_assertions_pass_on_satisfying_input(
+    godot_bin, tmp_path
+):
+    """Every new Godot-type assertion passes when its contract holds (AC-1)."""
+    project = _prepare_project(tmp_path, godot_bin)
+    result_path = tmp_path / "godot-types-passing.json"
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/godot_type_assertions_suite.gd",
+            GODOT_TYPE_PASSING_METHODS,
+            "NativeGodotTypeAssertionsSuite",
+        ),
+        result_path,
+        log_path=tmp_path / "godot-types-passing.log",
+    )
+
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert len(payload["tests"]) == len(GODOT_TYPE_PASSING_METHODS), payload
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert payload["status"] == "passed"
+    assert payload["engine_errors"] == [], payload["engine_errors"]
+    for entry in payload["tests"]:
+        assert entry["status"] == "passed", (entry["name"], entry["message"])
+
+
+def test_native_godot_type_assertions_report_formatted_failures(
+    godot_bin, tmp_path
+):
+    """New assertions record clean, type-aware failures (FR-1, R5, R6, AC-1)."""
+    project = _prepare_project(tmp_path, godot_bin)
+    result_path = tmp_path / "godot-types-failures.json"
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/godot_type_assertion_failures_suite.gd",
+            GODOT_TYPE_FAILING_METHODS,
+            "NativeGodotTypeAssertionFailuresSuite",
+        ),
+        result_path,
+        log_path=tmp_path / "godot-types-failures.log",
+    )
+
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert len(payload["tests"]) == len(GODOT_TYPE_FAILING_METHODS), payload
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert payload["status"] == "failed"
+    assert payload["engine_errors"] == [], payload["engine_errors"]
+
+    for name in GODOT_TYPE_FAILING_METHODS:
+        failure = _single_failure(payload, name)
+        assert failure["actual"] != "", (name, failure)
+        assert failure["expected"] != "", (name, failure)
+        assert "assertion_failures_suite.gd" in failure["source"], (
+            name,
+            failure,
+        )
+        assert failure["line"] > 0, (name, failure)
+
+    for name in GODOT_TYPE_FAILING_METHODS:
+        failure = _single_failure(payload, name)
+        if name.startswith("test_almost_eq_"):
+            assert failure["assertion"] == "assert_almost_eq", failure
+            assert "difference" in failure["message"], failure
+            assert "allowance" in failure["message"], failure
+        elif name.startswith("test_almost_ne_"):
+            assert failure["assertion"] == "assert_almost_ne", failure
+            assert "allowance" in failure["message"], failure
+        elif name.startswith("test_is_instance_of_"):
+            assert failure["assertion"] == "assert_is_instance_of", failure
+        elif name.startswith("test_typeof_"):
+            assert failure["assertion"] == "assert_typeof", failure
+        elif name.startswith("test_not_in_"):
+            assert failure["assertion"] == "assert_not_in", failure
+        elif name.startswith("test_does_not_have_"):
+            assert failure["assertion"] == "assert_does_not_have", failure
+        elif name.startswith("test_not_has_method_"):
+            assert failure["assertion"] == "assert_not_has_method", failure
+        elif name.startswith("test_has_signal_"):
+            assert failure["assertion"] == "assert_has_signal", failure
+        elif name.startswith("test_empty_"):
+            assert failure["assertion"] == "assert_empty", failure
+        elif name.startswith("test_not_empty_"):
+            assert failure["assertion"] == "assert_not_empty", failure
+        elif name.startswith("test_freed_"):
+            assert failure["assertion"] == "assert_freed", failure
+        elif name.startswith("test_string_contains_"):
+            assert failure["assertion"] == "assert_string_contains", failure
+        elif name.startswith("test_match_"):
+            assert failure["assertion"] == "assert_match", failure
+        elif name.startswith("test_eq_formats_"):
+            assert failure["assertion"] == "assert_eq", failure
+
+    # Type-aware formatting: strings are quoted and typed, floats keep their
+    # fractional form and type, nodes carry their identity, objects their class.
+    string_failure = _single_failure(payload, "test_eq_formats_string_failure")
+    assert '"hello"' in string_failure["actual"], string_failure
+    assert "String" in string_failure["actual"], string_failure
+    float_failure = _single_failure(payload, "test_eq_formats_float_failure")
+    assert "1.5" in float_failure["actual"], float_failure
+    assert "float" in float_failure["actual"], float_failure
+    node_failure = _single_failure(payload, "test_eq_formats_node_failure")
+    assert "ActualNode" in node_failure["actual"], node_failure
+    assert "Node" in node_failure["actual"], node_failure
+    object_failure = _single_failure(payload, "test_eq_formats_object_failure")
+    assert (
+        "NativeTypeAssertionSubject" in object_failure["actual"]
+    ), object_failure
+    freed_failure = _single_failure(
+        payload, "test_typeof_formats_freed_failure"
+    )
+    assert freed_failure["actual"] == "<freed instance>", freed_failure
+
+
+def test_native_freed_and_null_assertions_fail_cleanly(godot_bin, tmp_path):
+    """Freed/null targets produce failures, never script errors (NFR-2, AC-1)."""
+    project = _prepare_project(tmp_path, godot_bin)
+    result_path = tmp_path / "freed-safety.json"
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/freed_object_safety_suite.gd",
+            FREED_SAFETY_METHODS,
+            "NativeFreedObjectSafetySuite",
+        ),
+        result_path,
+        log_path=tmp_path / "freed-safety.log",
+    )
+
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert len(payload["tests"]) == len(FREED_SAFETY_METHODS), payload
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert payload["status"] == "failed"
+    assert payload["engine_errors"] == [], payload["engine_errors"]
+    assert all(
+        entry["status"] == "failed" for entry in payload["tests"]
+    ), payload
+
+    for name in FREED_SAFETY_METHODS:
+        failure = _single_failure(payload, name)
+        message = failure["message"]
+        assert "expects" in message or "identity" in message, (name, message)
+        assert (
+            "freed" in message or "Nil" in message or "identity" in (message)
+        ), (name, message)
+
+
+def test_native_freed_argument_guards_fail_cleanly(godot_bin, tmp_path):
+    """Freed arguments record failures, never script errors (NFR-2, F1/F2)."""
+    project = _prepare_project(tmp_path, godot_bin)
+    result_path = tmp_path / "freed-arguments.json"
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/freed_object_safety_suite.gd",
+            FREED_ARGUMENT_METHODS,
+            "NativeFreedObjectSafetySuite",
+        ),
+        result_path,
+        log_path=tmp_path / "freed-arguments.log",
+    )
+
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert len(payload["tests"]) == len(FREED_ARGUMENT_METHODS), payload
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert payload["status"] == "failed"
+    assert payload["engine_errors"] == [], payload["engine_errors"]
+    for name in FREED_ARGUMENT_METHODS:
+        entry = next(item for item in payload["tests"] if item["name"] == name)
+        assert entry["status"] == "failed", (name, entry["message"])
+        failure = _single_failure(payload, name)
+        assert failure["message"] != "", failure
+
+
+def test_native_assert_is_still_reference_identity(godot_bin, tmp_path):
+    """NFR-1: assert_is keeps its reference-identity semantics."""
+    project = _prepare_project(tmp_path, godot_bin)
+    result_path = tmp_path / "identity-compat.json"
+    _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/assertion_suite.gd",
+            [
+                "test_is_passes_for_same_instance",
+                "test_is_passes_for_shared_array",
+            ],
+            "NativeAssertionSuite",
+        ),
+        result_path,
+    )
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert all(
+        entry["status"] == "passed" for entry in payload["tests"]
+    ), payload
+
+
+def test_native_packed_vector4_element_mismatch_fails_cleanly(
+    godot_bin, tmp_path
+):
+    """A wrong-typed PackedVector4Array element is a clean failure (FR-1, R4)."""
+    project = _prepare_project(tmp_path, godot_bin)
+    result_path = tmp_path / "packed-vector4-mismatch.json"
+    manifest = _manifest(
+        project,
+        "res://test/type_safety_extended_suite.gd",
+        ["test_has_rejects_non_vector4_for_packed_vector4"],
+        "NativeTypeSafetyExtendedSuite",
+    )
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        manifest,
+        result_path,
+        log_path=tmp_path / "packed-vector4-mismatch.log",
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert payload["engine_errors"] == [], payload["engine_errors"]
+    failure = _single_failure(
+        payload, "test_has_rejects_non_vector4_for_packed_vector4"
+    )
+    assert "expects" in failure["message"], failure
+    assert "argument 2" in failure["message"], failure
+
+
+# --- Phase 2: Doubler edge cases & spy/stub ergonomics (FR-2, FR-3) ---------
+
+DOUBLER_EDGE_METHODS = [
+    "test_deep_captured_arguments_are_isolated_from_mutation",
+    "test_void_coroutine_super_is_awaited",
+    "test_signal_return_default_is_a_signal",
+    "test_typed_array_return_default_is_typed",
+    "test_typed_dictionary_return_default_is_empty",
+    "test_typed_dictionary_return_default_is_typed",
+    "test_partial_double_node_proxy_leaves_no_orphan",
+    "test_collect_methods_filters_synthetic_and_duplicate_names",
+    "test_inner_class_script_can_be_doubled",
+    "test_in_memory_script_can_be_doubled",
+    "test_class_db_class_can_be_doubled",
+    "test_packed_scene_script_can_be_doubled",
+    "test_init_args_are_forwarded_to_constructor",
+    "test_node_double_is_registered_for_auto_free",
+]
+
+SPY_STUB_METHODS = [
+    "test_spy_forwards_calls_to_the_real_instance",
+    "test_spy_records_forwarded_calls",
+    "test_to_call_invokes_the_callable_with_arguments",
+    "test_to_do_nothing_prevents_partial_super",
+    "test_assert_called_matches_expected_arguments",
+    "test_assert_called_expected_arguments_failure_is_clean",
+    "test_assert_called_empty_args_rejects_calls_with_arguments",
+    "test_assert_called_empty_args_matches_zero_argument_call",
+]
+
+
+def test_native_doubler_edge_cases(godot_bin, tmp_path):
+    """The Doubler handles coroutines, typed returns and unusual targets (AC-2)."""
+    project = _prepare_project(tmp_path, godot_bin)
+    result_path = tmp_path / "doubler-edge.json"
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/doubler_edge_suite.gd",
+            DOUBLER_EDGE_METHODS,
+            "NativeDoublerEdgeSuite",
+        ),
+        result_path,
+        log_path=tmp_path / "doubler-edge.log",
+    )
+
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert len(payload["tests"]) == len(DOUBLER_EDGE_METHODS), payload
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert payload["status"] == "passed"
+    assert payload["engine_errors"] == [], payload["engine_errors"]
+    for entry in payload["tests"]:
+        assert entry["status"] == "passed", (entry["name"], entry["message"])
+
+
+def test_native_spy_and_callable_stubs(godot_bin, tmp_path):
+    """spy(), to_call(), to_do_nothing() and assert_called args work (AC-3)."""
+    project = _prepare_project(tmp_path, godot_bin)
+    result_path = tmp_path / "spy-stub.json"
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/spy_stub_suite.gd",
+            SPY_STUB_METHODS,
+            "NativeSpyStubSuite",
+        ),
+        result_path,
+        log_path=tmp_path / "spy-stub.log",
+    )
+
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert len(payload["tests"]) == len(SPY_STUB_METHODS), payload
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert payload["status"] == "passed"
+    assert payload["engine_errors"] == [], payload["engine_errors"]
+    for entry in payload["tests"]:
+        assert entry["status"] == "passed", (entry["name"], entry["message"])

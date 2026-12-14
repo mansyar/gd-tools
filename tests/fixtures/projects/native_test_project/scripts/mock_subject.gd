@@ -30,3 +30,7 @@ func pick(option):
 	# with null (GUT semantics), unlike typed primitive returns.
 	events.append("pick")
 	return option
+
+
+func tick() -> void:
+	events.append("tick")

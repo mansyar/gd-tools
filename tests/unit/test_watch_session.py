@@ -86,6 +86,7 @@ def _run_watch(
     random_order=None,
     seed=None,
     strict_orphans=None,
+    snapshot_check=None,
 ):
     with (
         patch(
@@ -110,6 +111,8 @@ def _run_watch(
             extra["seed"] = seed
         if strict_orphans is not None:
             extra["strict_orphans"] = strict_orphans
+        if snapshot_check is not None:
+            extra["snapshot_check"] = snapshot_check
         code = run_watch_mode(
             config,
             event_source=FakeEventSource(events),
@@ -159,6 +162,25 @@ def test_watch_forwards_strict_orphans_to_re_runs(tmp_path):
     )
     assert code == 0
     assert mock_native.call_args.kwargs["strict_orphans"] is True
+
+
+def test_watch_forwards_snapshot_check_to_re_runs(tmp_path):
+    """Every watch re-run carries the resolved snapshot_check setting."""
+    _project(tmp_path)
+    output = []
+    clock = FakeClock()
+    fake_native = MagicMock(side_effect=KeyboardInterrupt)
+    code, mock_native = _run_watch(
+        tmp_path,
+        _config(tmp_path),
+        fake_native,
+        [],
+        output,
+        clock,
+        snapshot_check=True,
+    )
+    assert code == 0
+    assert mock_native.call_args.kwargs["snapshot_check"] is True
 
 
 def test_watch_forwards_exitfirst_to_every_iteration(tmp_path):

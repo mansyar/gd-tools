@@ -1127,6 +1127,46 @@ def test_format_config_json_includes_strict_orphans():
     assert parsed["test"]["strict_orphans"] is True
 
 
+# --- Snapshot check config ---
+
+
+def test_test_config_snapshot_check_defaults_to_false():
+    """Test TestConfig defaults snapshot_check to False (opt-in)."""
+    config = TestConfig()
+    assert config.snapshot_check is False
+
+
+def test_load_config_snapshot_check_present(tmp_path):
+    """Test load_config reads [test] snapshot_check from TOML."""
+    (tmp_path / "project.godot").touch()
+    (tmp_path / "gd-tools.toml").write_text("[test]\nsnapshot_check = true\n")
+    config = load_config(project_root=tmp_path)
+    assert config.test.snapshot_check is True
+
+
+def test_load_config_snapshot_check_absent_is_false(tmp_path):
+    """Test load_config leaves snapshot_check False when absent."""
+    (tmp_path / "project.godot").touch()
+    (tmp_path / "gd-tools.toml").write_text('[test]\nprefix = "check_"\n')
+    config = load_config(project_root=tmp_path)
+    assert config.test.snapshot_check is False
+
+
+def test_save_config_snapshot_check_round_trip(tmp_path):
+    """Test save_config + load_config round-trips snapshot_check."""
+    original = GdToolsConfig(test=TestConfig(snapshot_check=True))
+    save_config(original, project_root=tmp_path)
+    loaded = load_config(project_root=tmp_path)
+    assert loaded.test.snapshot_check is True
+
+
+def test_format_config_json_includes_snapshot_check():
+    """Test format_config_json includes the snapshot_check key."""
+    config = GdToolsConfig(test=TestConfig(snapshot_check=True))
+    parsed = json.loads(format_config_json(config))
+    assert parsed["test"]["snapshot_check"] is True
+
+
 # --- explicit project root (--project anchor) ---
 
 

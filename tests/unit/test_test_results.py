@@ -506,6 +506,37 @@ def test_snapshot_summary_detects_obsolete_snapshots(tmp_path):
 
 
 @pytest.mark.unit
+def test_snapshot_summary_filtered_run_ignores_obsolete(tmp_path):
+    """Filtered runs do not flag snapshots of tests they did not execute."""
+    snapshots_dir = tmp_path / ".gd-tools" / "snapshots"
+    kept = snapshots_dir / "SuiteA" / "test_kept"
+    kept.mkdir(parents=True)
+    (kept / "kept.snap").write_text(
+        "# gd-tools snapshot v1\n", encoding="utf-8"
+    )
+    orphan = snapshots_dir / "SuiteA" / "test_gone"
+    orphan.mkdir(parents=True)
+    (orphan / "orphan.snap").write_text(
+        "# gd-tools snapshot v1\n", encoding="utf-8"
+    )
+    details = [
+        TestDetail(
+            name="test_kept",
+            suite="SuiteA",
+            status="pass",
+            message="",
+            duration=0.1,
+            diagnostics={"snapshots_matched": 1},
+        ),
+    ]
+
+    summary = build_snapshot_summary(details, tmp_path, filtered=True)
+
+    assert summary is not None
+    assert summary.obsolete == []
+
+
+@pytest.mark.unit
 def test_snapshot_summary_none_without_snapshot_activity(tmp_path):
     """No snapshot diagnostics and no stored snapshots means no summary."""
     details = [

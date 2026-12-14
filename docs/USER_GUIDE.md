@@ -203,6 +203,7 @@ binary = "/usr/local/bin/godot"
 | `random_order` | boolean | `false` | Shuffle suite and test-method execution order by default. A configured `seed` alone also enables it; `--random-order` overrides this for one invocation. |
 | `seed` | integer `>= 0` | None | Shuffle seed used when random ordering is on. Omit to generate a fresh seed per run; `--seed` overrides this for one invocation. |
 | `strict_orphans` | boolean | `false` | Fail a test that leaks orphan nodes (nodes created but neither added to the scene tree nor freed/registered for teardown) instead of only warning. The leak count is recorded in the test diagnostics either way; `--strict-orphans` / `--no-strict-orphans` override this for one invocation. |
+| `snapshot_check` | boolean | `false` | Fail missing snapshots instead of writing them on first sight. `CI=true` opts every run in automatically; `--snapshot-update` overrides the config key and the CI default for one invocation. |
 
 Example -- custom test layout:
 
@@ -425,6 +426,7 @@ gd-tools test [PATHS]... [OPTIONS]
 | `--random-order` / `--no-random-order` | flag | Config `[test].random_order` | Shuffle the execution order of the selected suites and of the test methods within each suite. Off unless `[test] random_order` enables it or a seed is configured; `--no-random-order` restores the discovery order for one run. |
 | `--seed` | integer `>= 0` | Config `[test].seed` | Pin the shuffle seed; passing it implies `--random-order`. Omit to generate a fresh seed per run. Replay a reported seed to reproduce its order. Negative values exit 2. A bare `--seed` without a value is a usage error (exit 2). |
 | `--strict-orphans` / `--no-strict-orphans` | flag | Config `[test].strict_orphans` | Fail tests that leak orphan nodes instead of only warning (leak counts always land in diagnostics; strict mode turns them into test failures, exit 1). `--no-strict-orphans` restores warn-only behavior for one invocation when the config enables strict mode. |
+| `--snapshot-check` | flag | Config `[test].snapshot_check`, or `CI=true` | Fail missing snapshots instead of writing them on first sight. Mutually exclusive with `--snapshot-update` (exit 2 when both are given); `--snapshot-update` still wins over the config key and the implicit CI default. |
 
 **Examples:**
 
@@ -501,7 +503,10 @@ gd-tools test --no-strict-orphans
 # Run exactly one native test file
 gd-tools test tests/unit/test_player.gd
 
-# Accept new snapshot output after an intentional change
+# Fail missing snapshots instead of creating them on first sight
+gd-tools test --snapshot-check
+
+# Accept new snapshot output after an intentional change, even in CI
 gd-tools test --snapshot-update
 ```
 
@@ -670,6 +675,21 @@ test --- and every expanded case --- is reported `skipped` with the reason,
 no test body or hook runs, and the suite passes with zero failures. Calling
 `skip_test()` inside a test method skips only that test, as before.
 
+**Type-aware assertions:**
+
+Godot built-in values are formatted with their type and components in
+failure messages instead of a raw `str()` dump. `assert_almost_eq` and
+`assert_almost_ne` accept `Vector2/3/4`, `Color`, `Quaternion`, `Basis`,
+`Transform2D/3D`, `Rect2`, `AABB`, and `Plane` with a tolerance. Additional
+assertions cover type and membership checks (`assert_is_instance_of`,
+`assert_typeof`, `assert_not_in` / `assert_does_not_have`,
+`assert_not_has_method`, `assert_has_signal`, `PackedVector4Array`
+membership), emptiness (`assert_empty` / `assert_not_empty`), object
+lifetime (`assert_freed`), and strings (`assert_string_contains`,
+`assert_match`). Assertions on null or freed objects fail cleanly with a
+test failure instead of an exit-2 script error. `assert_is` keeps its
+reference-identity semantics for backward compatibility.
+
 **Mocking and stubbing:**
 
 `GdToolsTest` ships a GUT-compatible test-double facility so suites can
@@ -714,6 +734,21 @@ coverage plans, or in coverage reports.
   naming the method and the target.
 - Doubles and stubs are per-test: every test gets fresh instances, so no
   state leaks between tests.
+- Inner (in-memory) scripts, native `ClassDB` types, and `PackedScene`
+  scripts can be doubled, doubling a script with required `_init(...)`
+  arguments takes an argument array, and `@...` synthetic methods never
+  leak into generated subclasses. Overridden methods are deduplicated.
+- `void` super calls are awaited so coroutine parents finish before the
+  double returns; `TYPE_SIGNAL` defaults and typed `Array` / `Dictionary`
+  parameters are handled without script errors.
+- `spy(instance)` wraps an existing object and records forwarded calls.
+  `double()` and `partial_double()` automatically register `Node` doubles
+  for teardown, including a real `Node` instantiated to back a partial double.
+  Recorded call arguments are deep-copied at call time, so later mutation
+  of the originals cannot change an assertion's view of the call.
+- `stub(...).to_call(callable)` delegates to a custom implementation and
+  `.to_do_nothing()` explicitly suppresses it; `assert_called` can also
+  check the expected arguments, not just that the call happened.
 
 ```gdscript
 extends GdToolsTest
@@ -831,25 +866,38 @@ func test_invalid_input_is_rejected() -> void:
 **Snapshot assertions:**
 
 `assert_snapshot(value, name := "")` compares the rendered value against a
-stored snapshot file under `.gd-tools/snapshots/`. The first sighting writes
-the snapshot and the test passes; later runs compare and fail with a unified
-diff when the rendered output differs from the stored file.
+stored snapshot file under `.gd-tools/snapshots/`. By default the first
+sighting writes the snapshot and the test passes; later runs compare and fail
+with a unified diff when the rendered output differs from the stored file.
+In check mode a missing snapshot is a failure and no file is created.
 
 - `name` is optional; without it snapshots are auto-named `<test>_1`,
   `<test>_2`, ... in call order, so one test can take several snapshots.
-- Serialization is deterministic: dictionary keys are sorted, script-object
-  properties are dumped recursively, Nodes render as an indented tree with
-  paths and class names, and cycles render as `<ref>` markers instead of
-  recursing.
+- Serialization is deterministic and type-stable: dictionary keys are sorted
+  with a `typeof` tie-break, script-object properties are dumped recursively,
+  Nodes render as an indented tree with paths and class names, and cycles
+  render as `<ref>` markers instead of recursing. Godot built-ins are fully
+  rendered — `StringName`, `NodePath`, `Vector*`, `Rect2*`, `AABB`, `Plane`,
+  `Basis`, `Quaternion`, `Transform*`, `Projection`, `Color`, `RID`,
+  `Callable`, `Signal`, and all ten `Packed*Array` types — and carriage
+  returns are escaped.
 - Snapshot files carry a `# gd-tools snapshot v1` header naming the format
   version, suite, test, and snapshot name -- commit them and review changes
   like any other test expectation.
 - `gd-tools test --snapshot-update` rewrites mismatched snapshots with the
   freshly rendered output instead of failing their tests. Use it to accept
-  intentional changes; it is CI-safe and never prompts.
+  intentional changes; it is CI-safe and never prompts. It overrides both
+  `[test].snapshot_check` and the implicit `CI=true` check mode; passing it
+  together with `--snapshot-check` is an error (exit 2).
+- `gd-tools test --snapshot-check` (or `[test] snapshot_check = true`) makes
+  missing snapshots fail instead of being written. `CI=true` enables check
+  mode automatically, so a first sighting in CI fails rather than silently
+  creating a snapshot; commit snapshots before running CI.
 - The run summary prints snapshot counts (written / updated / matched /
   failed) and lists obsolete snapshots -- stored files whose owning test no
-  longer ran. Prune obsolete files with `gd-tools clean --snapshots`.
+  longer ran. Filtered runs (`--test`, `--tag`, `--changed`) suppress this
+  list because snapshots of tests the filter skipped are not stale. Prune
+  obsolete files with `gd-tools clean --snapshots`.
 
 ```gdscript
 extends GdToolsTest

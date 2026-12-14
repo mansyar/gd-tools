@@ -145,18 +145,36 @@ permanent migration path.
   `assert_signal_emitted_with_args` (element-wise matching with the `"any"`
   wildcard), and the awaitable `assert_signal_emitted_after` read the
   capture with rich failure diagnostics and per-test auto-reset.
+- Assertions cover Godot types directly. `assert_almost_eq` / `assert_almost_ne`
+  accept `Vector2/3/4`, `Color`, `Quaternion`, `Basis`, `Transform2D/3D`,
+  `Rect2`, `AABB`, and `Plane` with per-component tolerances; `assert_is_instance_of`,
+  `assert_typeof`, `assert_not_in`, `assert_does_not_have`, `assert_not_has_method`,
+  `assert_has_signal`, `assert_empty` / `assert_not_empty`, `assert_freed`,
+  `assert_string_contains`, and `assert_match` fill the ergonomic gaps, and
+  `PackedVector4Array` participates in membership checks. Failure output is
+  type-aware (quoted strings, float precision, node/tree paths, object
+  descriptions) instead of raw `str()`. A null or freed target always records a
+  clean test failure (exit `1`); it never becomes a script error (exit `2`).
+  `assert_is` keeps reference-identity semantics unchanged.
 - Test doubles and spies are built in: `double(script)` /
   `partial_double(script)` generate runtime subclasses that record every
   call; `stub(...)` chains `.to_return(value)`,
   `.to_return_seq([values])` (final value repeats on exhaustion),
-  `.to_call_super()`, and `.to_fail(message)` (records a failure at call
-  time; the call still yields the return type's zero value), with exact /
-  `"any"`-wildcard / default argument tiers. Spy assertions read the
-  recorder with rich diagnostics: `assert_called`, `assert_not_called`,
-  `assert_call_count`, `assert_call_arguments` (with `"any"` wildcards),
-  `assert_call_order` (subsequence semantics), and `assert_property_is`
-  (value assertions on any Object; GDScript has no property-access
-  interception for declared members).
+  `.to_call_super()`, `.to_fail(message)` (records a failure at call
+  time; the call still yields the return type's zero value),
+  `.to_call(callable)`, and `.to_do_nothing()`, with exact /
+  `"any"`-wildcard / default argument tiers. Doubling accepts inner and
+  in-memory scripts (no `resource_path` required), native `ClassDB` classes,
+  and `PackedScene`s, forwards optional constructor arguments
+  (`double(script, init_args)`), and auto-registers `Node` doubles for freeing.
+  Recorded arguments are deep copies, so post-call mutation cannot rewrite
+  history, and `@...` synthetic methods never leak into generated subclasses.
+  `spy(instance)` wraps an existing object and records forwarded calls. Spy
+  assertions read the recorder with rich diagnostics: `assert_called` (with
+  optional expected arguments), `assert_not_called`, `assert_call_count`,
+  `assert_call_arguments` (with `"any"` wildcards), `assert_call_order`
+  (subsequence semantics), and `assert_property_is` (value assertions on any
+  Object; GDScript has no property-access interception for declared members).
 - Script errors that abort a test body are reported as `error` (exit code
   2) rather than a false `passed`: the runner arms a Godot 4.5+ `Logger`
   around each test-body invocation and captures the first script error.
@@ -218,12 +236,25 @@ permanent migration path.
 - `assert_snapshot(value, name := "")` pins a value's rendered form —
   primitives, containers with sorted keys, script-object property dumps, and
   node trees — against versioned `.snap` files under `.gd-tools/snapshots/`.
+  Every Godot built-in renders deterministically: `StringName`, `NodePath`, all
+  `Vector*`/`Rect2*`/`Transform*`, `AABB`, `Plane`, `Basis`, `Quaternion`,
+  `Projection`, `Color`, all `Packed*Array` types, and opaque `<RID>`,
+  `<Callable>`, `<Signal>` placeholders (no runtime addresses). Engine refs are
+  rendered opaquely so snapshots are stable across platforms and Godot 4.5–4.7.
 - The first sighting writes the snapshot and passes; mismatches fail with a
   unified diff and `--snapshot-update` rewrites them for intentional changes
   (CI-safe, never prompts).
+- Snapshot check mode fails a missing snapshot instead of writing it, so CI
+  never silently accepts a new baseline. It is enabled by `--snapshot-check`,
+  by `[test].snapshot_check` in `gd-tools.toml`, or automatically when `CI=true`
+  is set; `--snapshot-update` always wins over the implicit CI behaviour.
+  Combining `--snapshot-check` with `--snapshot-update` is a configuration
+  error (exit `2`).
 - Snapshot files are plain, reviewable text committed with the suite; obsolete
   snapshots are reported in the run summary and removed with
-  `gd-tools clean --snapshots`.
+  `gd-tools clean --snapshots`. Obsolete warnings are suppressed on filtered
+  runs (`--test`, `--tag`, `--changed`), which execute only a subset of the
+  suite and so cannot judge unexecuted snapshots as stale.
 
 ### Migration boundary
 

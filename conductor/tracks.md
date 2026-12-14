@@ -394,3 +394,5 @@ _Archived tracks live in `./archive/`._
 - [x] **Track: Fix editor plugin coverage heatmap, output capture, and dock polish** — [20261214-editor-plugin-heatmap-capture-polish](./archive/20261214-editor-plugin-heatmap-capture-polish/index.md) — bug — high
 
 - [x] **Track: Implement true hash-first incremental plan cache and parallel/cached lint & format** — [20261214-incremental-plan-cache-parallel-lint-format](./archive/20261214-incremental-plan-cache-parallel-lint-format/index.md) — feature — high
+
+- [x] **Track: Upgrade assertions, Doubler, and snapshot serializer for Godot types & CI check mode** — [20261214-assertions-doubler-snapshots-godot-types](./archive/20261214-assertions-doubler-snapshots-godot-types/index.md) — feature — high
