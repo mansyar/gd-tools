@@ -1,6 +1,6 @@
 # Conductor Roadmap
 
-<!-- next-rm-id: 24 -->
+<!-- next-rm-id: 25 -->
 
 > Planned and future work. The roadmap stores **intent** — ordering, priority,
 > and dependencies — not live state. `conductor-status` joins every entry whose
@@ -35,6 +35,7 @@
 | RM-15 | Publish reusable cached GitHub Action (setup-gd-tools) | feature | medium | RM-7 | — | user |
 | RM-20 | Isolate tests/integration/test_coverage_playtest_cli.py from TERM=dumb Rich width clamping | bug | medium | 20261214-prune-unnecessary-unit-tests | — | implement:20261214-prune-unnecessary-unit-tests |
 | RM-22 | Add agent onboarding scaffolding (AGENTS.md snippet and bundled gd-tools skill) in gd-tools init | feature | medium | RM-21 | — | user |
+| RM-24 | Update stale protocol_version 3 manifests in tests/e2e/test_native_runtime.py to protocol_version 4 | bug | medium | — | — | implement:20261214-unify-coverage-collectors-playtest |
 
 ## Later
 
