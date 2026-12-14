@@ -546,6 +546,28 @@ def _cleanup_error_files() -> dict[str, str]:
     }
 
 
+def _cleanup_error_after_failing_body_files() -> dict[str, str]:
+    """Return a suite whose body fails before a failing after_each hook."""
+    return {
+        **_teardown_files(),
+        "test/teardown_suite.gd": """
+            extends GdToolsTest
+            class_name CleanupAfterBodyFailureSuite
+
+            const INTEGRATION := {
+                "scene": "res://scenes/teardown.tscn",
+                "resources": {}
+            }
+
+            func after_each() -> void:
+                assert_true(false, "cleanup exploded")
+
+            func test_body_then_cleanup_error() -> void:
+                assert_true(false, "body failed first")
+        """,
+    }
+
+
 def test_native_integration_tears_down_after_each_for_pass_failure_and_timeout(
     tmp_path, godot_bin
 ):
@@ -601,6 +623,38 @@ def test_native_integration_cleanup_failure_is_infrastructure_error(
     assert result.status == "error"
     assert result.tests[0].status == "error"
     assert "cleanup exploded" in result.tests[0].message
+
+
+def test_native_integration_cleanup_error_after_failing_body_keeps_body_diagnostics(
+    tmp_path, godot_bin
+):
+    """An after_each error after a failing body is "error" and keeps both causes.
+
+    FR-2: a cleanup failure outranks a preceding body failure (the test is an
+    infrastructure ``error``, not ``failed``), but the body's assertion must
+    still be visible in both the message and the structured diagnostics so the
+    actionable failure is not lost behind the cleanup error.
+    """
+    project = _prepare_project(
+        tmp_path, godot_bin, _cleanup_error_after_failing_body_files()
+    )
+    preflight, result = _run_native(
+        project,
+        godot_bin,
+        project / "test" / "teardown_suite.gd",
+    )
+
+    assert preflight.status == "ok"
+    assert result.status == "error"
+    assert len(result.tests) == 1
+    test = result.tests[0]
+    assert test.status == "error"
+    assert "body failed first" in test.message, test.message
+    assert "cleanup exploded" in test.message, test.message
+    failures = test.diagnostics["failures"]
+    messages = [failure["message"] for failure in failures]
+    assert "body failed first" in messages, failures
+    assert "cleanup exploded" in messages, failures
 
 
 def _windowed_files(mode: str, failing: bool) -> dict[str, str]:
