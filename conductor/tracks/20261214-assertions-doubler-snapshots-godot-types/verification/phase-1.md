@@ -93,3 +93,25 @@ same ordering and conditions; `pytest` is invoked via `python -m pytest` because
   keyword (renamed to `class_label`).
 - Fixture Nodes use `auto_free(...)` to avoid orphan-node leak diagnostics.
 - No product/design decision was required; no blockers remain.
+
+## Primary verification
+
+Primary re-run by the conductor on 2026-12-14 against `ab7e3b17` (Windows-equivalent
+shell spelling; `CI=true <cmd>` is not valid in PowerShell):
+
+| Layer | Command | Exit | Result |
+|---|---|---:|---|
+| static | `ruff check src/ tests/` | 0 | All checks passed. |
+| static | `black --check src/ tests/` | 0 | 203 files unchanged. |
+| unit + e2e (functional) | `$env:CI="true"; python -m pytest tests/unit/test_native_protocol.py tests/e2e/test_native_runtime.py -o addopts="" -q` | 0 | 123 passed in 331.69s. |
+| mandated scope (with repo coverage gate) | `$env:CI="true"; python -m pytest tests/unit/test_native_protocol.py tests/e2e/test_native_runtime.py -q` | 1 | 123 passed in 306.60s; exit 1 solely from `ERROR: Coverage failure: total of 42 is less than fail-under=80` / `FAIL Required test coverage of 80.0% not reached. Total coverage: 42.32%`. |
+
+**Result:** verified with a recorded deviation. Every Phase 1 acceptance criterion is
+backed by a passing test; static checks are clean. The exact mandated command's
+non-zero exit is attributable entirely to the repository-wide `fail_under = 80`
+gate applied to a two-file selection (`pyproject.toml` is outside Touches and was
+not changed). Full-suite coverage is re-checked at integrated verification.
+
+Task commits were retained (not squashed): `f0784d25` (code + tests),
+`ab7e3b17` (evidence), with checkpoint `ab7e3b1` and fallback range
+`f0784d2..ab7e3b1`.

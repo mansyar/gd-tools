@@ -14,13 +14,17 @@
 - **Covers:** FR-1, NFR-1, NFR-2, AC-1
 - **Touches:** `src/gd_tools/addons/gd-tools-test/gd_tools_test.gd`, `tests/fixtures/projects/native_test_project/test/**`, `tests/e2e/test_native_runtime.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_native_protocol.py tests/e2e/test_native_runtime.py`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** ab7e3b1
+- **Evidence:** conductor/tracks/20261214-assertions-doubler-snapshots-godot-types/verification/phase-1.md
+- **Note:** Task commits retained (no squash) per the no-reset constraint; fallback range `f0784d2..ab7e3b1`. The exact scoped command exits 1 only on the repo-wide coverage gate (42.32% < 80); all 123 tests pass with coverage disabled — see evidence.
 
-- [ ] **P1.T1: Add type-aware failure formatting and extend `assert_almost_eq` / add `assert_almost_ne` for Godot math types** — covers: FR-1
-  - [ ] **P1.T1.1: Enrich `_gd_tools_record_failure` and `assert_eq`/`assert_ne` diagnostics for strings, floats, nodes, and objects**
-  - [ ] **P1.T1.2: Support `Vector2/3/4`, `Color`, `Quaternion`, `Basis`, `Transform2D/3D`, `Rect2`, `AABB`, and `Plane` tolerances in `assert_almost_eq` & `assert_almost_ne`**
-- [ ] **P1.T2: Add `assert_is_instance_of`, `assert_typeof`, negative/membership/signal/string/freed assertions, `PackedVector4Array`, and `is_instance_valid` guards** — covers: FR-1
-- [ ] **P1.T3: Add E2E fixture suites and assertions verifying all new assertion behaviors and freed-object failure paths** — covers: AC-1
+- [x] **P1.T1: Add type-aware failure formatting and extend `assert_almost_eq` / add `assert_almost_ne` for Godot math types** — covers: FR-1
+  - [x] **P1.T1.1: Enrich `_gd_tools_record_failure` and `assert_eq`/`assert_ne` diagnostics for strings, floats, nodes, and objects**
+  - [x] **P1.T1.2: Support `Vector2/3/4`, `Color`, `Quaternion`, `Basis`, `Transform2D/3D`, `Rect2`, `AABB`, and `Plane` tolerances in `assert_almost_eq` & `assert_almost_ne`**
+- [x] **P1.T2: Add `assert_is_instance_of`, `assert_typeof`, negative/membership/signal/string/freed assertions, `PackedVector4Array`, and `is_instance_valid` guards** — covers: FR-1
+- [x] **P1.T3: Add E2E fixture suites and assertions verifying all new assertion behaviors and freed-object failure paths** — covers: AC-1
 
 ## Phase 2: Doubler Fixes, Constructor Args & Spy/Callable Stubs
 
