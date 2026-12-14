@@ -78,3 +78,21 @@
 - [x] **P4.T2: Propagate `GD_TOOLS_SNAPSHOT_CHECK` / `CI=true` resolution and env hygiene across `command.py`, `orchestrator.py`, and `watch/session.py`** — covers: FR-5
 - [x] **P4.T3: Suppress false-positive obsolete snapshot warnings on filtered `--test`/`--tag`/`--changed` runs in `test_results.py`** — covers: FR-5
 - [x] **P4.T4: Add unit/integration tests and synchronize assertion, Doubler, and snapshot documentation** — covers: AC-5
+
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings F1, F2, F3, F4, F5, F6, F7, F8, F9.
+- **Depends on:** Phase 4
+- **Covers:** F1, F2, F3, F4, F5, F6, F7, F8, F9
+- **Touches:** `src/gd_tools/addons/gd-tools-test/gd_tools_test.gd`, `src/gd_tools/addons/gd-tools-test/gd_tools_mock.gd`, `tests/fixtures/projects/native_test_project/test/**`, `tests/e2e/test_native_runtime.py`, `docs/USER_GUIDE.md`
+- **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest --deselect tests/e2e/test_native_cli.py::test_native_cli_selects_use_parameters_case_by_original_index --deselect tests/e2e/test_native_cli.py::test_native_cli_error_status_dominates_failed_in_both_orders`
+- **Status:** pending
+
+- [ ] **R1.T1: Resolve F1 (freed instance through typed `target: Object` doubles API)** — covers: F1
+- [ ] **R1.T2: Resolve F2 (unguarded `is` checks on freed instances in helper predicates)** — covers: F2
+- [ ] **R1.T3: Resolve F3 (typed `Dictionary[K, V]` return defaults)** — covers: F3
+- [ ] **R1.T4: Resolve F4 (`assert_called(..., [])` zero-argument matching)** — covers: F4
+- [ ] **R1.T5: Resolve F5 (mixed `int`/`float` in `assert_almost_eq`/`assert_almost_ne`)** — covers: F5
+- [ ] **R1.T6: Resolve F6 (`partial_double` proxy leaks wrapped real `Node`)** — covers: F6
+- [ ] **R1.T7: Resolve F7 (`assert_is_instance_of` GDScript base-script inheritance)** — covers: F7
+- [ ] **R1.T8: Resolve F8 and F9 (`USER_GUIDE` auto-free text; freed-instance failure rendering)** — covers: F8, F9
