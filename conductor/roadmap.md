@@ -31,7 +31,6 @@
 | RM-20 | Isolate tests/integration/test_coverage_playtest_cli.py from TERM=dumb Rich width clamping | bug | medium | 20261214-prune-unnecessary-unit-tests | — | implement:20261214-prune-unnecessary-unit-tests |
 | RM-22 | Add agent onboarding scaffolding (AGENTS.md snippet and bundled gd-tools skill) in gd-tools init | feature | medium | RM-21 | — | user |
 | RM-24 | Update stale protocol_version 3 manifests in tests/e2e/test_native_runtime.py to protocol_version 4 | bug | medium | — | — | implement:20261214-unify-coverage-collectors-playtest |
-| RM-25 | Fix pre-existing E2E failures: use_parameters case preflight and after_each error-status classification | bug | high | — | 20261214-use-parameters-after-each-e2e | implement:20261214-assertions-doubler-snapshots-godot-types |
 
 ## Later
 
