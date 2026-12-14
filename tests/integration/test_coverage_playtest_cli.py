@@ -169,7 +169,14 @@ def _run_cli(project: Path, args: list[str]):
     cwd = Path.cwd()
     os.chdir(project)
     try:
-        return runner.invoke(cli, ["coverage", "run", *args])
+        # The fixture deploys the coverage addon without a _version.txt
+        # stamp; suppress the startup addon gate (as the e2e suites do)
+        # so the launch path is exercised end to end.
+        return runner.invoke(
+            cli,
+            ["coverage", "run", *args],
+            env={"GD_TOOLS_NO_UPDATE_CHECK": "1"},
+        )
     finally:
         os.chdir(cwd)
 

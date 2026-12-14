@@ -7,6 +7,7 @@ the GD_TOOLS_NO_UPDATE_CHECK environment variable.
 """
 
 import os
+from pathlib import Path
 
 import click
 from packaging.version import parse as parse_version
@@ -99,16 +100,61 @@ def check_coverage_addon_gate() -> str | None:
     return None
 
 
-def check_addon_version() -> None:
-    """Check if the deployed coverage addon version is stale.
+def _warn_if_addon_stale(
+    project_root: Path, addon_dir: str, label: str
+) -> None:
+    """Warn on stderr when one deployed addon is missing or stale.
 
-    Compares the version in _version.txt against the installed package
-    version. Prints a warning to stderr if the addon is missing or stale.
-    Fails silently on any unexpected error.
+    Args:
+        project_root: Root directory of the Godot project.
+        addon_dir: Addon directory name under ``addons/``.
+        label: Human-readable addon label ("Coverage"/"Native test").
+    """
+    version_file = project_root / "addons" / addon_dir / ADDON_VERSION_FILENAME
+
+    if not version_file.exists():
+        click.echo(
+            f"WARNING: {label} addon version file not found "
+            f"(addons/{addon_dir}/{ADDON_VERSION_FILENAME}). "
+            "Run `gd-tools init` to deploy the addon.",
+            err=True,
+        )
+        return
+
+    addon_version = version_file.read_text(encoding="utf-8").strip()
+    stale_msg = (
+        f"WARNING: {label} addon is outdated (v{addon_version} "
+        f"deployed, v{__version__} available). "
+        f"Run `gd-tools init` to update."
+    )
+
+    # FR4.1: Compare versions using packaging.version.parse().
+    try:
+        addon_parsed = parse_version(addon_version)
+        package_parsed = parse_version(__version__)
+    except (TypeError, ValueError):
+        # FR4.2: Unparseable version = treated as stale.
+        click.echo(stale_msg, err=True)
+        return
+
+    # FR2.4: Stale (addon < package)
+    if addon_parsed < package_parsed:
+        click.echo(stale_msg, err=True)
+    # FR2.5: Match = no warning
+    # FR2.6: Newer addon (downgrade) = no warning
+
+
+def check_addon_version() -> None:
+    """Check if the deployed coverage and native test addons are stale.
+
+    Compares each addon's ``_version.txt`` against the installed package
+    version. Prints a warning to stderr per addon that is missing or
+    stale. Fails silently on any unexpected error.
 
     FR2: Stale Addon Check on CLI Invocation.
     FR3: Suppressed by GD_TOOLS_NO_UPDATE_CHECK=1.
     FR4: Uses packaging.version.parse() for comparison.
+    FR5: Both the gd-tools-coverage and gd-tools-test addons are checked.
     """
     # FR3.1: Environment variable disables check entirely.
     if os.environ.get("GD_TOOLS_NO_UPDATE_CHECK") == "1":
@@ -116,42 +162,11 @@ def check_addon_version() -> None:
 
     try:
         project_root = find_project_root()
-        version_file = (
-            project_root
-            / "addons"
-            / "gd-tools-coverage"
-            / ADDON_VERSION_FILENAME
-        )
-
-        if not version_file.exists():
-            click.echo(
-                "WARNING: Coverage addon version file not found. "
-                "Run `gd-tools init` to deploy the addon.",
-                err=True,
-            )
-            return
-
-        addon_version = version_file.read_text(encoding="utf-8").strip()
-        stale_msg = (
-            f"WARNING: Coverage addon is outdated (v{addon_version} "
-            f"deployed, v{__version__} available). "
-            f"Run `gd-tools init` to update."
-        )
-
-        # FR4.1: Compare versions using packaging.version.parse().
-        try:
-            addon_parsed = parse_version(addon_version)
-            package_parsed = parse_version(__version__)
-        except (TypeError, ValueError):
-            # FR4.2: Unparseable version = treated as stale.
-            click.echo(stale_msg, err=True)
-            return
-
-        # FR2.4: Stale (addon < package)
-        if addon_parsed < package_parsed:
-            click.echo(stale_msg, err=True)
-        # FR2.5: Match = no warning
-        # FR2.6: Newer addon (downgrade) = no warning
+        for addon_dir, label in (
+            (COVERAGE_ADDON_DIR, "Coverage"),
+            (NATIVE_ADDON_DIR, "Native test"),
+        ):
+            _warn_if_addon_stale(project_root, addon_dir, label)
     except Exception:
         # FR2.8: Fail silently on any unexpected error.
         pass
