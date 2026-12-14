@@ -29,3 +29,11 @@ Reused from [phase-3.md](file:///C:/Users/Ansyar/.t3/worktrees/gd-tools/t3-2bf35
 ## Summary
 
 All configured Verification Strategy layers (`static`, `unit`, `integration`, `e2e_smoke`), package build (`python -m build`), and boolop/ternary E2E collector suites pass cleanly on the final code tree (`9b400b49`). Three pre-existing test manifests in `tests/e2e/test_native_runtime.py` still specify `"protocol_version": 3` against `NATIVE_PROTOCOL_VERSION = 4` and were logged as out-of-scope roadmap item `RM-24`.
+
+## Post-Review Fix Verification (`phase-R1.md`)
+
+After Round 1 finding `F1` was fixed (`omissions.py`, `playtest.py`, `tests/unit/test_coverage_playtest.py`), all affected layers were re-run and passed:
+- `ruff check src/ tests/` -> exit 0
+- `black --check src/ tests/` -> exit 0 (202 files unchanged)
+- `$env:CI="true"; pytest tests/unit -q` -> exit 0 (1881 passed, 3 skipped, 94.97% line coverage)
+- `$env:CI="true"; pytest tests/integration/test_coverage_playtest_cli.py -q --no-cov` -> exit 0 (5 passed in 28.48s)
