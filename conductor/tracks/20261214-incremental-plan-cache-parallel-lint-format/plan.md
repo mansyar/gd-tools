@@ -53,9 +53,10 @@
 - **Covers:** FR-4, NFR-3, AC-4
 - **Touches:** `src/gd_tools/config.py`, `docs/gd-tools.schema.json`, `src/gd_tools/clean.py`, `src/gd_tools/commands/clean.py`, `tests/unit/test_clean.py`, `tests/unit/test_cli_clean.py`, `tests/unit/test_schema.py`, `tests/performance/**`, `docs/**`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest`
-- **Status:** pending
+- **Status:** verified (with documented e2e override — 5 pre-existing Godot 4.7.2 failures in untouched modules)
+- **Note:** Full suite exits 1 solely on 5 pre-existing Godot e2e failures; unit+integration 2076 passed / 3 skipped; coverage 95.62% ≥ 80%.
 
-- [ ] **P4.T1: Add optional `jobs` and `cache` fields to `LintConfig` & `FormatConfig` in `config.py` and regenerate `docs/gd-tools.schema.json`** — covers: FR-4
-- [ ] **P4.T2: Include `.gd-tools/cache` in `clean.py` / `commands/clean.py` `--cache` and `--all` cleanup targets** — covers: FR-4
-- [ ] **P4.T3: Add warm-cache benchmark/performance tests and update unit tests for `clean` and `config` schema** — covers: AC-4
-- [ ] **P4.T4: Synchronize CLI/user docs covering `--jobs`, `--no-cache`, incremental plan cache, and `clean --cache`** — covers: FR-1, FR-2, FR-3, FR-4
+- [x] **P4.T1: Add optional `jobs` and `cache` fields to `LintConfig` & `FormatConfig` in `config.py` and regenerate `docs/gd-tools.schema.json`** — covers: FR-4
+- [x] **P4.T2: Include `.gd-tools/cache` in `clean.py` / `commands/clean.py` `--cache` and `--all` cleanup targets** — covers: FR-4
+- [x] **P4.T3: Add warm-cache benchmark/performance tests and update unit tests for `clean` and `config` schema** — covers: AC-4
+- [x] **P4.T4: Synchronize CLI/user docs covering `--jobs`, `--no-cache`, incremental plan cache, and `clean --cache`** — covers: FR-1, FR-2, FR-3, FR-4
