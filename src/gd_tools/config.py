@@ -121,11 +121,19 @@ class LintConfig(BaseModel):
 
     Attributes:
         exclude: List of directories excluded from linting.
+        jobs: Number of parallel lint workers (at least 1), or None to
+            let the linter choose its default. The ``--jobs`` CLI flag
+            takes precedence when supplied.
+        cache: Whether lint results may be read from and written to the
+            per-file cache. The ``--no-cache`` CLI flag overrides it at
+            runtime.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     exclude: list[str] = Field(default_factory=lambda: DEFAULT_EXCLUDES.copy())
+    jobs: int | None = Field(default=None, ge=1)
+    cache: bool = True
 
 
 class FormatConfig(BaseModel):
@@ -134,12 +142,20 @@ class FormatConfig(BaseModel):
     Attributes:
         exclude: List of directories excluded from formatting.
         max_line_length: Maximum line length for formatted output.
+        jobs: Number of parallel format workers (at least 1), or None
+            to let the formatter choose its default. The ``--jobs`` CLI
+            flag takes precedence when supplied.
+        cache: Whether format results may be read from and written to
+            the per-file cache. The ``--no-cache`` CLI flag overrides it
+            at runtime.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     exclude: list[str] = Field(default_factory=lambda: DEFAULT_EXCLUDES.copy())
     max_line_length: int = 100
+    jobs: int | None = Field(default=None, ge=1)
+    cache: bool = True
 
 
 class CoverageConfig(BaseModel):
