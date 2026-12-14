@@ -34,18 +34,21 @@
 - **Covers:** FR-3, FR-4, FR-5, FR-6, NFR-2, NFR-3, NFR-4, AC-3, AC-4, AC-5, AC-6
 - **Touches:** `src/gd_tools/addons/gd-tools-editor/dock.gd`, `src/gd_tools/addons/gd-tools-editor/plugin.gd`, `src/gd_tools/addons/gd-tools-editor/plugin.cfg`, `src/gd_tools/addons/gd-tools-editor/coverage_overlay.gd`, `tests/**`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest -m "unit or integration"`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** fe73c46e
+- **Evidence:** `conductor/tracks/20261214-editor-plugin-heatmap-capture-polish/verification/phase-2.md`
 
-- [ ] **P2.T1: Replace detached `OS.create_process()` with non-blocking pipe capture and Stop/cleanup lifecycle** — covers: FR-3
-  - [ ] **P2.T1.1: Spawn CLI via `OS.execute_with_pipe()` and drain stdio/stderr cleanly in `_process()` without blocking**
-  - [ ] **P2.T1.2: Add Stop button in `dock.gd` and kill active child processes in `plugin.gd:_exit_tree()`**
-- [ ] **P2.T2: Add stale-artifact protection and rich error/exit-code/preflight surfacing** — covers: FR-4
-  - [ ] **P2.T2.1: Track run launch snapshot/timestamp so early failures never display prior `artifacts.json` or `coverage.json`**
-  - [ ] **P2.T2.2: Render non-zero `exit_code`, `status == "error"`, `preflight` diagnostics, `omitted` warnings, and skipped counts**
-- [ ] **P2.T3: Implement `EditorSettings` + `.venv`/`PATH` CLI executable resolution** — covers: FR-5
-- [ ] **P2.T4: Polish dock UI, BBCode escaping, `resource_saved` stale refresh/banner, and `plugin.cfg` version bump** — covers: FR-6
-  - [ ] **P2.T4.1: Escape BBCode on dynamic text, enable `selection_enabled`, wrap layout in `MarginContainer` + `PRESET_FULL_RECT`, and show captured log output**
-  - [ ] **P2.T4.2: Wire `EditorPlugin.resource_saved` to `coverage_overlay.gd`, surface visible stale indicator in dock/overlay, and update `plugin.cfg` to `0.10.0`**
+- [x] **P2.T1: Replace detached `OS.create_process()` with non-blocking pipe capture and Stop/cleanup lifecycle** — covers: FR-3
+  - [x] **P2.T1.1: Spawn CLI via `OS.execute_with_pipe()` and drain stdio/stderr cleanly in `_process()` without blocking**
+  - [x] **P2.T1.2: Add Stop button in `dock.gd` and kill active child processes in `plugin.gd:_exit_tree()`**
+- [x] **P2.T2: Add stale-artifact protection and rich error/exit-code/preflight surfacing** — covers: FR-4
+  - [x] **P2.T2.1: Track run launch snapshot/timestamp so early failures never display prior `artifacts.json` or `coverage.json`**
+  - [x] **P2.T2.2: Render non-zero `exit_code`, `status == "error"`, `preflight` diagnostics, `omitted` warnings, and skipped counts**
+- [x] **P2.T3: Implement `EditorSettings` + `.venv`/`PATH` CLI executable resolution** — covers: FR-5
+- [x] **P2.T4: Polish dock UI, BBCode escaping, `resource_saved` stale refresh/banner, and `plugin.cfg` version bump** — covers: FR-6
+  - [x] **P2.T4.1: Escape BBCode on dynamic text, enable `selection_enabled`, wrap layout in `MarginContainer` + `PRESET_FULL_RECT`, and show captured log output**
+  - [x] **P2.T4.2: Wire `EditorPlugin.resource_saved` to `coverage_overlay.gd`, surface visible stale indicator in dock/overlay, and update `plugin.cfg` to `0.10.0`**
 
 ## Phase 3: Headless E2E Plugin Verification & Docs Sync
 
