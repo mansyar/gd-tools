@@ -16,7 +16,6 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-5 | Fix editor plugin coverage heatmap, output capture, and dock polish | bug | high | RM-3 | 20261214-editor-plugin-heatmap-capture-polish | user |
 | RM-7 | Prepare v1.0.0 release readiness, CI hardening, and docs truth pass | chore | high | RM-1, RM-2, RM-3, RM-6 | — | user |
 
 ## Next
