@@ -2,13 +2,13 @@
   "id": "20261214-editor-plugin-heatmap-capture-polish",
   "title": "Fix editor plugin coverage heatmap, output capture, and dock polish",
   "type": "bug",
-  "status": "new",
+  "status": "in_progress",
   "priority": "high",
   "depends_on": [
     "20261214-coverage-accuracy-report-fixes"
   ],
   "created_at": "2026-12-14T05:38:36Z",
-  "updated_at": "2026-12-14T05:38:36Z",
+  "updated_at": "2026-12-14T05:44:26Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "fix/20261214-editor-plugin-heatmap-capture-polish",
