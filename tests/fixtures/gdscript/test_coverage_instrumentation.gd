@@ -127,6 +127,25 @@ func test_extract_indent_mixed():
 	assert_eq(result, "\t  ", "should return mixed tabs and spaces")
 
 
+# === Static hit entrypoint tests ===
+
+
+func test_static_hit_records_into_instance_storage():
+	# Instrumented `static func` bodies cannot reach the _GDTCoverage
+	# autoload singleton; they call GdToolsCoverage.hit instead. The
+	# static entrypoint must record into the same storage the
+	# _GDTCoverage instance reads via get_hits().
+	var coverage_script = load("res://addons/gd-tools-coverage/coverage.gd")
+	_GDTCoverage.set_active(true)
+	coverage_script.hit(9, 1)
+	coverage_script.hit(9, 1)
+	assert_eq(
+		int(_GDTCoverage.get_hits()[9][1]), 2, "static hits share instance storage"
+	)
+	_GDTCoverage.reset()
+	_GDTCoverage.set_active(false)
+
+
 # === _inject_trackers() tests ===
 
 
@@ -135,7 +154,7 @@ func test_inject_trackers_single_line():
 	var lines = [{"line": 2, "id": 0}]
 	var result = _GDTCoverage._inject_trackers(source, 0, lines)
 	var result_lines = result.split("\n")
-	assert_eq(result_lines[1], "_GDTCoverage.hit(0, 0)", "tracker call should be before line 2")
+	assert_eq(result_lines[1], "GdToolsCoverage.hit(0, 0)", "tracker call should be before line 2")
 	assert_eq(result_lines[2], "line2", "original line 2 should be preserved")
 
 
@@ -146,9 +165,9 @@ func test_inject_trackers_multiple_lines_bottom_to_top():
 	var result_lines = result.split("\n")
 	# Line 4 tracker should be inserted first (bottom-to-top), then line 2
 	# After both insertions: line1, tracker0, line2, line3, tracker1, line4
-	assert_eq(result_lines[1], "_GDTCoverage.hit(0, 0)", "tracker for line 2 at index 1")
+	assert_eq(result_lines[1], "GdToolsCoverage.hit(0, 0)", "tracker for line 2 at index 1")
 	assert_eq(result_lines[2], "line2", "original line 2 preserved")
-	assert_eq(result_lines[4], "_GDTCoverage.hit(0, 1)", "tracker for line 4 at index 4")
+	assert_eq(result_lines[4], "GdToolsCoverage.hit(0, 1)", "tracker for line 4 at index 4")
 	assert_eq(result_lines[5], "line4", "original line 4 preserved")
 
 
@@ -157,7 +176,7 @@ func test_inject_trackers_indentation_matching():
 	var lines = [{"line": 3, "id": 0}]
 	var result = _GDTCoverage._inject_trackers(source, 0, lines)
 	var result_lines = result.split("\n")
-	assert_eq(result_lines[2], "    _GDTCoverage.hit(0, 0)", "tracker should match indentation")
+	assert_eq(result_lines[2], "    GdToolsCoverage.hit(0, 0)", "tracker should match indentation")
 	assert_eq(result_lines[3], "    return x", "original line preserved with indent")
 
 
@@ -171,8 +190,8 @@ func test_inject_trackers_duplicate_line_numbers():
 	var source = "line1\nline2\nline3\n"
 	var lines = [{"line": 2, "id": 0}, {"line": 2, "id": 1}]
 	var result = _GDTCoverage._inject_trackers(source, 0, lines)
-	assert_true("_GDTCoverage.hit(0, 0)" in result, "should contain tracker for id 0")
-	assert_true("_GDTCoverage.hit(0, 1)" in result, "should contain tracker for id 1")
+	assert_true("GdToolsCoverage.hit(0, 0)" in result, "should contain tracker for id 0")
+	assert_true("GdToolsCoverage.hit(0, 1)" in result, "should contain tracker for id 1")
 
 
 func test_inject_trackers_very_long_file():
@@ -195,15 +214,15 @@ func test_inject_trackers_very_long_file():
 	assert_eq(result_lines.size(), 1004, "should have 1004 lines after 3 injections")
 
 	# Tracker for line 1 at index 0
-	assert_eq(result_lines[0], "_GDTCoverage.hit(0, 0)", "tracker before line 1")
+	assert_eq(result_lines[0], "GdToolsCoverage.hit(0, 0)", "tracker before line 1")
 	assert_eq(result_lines[1], "var v0 = 0", "original line 1 preserved")
 
 	# Tracker for line 500 at index 500 (shifted by 1 from line 1 injection)
-	assert_eq(result_lines[500], "_GDTCoverage.hit(0, 1)", "tracker before line 500")
+	assert_eq(result_lines[500], "GdToolsCoverage.hit(0, 1)", "tracker before line 500")
 	assert_eq(result_lines[501], "var v499 = 499", "original line 500 preserved")
 
 	# Tracker for line 1000 at index 1001 (shifted by 2 from line 1 and 500 injections)
-	assert_eq(result_lines[1001], "_GDTCoverage.hit(0, 2)", "tracker before line 1000")
+	assert_eq(result_lines[1001], "GdToolsCoverage.hit(0, 2)", "tracker before line 1000")
 	assert_eq(result_lines[1002], "var v999 = 999", "original line 1000 preserved")
 
 
@@ -219,7 +238,7 @@ func test_inject_trackers_match_case_literal_pattern():
 	assert_eq(result_lines[1], "\tmatch state:", "match line directly before pattern")
 	assert_eq(result_lines[2], "\t\t0:", "pattern line should be unchanged")
 	assert_eq(
-		result_lines[3], "\t\t\t_GDTCoverage.hit(0, 0)", "tracker after pattern with body indent"
+		result_lines[3], "\t\t\tGdToolsCoverage.hit(0, 0)", "tracker after pattern with body indent"
 	)
 	assert_eq(result_lines[4], '\t\t\tprint("zero")', "body line should be preserved")
 
@@ -231,7 +250,7 @@ func test_inject_trackers_match_case_wildcard_pattern():
 	var result_lines = result.split("\n")
 	assert_eq(result_lines[2], "\t\t_:", "wildcard pattern unchanged")
 	assert_eq(
-		result_lines[3], "\t\t\t_GDTCoverage.hit(0, 0)", "tracker after wildcard with body indent"
+		result_lines[3], "\t\t\tGdToolsCoverage.hit(0, 0)", "tracker after wildcard with body indent"
 	)
 
 
@@ -243,7 +262,7 @@ func test_inject_trackers_match_case_var_binding():
 	assert_eq(result_lines[2], "\t\tvar x:", "var binding pattern unchanged")
 	assert_eq(
 		result_lines[3],
-		"\t\t\t_GDTCoverage.hit(0, 0)",
+		"\t\t\tGdToolsCoverage.hit(0, 0)",
 		"tracker after var binding with body indent"
 	)
 
@@ -256,7 +275,7 @@ func test_inject_trackers_match_case_array_pattern():
 	assert_eq(result_lines[2], "\t\t[0, 1]:", "array pattern unchanged")
 	assert_eq(
 		result_lines[3],
-		"\t\t\t_GDTCoverage.hit(0, 0)",
+		"\t\t\tGdToolsCoverage.hit(0, 0)",
 		"tracker after array pattern with body indent"
 	)
 
@@ -269,7 +288,7 @@ func test_inject_trackers_match_case_dict_pattern():
 	assert_eq(result_lines[2], '\t\t{"key": 1}:', "dict pattern unchanged")
 	assert_eq(
 		result_lines[3],
-		"\t\t\t_GDTCoverage.hit(0, 0)",
+		"\t\t\tGdToolsCoverage.hit(0, 0)",
 		"tracker after dict pattern with body indent"
 	)
 
@@ -282,7 +301,7 @@ func test_inject_trackers_match_case_multiple_patterns():
 	assert_eq(result_lines[2], "\t\t0, 1, 2:", "multiple pattern unchanged")
 	assert_eq(
 		result_lines[3],
-		"\t\t\t_GDTCoverage.hit(0, 0)",
+		"\t\t\tGdToolsCoverage.hit(0, 0)",
 		"tracker after multiple pattern with body indent"
 	)
 
@@ -295,7 +314,7 @@ func test_inject_trackers_match_case_guarded_pattern():
 	assert_eq(result_lines[2], "\t\t0 when state > 5:", "guarded pattern unchanged")
 	assert_eq(
 		result_lines[3],
-		"\t\t\t_GDTCoverage.hit(0, 0)",
+		"\t\t\tGdToolsCoverage.hit(0, 0)",
 		"tracker after guarded pattern with body indent"
 	)
 
@@ -324,19 +343,19 @@ func test_inject_trackers_match_case_full_statement():
 	assert_eq(result_lines[2], "\t\t0:", "first pattern directly after match (no tracker between)")
 	# Tracker for case 0 after first pattern
 	assert_eq(
-		result_lines[3], "\t\t\t_GDTCoverage.hit(0, 0)", "tracker for case 0 after first pattern"
+		result_lines[3], "\t\t\tGdToolsCoverage.hit(0, 0)", "tracker for case 0 after first pattern"
 	)
 	assert_eq(result_lines[4], '\t\t\tprint("zero")', "body of case 0 preserved")
 	# Second case
 	assert_eq(result_lines[5], "\t\t1:", "second pattern preserved")
 	assert_eq(
-		result_lines[6], "\t\t\t_GDTCoverage.hit(0, 1)", "tracker for case 1 after second pattern"
+		result_lines[6], "\t\t\tGdToolsCoverage.hit(0, 1)", "tracker for case 1 after second pattern"
 	)
 	assert_eq(result_lines[7], '\t\t\tprint("one")', "body of case 1 preserved")
 	# Wildcard case
 	assert_eq(result_lines[8], "\t\t_:", "wildcard pattern preserved")
 	assert_eq(
-		result_lines[9], "\t\t\t_GDTCoverage.hit(0, 2)", "tracker for wildcard case after pattern"
+		result_lines[9], "\t\t\tGdToolsCoverage.hit(0, 2)", "tracker for wildcard case after pattern"
 	)
 
 
@@ -346,7 +365,7 @@ func test_inject_trackers_non_match_case_still_injects_before():
 	var lines = [{"line": 3, "id": 0, "type": "statement"}]
 	var result = _GDTCoverage._inject_trackers(source, 0, lines)
 	var result_lines = result.split("\n")
-	assert_eq(result_lines[2], "\t_GDTCoverage.hit(0, 0)", "tracker should be before line 3")
+	assert_eq(result_lines[2], "\tGdToolsCoverage.hit(0, 0)", "tracker should be before line 3")
 	assert_eq(result_lines[3], "\treturn x", "original line 3 preserved")
 
 
@@ -367,9 +386,9 @@ func test_inject_trackers_mixed_match_and_non_match():
 	var result_lines = result.split("\n")
 	# match_case tracker AFTER pattern, regular tracker BEFORE return
 	assert_eq(result_lines[2], "\t\t0:", "pattern preserved")
-	assert_eq(result_lines[3], "\t\t\t_GDTCoverage.hit(0, 0)", "match_case tracker after pattern")
+	assert_eq(result_lines[3], "\t\t\tGdToolsCoverage.hit(0, 0)", "match_case tracker after pattern")
 	assert_eq(result_lines[4], '\t\t\tprint("zero")', "body preserved")
-	assert_eq(result_lines[5], "\t_GDTCoverage.hit(0, 1)", "regular tracker before return")
+	assert_eq(result_lines[5], "\tGdToolsCoverage.hit(0, 1)", "regular tracker before return")
 	assert_eq(result_lines[6], "\treturn", "return line preserved")
 
 
@@ -388,11 +407,11 @@ func test_inject_trackers_if_false_injects_after_else():
 	# if_true tracker AFTER the if header, inside the if body — before the
 	# header it would record a hit even when the branch never runs.
 	assert_eq(result_lines[1], "\tif x > 0:", "if line preserved")
-	assert_eq(result_lines[2], "\t\t_GDTCoverage.hit(0, 0)", "if_true tracker after if")
+	assert_eq(result_lines[2], "\t\tGdToolsCoverage.hit(0, 0)", "if_true tracker after if")
 	assert_eq(result_lines[3], "\t\treturn 1", "if body preserved")
 	# if_false tracker AFTER the else: line (inside else body)
 	assert_eq(result_lines[4], "\telse:", "else line preserved")
-	assert_eq(result_lines[5], "\t\t_GDTCoverage.hit(0, 1)", "if_false tracker after else")
+	assert_eq(result_lines[5], "\t\tGdToolsCoverage.hit(0, 1)", "if_false tracker after else")
 	assert_eq(result_lines[6], "\t\treturn 0", "else body preserved")
 
 
@@ -417,15 +436,15 @@ func test_inject_trackers_elif_true_injects_after_elif():
 	var result_lines = result.split("\n")
 	# if_true tracker AFTER the if header, inside the if body
 	assert_eq(result_lines[1], "\tif x > 10:", "if line preserved")
-	assert_eq(result_lines[2], "\t\t_GDTCoverage.hit(0, 0)", "if_true tracker after if")
+	assert_eq(result_lines[2], "\t\tGdToolsCoverage.hit(0, 0)", "if_true tracker after if")
 	assert_eq(result_lines[3], "\t\treturn 1", "if body preserved")
 	# elif_true tracker AFTER the elif: line (inside elif body)
 	assert_eq(result_lines[4], "\telif x > 5:", "elif line preserved")
-	assert_eq(result_lines[5], "\t\t_GDTCoverage.hit(0, 1)", "elif_true tracker after elif")
+	assert_eq(result_lines[5], "\t\tGdToolsCoverage.hit(0, 1)", "elif_true tracker after elif")
 	assert_eq(result_lines[6], "\t\treturn 2", "elif body preserved")
 	# if_false tracker AFTER the else: line (inside else body)
 	assert_eq(result_lines[7], "\telse:", "else line preserved")
-	assert_eq(result_lines[8], "\t\t_GDTCoverage.hit(0, 2)", "if_false tracker after else")
+	assert_eq(result_lines[8], "\t\tGdToolsCoverage.hit(0, 2)", "if_false tracker after else")
 	assert_eq(result_lines[9], "\t\treturn 0", "else body preserved")
 
 
@@ -445,7 +464,7 @@ func test_inject_trackers_loop_body_injects_after_for_header():
 	var result = _GDTCoverage._inject_trackers(source, 0, lines)
 	var result_lines = result.split("\n")
 	assert_eq(result_lines[1], "\tfor i in range(3):", "for line preserved")
-	assert_eq(result_lines[2], "\t\t_GDTCoverage.hit(0, 0)", "loop_body tracker after for")
+	assert_eq(result_lines[2], "\t\tGdToolsCoverage.hit(0, 0)", "loop_body tracker after for")
 	assert_eq(result_lines[3], "\t\tprint(i)", "loop body preserved")
 
 
@@ -466,7 +485,7 @@ func test_inject_trackers_if_true_injects_after_multiline_header():
 	var result_lines = result.split("\n")
 	assert_eq(result_lines[1], "\tif (a and", "multiline if first line preserved")
 	assert_eq(result_lines[2], "\t\tb):", "multiline if terminator preserved")
-	assert_eq(result_lines[3], "\t\t_GDTCoverage.hit(0, 0)", "if_true tracker after header terminator")
+	assert_eq(result_lines[3], "\t\tGdToolsCoverage.hit(0, 0)", "if_true tracker after header terminator")
 	assert_eq(result_lines[4], "\t\treturn 1", "if body preserved")
 
 
@@ -483,7 +502,7 @@ func test_instrument_file_valid_path():
 	}
 	var result = _GDTCoverage._instrument_file(file_entry)
 	assert_true(result, "should return true for valid script")
-	assert_true("_GDTCoverage.hit(0, 0)" in calc.source_code, "source should contain tracker call")
+	assert_true("GdToolsCoverage.hit(0, 0)" in calc.source_code, "source should contain tracker call")
 
 
 func test_instrument_file_invalid_path():
@@ -527,7 +546,7 @@ func test_instrument_file_succeeds_with_active_instances():
 	var result = _GDTCoverage._instrument_file(file_entry)
 	assert_true(result, "should return true even when script has active instances")
 	assert_true(
-		"_GDTCoverage.hit" in calc.source_code,
+		"GdToolsCoverage.hit" in calc.source_code,
 		"source should contain tracker calls after instrumentation"
 	)
 
@@ -548,7 +567,7 @@ func test_instrument_file_source_instrumented_with_instances():
 		"source should be instrumented, not original"
 	)
 	assert_true(
-		"_GDTCoverage.hit" in calc.source_code,
+		"GdToolsCoverage.hit" in calc.source_code,
 		"instrumented source should contain tracker calls"
 	)
 

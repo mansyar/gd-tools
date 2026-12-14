@@ -31,6 +31,14 @@ NATIVE_ADDON = (
     / "addons"
     / "gd-tools-test"
 )
+COVERAGE_CORE = (
+    Path(__file__).parent.parent.parent
+    / "src"
+    / "gd_tools"
+    / "addons"
+    / "gd-tools-coverage"
+    / "coverage_core.gd"
+)
 
 _PASS_SUITE = """\
 extends GdToolsTest
@@ -102,6 +110,13 @@ def _prepare_project(
     shutil.rmtree(project / "test", ignore_errors=True)
     shutil.copytree(
         NATIVE_ADDON, project / "addons" / "gd-tools-test", dirs_exist_ok=True
+    )
+    (project / "addons" / "gd-tools-coverage").mkdir(
+        parents=True, exist_ok=True
+    )
+    shutil.copy2(
+        COVERAGE_CORE,
+        project / "addons" / "gd-tools-coverage" / "coverage_core.gd",
     )
     for rel, body in files.items():
         target = project / rel
