@@ -230,3 +230,20 @@ gaps with no behavior change needed.
   "notes": "F1 pinned checkout-first CLI resolution with a competing console script and covered the installed fallback; F2 added the untested after_each timeout path; F3 captured the after_each error-trap result and classified its script errors as the test's own error (negative proof: test failed with 'passed' == 'error' on the pre-fix runner). Full suite green with 0 failures and 0 deselections."
 }
 ```
+
+## Primary verification
+
+Re-ran the phase verification command on this tree after the executor's run, at `82bdeae4` (working tree clean), before marking the phase complete.
+
+| Layer | Command | Exit | Result |
+| --- | --- | --- | --- |
+| Static lint | `ruff check src/ tests/` | 0 | All checks passed |
+| Static format | `black --check src/ tests/` | 0 | 210 files would be left unchanged |
+| Unit + integration + E2E | `$env:CI="true"; python -m pytest` | 0 | `2351 passed, 10 skipped in 1008.78s (0:16:48)` |
+| Coverage gate | included in the pytest run | 0 | `TOTAL 6405 233 2032 130 96%`, `Total coverage: 95.53%` (gate 80% line / 70% branch) |
+
+Scoped checks run first, all green: `tests/unit/test_native_cli_harness.py --no-cov` -> `2 passed in 0.64s`; the whole `tests/e2e/test_native_integration.py` file -> `19 passed in 105.66s`.
+
+Logs: `.conductor/evidence/phaseR1-primary-summary.txt`, `.conductor/evidence/phaseR1-primary-pytest.log`, `.conductor/evidence/phaseR1-primary-ruff.log`, `.conductor/evidence/phaseR1-primary-black.log` (runtime evidence, not committed).
+
+Non-conductor diff since the phase base `ef57102b`: 3 files, 164 insertions, 12 deletions — inside the phase `Touches`, with the runner change limited to capturing the `after_each` error-trap result and folding its script errors into that test's status and message.
