@@ -6,6 +6,7 @@ from pathlib import Path
 
 import click
 
+from ..addon_check import check_coverage_addon_gate
 from ..config import ConfigError, load_config
 from ..coverage.orchestrator import (
     diff_coverage,
@@ -345,6 +346,12 @@ def run(scene, timeout, min_percent, min_branch_percent, report_format):
         ctx = click.get_current_context()
         ctx.exit(2)
 
+    refusal = check_coverage_addon_gate()
+    if refusal is not None:
+        click.echo(refusal, err=True)
+        ctx = click.get_current_context()
+        ctx.exit(2)
+
     fmt = report_format if report_format is not None else config.coverage.format
     try:
         result = run_playtest_coverage(
@@ -367,7 +374,7 @@ def run(scene, timeout, min_percent, min_branch_percent, report_format):
             click.echo(annotations, nl=False)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
-        ctx.exit(1)
+        ctx.exit(e.exit_code)
     except CoveragePlaytestError as e:
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()

@@ -1,6 +1,6 @@
 # Conductor Roadmap
 
-<!-- next-rm-id: 24 -->
+<!-- next-rm-id: 25 -->
 
 > Planned and future work. The roadmap stores **intent** — ordering, priority,
 > and dependencies — not live state. `conductor-status` joins every entry whose
@@ -16,7 +16,6 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-4 | Unify GDScript coverage collectors and fix playtest/addon parity | refactor | high | RM-3 | — | user |
 | RM-5 | Fix editor plugin coverage heatmap, output capture, and dock polish | bug | high | RM-3 | — | user |
 | RM-7 | Prepare v1.0.0 release readiness, CI hardening, and docs truth pass | chore | high | RM-1, RM-2, RM-3, RM-6 | — | user |
 
@@ -35,6 +34,7 @@
 | RM-15 | Publish reusable cached GitHub Action (setup-gd-tools) | feature | medium | RM-7 | — | user |
 | RM-20 | Isolate tests/integration/test_coverage_playtest_cli.py from TERM=dumb Rich width clamping | bug | medium | 20261214-prune-unnecessary-unit-tests | — | implement:20261214-prune-unnecessary-unit-tests |
 | RM-22 | Add agent onboarding scaffolding (AGENTS.md snippet and bundled gd-tools skill) in gd-tools init | feature | medium | RM-21 | — | user |
+| RM-24 | Update stale protocol_version 3 manifests in tests/e2e/test_native_runtime.py to protocol_version 4 | bug | medium | — | — | implement:20261214-unify-coverage-collectors-playtest |
 
 ## Later
 

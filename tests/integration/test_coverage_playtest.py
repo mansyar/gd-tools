@@ -108,6 +108,27 @@ SUBJECT_SOURCE = (
             "\t]:",
             "\t\ttotal = total + x",
             "\treturn total",
+            "",
+            "",
+            "static func static_work() -> int:",
+            "\tvar value: int = 3",
+            "\tif value > 0:",
+            "\t\tvalue = value + 1",
+            "\treturn value",
+            "",
+            "",
+            "func inferred_ternary(flag: bool = true) -> int:",
+            "\tvar value := 10 if flag else 20",
+            "\treturn value",
+            "",
+            "",
+            "func blank_line_body() -> int:",
+            "",
+            "\tvar value: int = 5",
+            "\tif value > 0:",
+            "",
+            "\t\tvalue = value + 2",
+            "\treturn value",
         ]
     )
     + "\n"
@@ -221,6 +242,30 @@ def _plan_with_lines(lines: list[dict]) -> dict:
             }
         ],
     }
+
+
+def _subject_line(text: str) -> int:
+    """Return the 1-based line number of the first subject line with ``text``."""
+    for number, line in enumerate(SUBJECT_SOURCE.splitlines(), start=1):
+        if text in line:
+            return number
+    raise AssertionError(f"{text!r} not found in SUBJECT_SOURCE")
+
+
+def _subject_line_after(anchor_line: int, text: str) -> int:
+    """Return the first line at/after ``anchor_line`` containing ``text``."""
+    lines = SUBJECT_SOURCE.splitlines()
+    for number in range(anchor_line, len(lines) + 1):
+        if text in lines[number - 1]:
+            return number
+    raise AssertionError(f"{text!r} not found at/after line {anchor_line}")
+
+
+def _operand_span(line_number: int, needle: str) -> list[int]:
+    """Return the single-line 1-based ``operand_span`` for ``needle``."""
+    line_text = SUBJECT_SOURCE.splitlines()[line_number - 1]
+    start = line_text.index(needle) + 1
+    return [line_number, start, line_number, start + len(needle)]
 
 
 @pytest.fixture(scope="module")
@@ -496,3 +541,149 @@ def test_playtest_unentered_branches_record_no_hits(
     hits = data["files"][0]["hits"]
     for point_id, expected_hits in expected.items():
         assert hits.get(str(point_id), 0) == expected_hits
+
+
+def test_playtest_static_func_is_instrumented(
+    godot_bin, imported_playtest_base, tmp_path
+):
+    """A ``static func`` body instruments and records hits (FR-2).
+
+    Regression: ``static func`` headers were once at risk of being
+    treated as uninstrumentable, silently omitting the file. The driver
+    calls the static method through an instance; every tracked point
+    must record and the file must not appear in ``omitted``.
+    """
+    func_line = _subject_line("static func static_work")
+    points = [
+        _statement_point(
+            _subject_line_after(func_line, "var value: int = 3"), 0
+        ),
+        _branch_point(
+            _subject_line_after(func_line, "if value > 0:"), 1, "if_true"
+        ),
+        _statement_point(
+            _subject_line_after(func_line, "value = value + 1"), 2
+        ),
+        _statement_point(_subject_line_after(func_line, "return value"), 3),
+    ]
+    project = _prepare_playtest_project(imported_playtest_base, tmp_path)
+    result, output_path = _run_playtest(
+        tmp_path,
+        project,
+        godot_bin,
+        _plan_with_lines(points),
+        {
+            "GD_TOOLS_COVERAGE_PLAYTEST": "1",
+            "GD_TOOLS_PLAYTEST_SUBJECT_METHOD": "static_work",
+        },
+        driver_mode="notify_exit",
+    )
+    assert result.returncode == 0, result.stderr
+    assert "EXIT_FLUSH_OK" in result.stdout
+    assert "SCRIPT ERROR" not in result.stderr
+
+    data = json.loads(output_path.read_text(encoding="utf-8"))
+    assert not data.get("omitted"), data.get("omitted")
+    hits = data["files"][0]["hits"]
+    for point_id in range(4):
+        assert hits.get(str(point_id), 0) == 1
+
+
+def test_playtest_warning_ignores_on_inferred_ternary(
+    godot_bin, imported_playtest_base, tmp_path
+):
+    """``:=`` with wrapped ternary operands needs the plan annotation (FR-2).
+
+    Wrapping the ternary arms makes the initializer statically
+    ``Variant``; without the plan's same-line
+    ``@warning_ignore("inference_on_variant")`` the instrumented file
+    fails to reload (INFERENCE_ON_VARIANT is an error by default) and
+    the playtest silently loses the file. With it, the true arm records
+    and no omission is reported.
+    """
+    func_line = _subject_line("func inferred_ternary")
+    var_line = _subject_line_after(func_line, "var value := 10 if flag else 20")
+    true_point = _branch_point(var_line, 1, "ternary_true")
+    true_point["operand_span"] = _operand_span(var_line, "10")
+    false_point = _branch_point(var_line, 2, "ternary_false")
+    false_point["operand_span"] = _operand_span(var_line, "20")
+    points = [
+        _statement_point(var_line, 0),
+        true_point,
+        false_point,
+        _statement_point(_subject_line_after(func_line, "return value"), 3),
+    ]
+    plan = _plan_with_lines(points)
+    plan["files"][0]["warning_ignores"] = [
+        {"line": var_line, "warning": "inference_on_variant"}
+    ]
+
+    project = _prepare_playtest_project(imported_playtest_base, tmp_path)
+    result, output_path = _run_playtest(
+        tmp_path,
+        project,
+        godot_bin,
+        plan,
+        {
+            "GD_TOOLS_COVERAGE_PLAYTEST": "1",
+            "GD_TOOLS_PLAYTEST_SUBJECT_METHOD": "inferred_ternary",
+        },
+        driver_mode="notify_exit",
+    )
+    assert result.returncode == 0, result.stderr
+    assert "EXIT_FLUSH_OK" in result.stdout
+    assert "SCRIPT ERROR" not in result.stderr
+
+    data = json.loads(output_path.read_text(encoding="utf-8"))
+    assert not data.get("omitted"), data.get("omitted")
+    hits = data["files"][0]["hits"]
+    assert hits.get("0", 0) == 1  # var statement
+    assert hits.get("1", 0) == 1  # ternary_true arm (default flag)
+    assert hits.get("2", 0) == 0  # ternary_false arm
+    assert hits.get("3", 0) == 1  # return statement
+
+
+def test_playtest_blank_line_body_indent(
+    godot_bin, imported_playtest_base, tmp_path
+):
+    """Blank lines after a header must not corrupt tracker indent (FR-2).
+
+    Body-indent detection skips blank lines when choosing the tracker
+    indentation; a blank line between the ``func``/``if`` header and its
+    first statement used to risk mis-indented trackers that break the
+    instrumented reload.
+    """
+    func_line = _subject_line("func blank_line_body")
+    points = [
+        _statement_point(
+            _subject_line_after(func_line, "var value: int = 5"), 0
+        ),
+        _branch_point(
+            _subject_line_after(func_line, "if value > 0:"), 1, "if_true"
+        ),
+        _statement_point(
+            _subject_line_after(func_line, "value = value + 2"), 2
+        ),
+        _statement_point(_subject_line_after(func_line, "return value"), 3),
+    ]
+    project = _prepare_playtest_project(imported_playtest_base, tmp_path)
+    result, output_path = _run_playtest(
+        tmp_path,
+        project,
+        godot_bin,
+        _plan_with_lines(points),
+        {
+            "GD_TOOLS_COVERAGE_PLAYTEST": "1",
+            "GD_TOOLS_PLAYTEST_SUBJECT_METHOD": "blank_line_body",
+        },
+        driver_mode="notify_exit",
+    )
+    assert result.returncode == 0, result.stderr
+    assert "EXIT_FLUSH_OK" in result.stdout
+    assert "SCRIPT ERROR" not in result.stderr
+
+    data = json.loads(output_path.read_text(encoding="utf-8"))
+    assert not data.get("omitted"), data.get("omitted")
+    hits = data["files"][0]["hits"]
+    for point_id in range(4):
+        assert hits.get(str(point_id), 0) == 1

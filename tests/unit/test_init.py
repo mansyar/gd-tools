@@ -280,6 +280,7 @@ def test_install_coverage_addon_copies_all_files(tmp_path: Path):
 
     target_dir = tmp_path / "addons" / "gd-tools-coverage"
     assert (target_dir / "coverage.gd").exists()
+    assert (target_dir / "coverage_core.gd").exists()
 
 
 def test_install_coverage_addon_overwrites_stale_files(tmp_path: Path):
@@ -290,13 +291,13 @@ def test_install_coverage_addon_overwrites_stale_files(tmp_path: Path):
     """
     target_dir = tmp_path / "addons" / "gd-tools-coverage"
     target_dir.mkdir(parents=True)
-    for gd_file in ["coverage.gd"]:
+    for gd_file in ["coverage.gd", "coverage_core.gd"]:
         (target_dir / gd_file).write_text("old stale content")
 
     install_coverage_addon(tmp_path)
 
     backups_dir = target_dir / ".backups"
-    for gd_file in ["coverage.gd"]:
+    for gd_file in ["coverage.gd", "coverage_core.gd"]:
         content = (target_dir / gd_file).read_text()
         assert content != "old stale content"
         # Backup must exist with the user's modified content
@@ -323,7 +324,7 @@ def test_smart_backup_unchanged_files_no_backups(tmp_path: Path):
     # Capture the bundled content
     bundled_content = {
         gd_file: (target_dir / gd_file).read_bytes()
-        for gd_file in ["coverage.gd"]
+        for gd_file in ["coverage.gd", "coverage_core.gd"]
     }
 
     # Remove any .backups dir from first install (shouldn't exist, but be safe)
@@ -454,6 +455,22 @@ def test_install_coverage_addon_deploys_real_implementation(tmp_path: Path):
     assert "func reset()" in coverage_gd
     assert "func set_active(" in coverage_gd
     assert "func is_active()" in coverage_gd
+    # Unified-core markers: static entrypoints for instrumented
+    # `static func` bodies, backed by static storage, delegating
+    # instrumentation to coverage_core.gd.
+    assert "class_name GdToolsCoverage" in coverage_gd
+    assert "static func hit(" in coverage_gd
+    assert "static var _hits" in coverage_gd
+    assert (
+        'preload("res://addons/gd-tools-coverage/coverage_core.gd")'
+        in coverage_gd
+    )
+    coverage_core_gd = (
+        tmp_path / "addons" / "gd-tools-coverage" / "coverage_core.gd"
+    ).read_text()
+    assert "KNOWN_BRANCH_TYPES" in coverage_core_gd
+    assert "func _inject_trackers(" in coverage_core_gd
+    assert "write_json_atomic" in coverage_core_gd
 
 
 # --- create_config_file ---

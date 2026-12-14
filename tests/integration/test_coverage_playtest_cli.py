@@ -169,7 +169,14 @@ def _run_cli(project: Path, args: list[str]):
     cwd = Path.cwd()
     os.chdir(project)
     try:
-        return runner.invoke(cli, ["coverage", "run", *args])
+        # The fixture deploys the coverage addon without a _version.txt
+        # stamp; suppress the startup addon gate (as the e2e suites do)
+        # so the launch path is exercised end to end.
+        return runner.invoke(
+            cli,
+            ["coverage", "run", *args],
+            env={"GD_TOOLS_NO_UPDATE_CHECK": "1"},
+        )
     finally:
         os.chdir(cwd)
 
@@ -314,3 +321,98 @@ def test_coverage_run_measures_expression_arms(imported_base_project, tmp_path):
     assert by_type["ternary_false"] == 1
     assert by_type["assert_true"] == 1
     assert by_type["assert_false"] == 0
+
+
+# A script the plan generator can parse (it has trackable statements) but
+# Godot cannot compile: the undefined type makes the collector's reload
+# fail, so the runtime records the file in ``omitted`` instead of
+# instrumenting it. The scene never loads this script, so the session
+# itself still runs and quits cleanly.
+UNINSTRUMENTABLE_SOURCE = (
+    "\n".join(
+        [
+            "extends RefCounted",
+            "",
+            "",
+            "func broken() -> int:",
+            "\tvar value: UndefinedCoverageType = 1",
+            "\treturn value",
+        ]
+    )
+    + "\n"
+)
+
+
+def _prepare_project_with_uninstrumentable(imported_base, tmp_path) -> Path:
+    """Fork the base project and add the uninstrumentable script."""
+    project = _prepare_cli_project(imported_base, tmp_path, CLEAN_SCENE_SOURCE)
+    (project / "scripts" / "uninstrumentable.gd").write_text(
+        UNINSTRUMENTABLE_SOURCE, encoding="utf-8", newline="\n"
+    )
+    return project
+
+
+def _flatten(output: str) -> str:
+    """Collapse wrapped rich-console output to single spaces for matching."""
+    return " ".join(output.split())
+
+
+def test_coverage_run_warns_on_uninstrumentable_target(
+    imported_base_project, tmp_path
+):
+    """An uninstrumentable plan target warns partial + instrumented set (FR-4).
+
+    Without a ``--min`` gate the run still exits 0, but the omission is
+    explicit: the partial warning names the target with its cause, and
+    the summary distinguishes the instrumented set's percentage from
+    the whole-plan percentage.
+    """
+    project = _prepare_project_with_uninstrumentable(
+        imported_base_project, tmp_path
+    )
+    result = _run_cli(project, ["--report-format", "text"])
+    assert result.exit_code == 0, result.output
+    flat = _flatten(result.output)
+    assert "Coverage is partial" in flat
+    assert "uninstrumentable.gd" in flat
+    assert "Cause:" in flat
+
+    coverage_dir = project / ".gd-tools" / "coverage"
+    plan = json.loads((coverage_dir / "plan.json").read_text(encoding="utf-8"))
+    coverage = json.loads(
+        (coverage_dir / "coverage.json").read_text(encoding="utf-8")
+    )
+    uninstrumentable = next(
+        f for f in plan["files"] if "uninstrumentable.gd" in f["path"]
+    )
+    omitted_ids = {entry["file_id"] for entry in coverage.get("omitted", [])}
+    assert uninstrumentable["file_id"] in omitted_ids
+
+    plan_count = len(plan["files"])
+    assert plan_count >= 2
+    assert f"{plan_count - 1}/{plan_count} instrumented" in flat
+    assert "whole plan" in flat
+    assert (coverage_dir / "coverage_report.txt").is_file()
+
+
+def test_coverage_run_min_gate_refuses_partial_measurement(
+    imported_base_project, tmp_path
+):
+    """``--min`` over a partial measurement refuses with exit 2 (FR-4).
+
+    The refusal is distinct from the exit-1 percentage threshold: the
+    report is still written so the partial figures stay inspectable,
+    but the gate verdict is not issued over an incomplete measurement.
+    """
+    project = _prepare_project_with_uninstrumentable(
+        imported_base_project, tmp_path
+    )
+    result = _run_cli(project, ["--report-format", "text", "--min", "1"])
+    assert result.exit_code == 2, result.output
+    flat = _flatten(result.output)
+    assert "Coverage measurement is incomplete" in flat
+    assert "uninstrumentable.gd" in flat
+    assert "Cause:" in flat
+
+    coverage_dir = project / ".gd-tools" / "coverage"
+    assert (coverage_dir / "coverage_report.txt").is_file()

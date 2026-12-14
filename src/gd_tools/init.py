@@ -36,6 +36,7 @@ from .verbosity import Verbosity, get_verbosity
 
 COVERAGE_ADDON_FILES = [
     "coverage.gd",
+    "coverage_core.gd",
 ]
 
 #: Files earlier versions deployed that gd-tools no longer ships. They

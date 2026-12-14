@@ -85,6 +85,27 @@ _COLLECTOR = (
     / "gd_tools_native_coverage.gd"
 )
 
+#: The canonical shared instrumentation core both collectors delegate
+#: to. The insertion rules this port mirrors live here now, not in
+#: either collector.
+_CORE_COLLECTOR = (
+    Path(__file__).resolve().parents[2]
+    / "src"
+    / "gd_tools"
+    / "addons"
+    / "gd-tools-coverage"
+    / "coverage_core.gd"
+)
+
+_PLAYTEST_COLLECTOR = (
+    Path(__file__).resolve().parents[2]
+    / "src"
+    / "gd_tools"
+    / "addons"
+    / "gd-tools-coverage"
+    / "coverage.gd"
+)
+
 #: ``name: (source, expected ternary lines, expected statement lines)``.
 #: The expected lines are asserted because "it compiles" is satisfied by a
 #: plan recording zero points -- which is exactly how ternaries in
@@ -759,7 +780,9 @@ def test_injection_port_tracks_the_collector():
     suite keeps passing while no longer testing the real thing -- the exact
     failure mode its own canary exists to prevent.
     """
-    source = _COLLECTOR.read_text(encoding="utf-8")
+    source = _CORE_COLLECTOR.read_text(encoding="utf-8")
+    native_source = _COLLECTOR.read_text(encoding="utf-8")
+    playtest_source = _PLAYTEST_COLLECTOR.read_text(encoding="utf-8")
 
     shift_list = re.search(r"branch_type in \[(.*?)\]", source, re.DOTALL)
     assert shift_list, (
@@ -783,7 +806,7 @@ def test_injection_port_tracks_the_collector():
         "_inject's ordering assumption is now wrong."
     )
 
-    hit_ret = re.search(r"static func hit_ret\(", source)
+    hit_ret = re.search(r"static func hit_ret\(", native_source)
     assert hit_ret, (
         "Collector no longer defines hit_ret; _inject's ternary operand "
         "wrapping has no runtime counterpart to record the hit."
@@ -834,6 +857,44 @@ def test_injection_port_tracks_the_collector():
         "insertion; _inject's skip would diverge (this exact parity "
         "regressed once before)."
     )
+
+    # Both collectors must delegate to the shared core; the port
+    # mirrors the core, so a collector silently re-growing its own
+    # insertion logic would diverge from what this suite compiles.
+    core_preload = 'preload("res://addons/gd-tools-coverage/coverage_core.gd")'
+    assert core_preload in native_source, (
+        "Native collector no longer preloads coverage_core.gd; its "
+        "instrumentation has diverged from the shared core this port "
+        "mirrors."
+    )
+    assert core_preload in playtest_source, (
+        "Playtest collector no longer preloads coverage_core.gd; its "
+        "instrumentation has diverged from the shared core this port "
+        "mirrors."
+    )
+    assert "class_name GdToolsCoverage" in playtest_source, (
+        "Playtest collector lost its GdToolsCoverage class_name; "
+        "instrumented static func bodies cannot reach the _GDTCoverage "
+        "autoload singleton and need the static entrypoints."
+    )
+    assert "static func hit(" in playtest_source, (
+        "Playtest collector no longer defines a static hit entrypoint; "
+        "static func tracking would regress."
+    )
+    assert "static var _hits" in playtest_source, (
+        "Playtest collector's _hits is no longer static storage shared "
+        "with the GdToolsCoverage static entrypoints."
+    )
+    assert 'TRACKER_NAME = "GdToolsCoverage"' in playtest_source, (
+        "Playtest collector no longer injects GdToolsCoverage tracker "
+        "calls; instrumented static funcs would not compile."
+    )
+    assert (
+        "KNOWN_BRANCH_TYPES" in source
+    ), "Shared core no longer owns KNOWN_BRANCH_TYPES."
+    assert (
+        "rename_absolute" in source
+    ), "Shared core no longer performs the atomic .tmp rename write."
 
     port_text = Path(__file__).read_text(encoding="utf-8")
     assert "def _find_header_end(" in port_text, (
