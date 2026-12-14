@@ -85,3 +85,19 @@
 - [x] **R1.T5: Fix F5 and F6 — keep the dock stale banner set until covered scripts are fresh, and gate `All tests passed.` on `failed == 0`**
 - [x] **R1.T6: Fix F7 — correct the heatmap legend to reference `# gd-tools: no cover` annotations**
 - [x] **R1.T7: Write `verification/phase-R1.md` with check results and a finding-by-finding resolution table**
+
+## Phase R2: Review Fixes (Round 2)
+
+- **Goal:** Resolve the round-2 delta re-review findings N1–N3: preserve unterminated pipe lines, make the TOML scalar/section reader robust to trailing comments, and stop claiming success for an empty summary.
+- **Depends on:** Phase R1
+- **Covers:** N1, N2, N3
+- **Touches:** `src/gd_tools/addons/gd-tools-editor/dock.gd`, `src/gd_tools/addons/gd-tools-editor/coverage_overlay.gd`, `tests/**`
+- **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest -m "unit or integration"` plus bounded `CI=true pytest tests/e2e/test_editor_plugin.py -q --no-cov`
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 0550d878
+- **Evidence:** conductor/tracks/20261214-editor-plugin-heatmap-capture-polish/verification/phase-R2.md
+
+- [x] **R2.T1: Fix N1 — buffer and flush unterminated per-stream pipe lines instead of dropping them**
+- [x] **R2.T2: Fix N2 — parse the first closing quote and tolerate commented section headers in both TOML readers**
+- [x] **R2.T3: Fix N3 — require a non-empty summary before printing `All tests passed.`**
