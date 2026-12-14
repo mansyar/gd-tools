@@ -29,9 +29,7 @@ def _make_tool_cache(root: Path) -> Path:
     """Create the lint/format cache root with a known-size file."""
     tool_cache = root / ".gd-tools" / "cache"
     (tool_cache / "lint").mkdir(parents=True, exist_ok=True)
-    (tool_cache / "lint" / "abc123.json").write_text(
-        "c" * 40, encoding="utf-8"
-    )
+    (tool_cache / "lint" / "abc123.json").write_text("c" * 40, encoding="utf-8")
     return tool_cache
 
 
