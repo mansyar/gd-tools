@@ -67,3 +67,12 @@
 - Callbacks touching `EditorInterface` are exercised only through the pure builders and the headless-safe no-op paths; no button press or real `_start_cli` spawn is performed by the probe.
 - The E2E probe disables Stop in earlier `_on_run_finished` cases, so the lock test explicitly re-enables Stop before `_set_buttons_disabled(true)` to prove the lock leaves it enabled.
 - Verification was run synchronously in the foreground and fully completed; no backgrounded work remains.
+
+## Primary verification
+
+- **Date:** 2026-12-15
+- **Checkpoint:** `a5f91923`
+- **Targeted verification:** `ruff check src/ tests/` exit 0; `black --check src/ tests/` exit 0; `CI=true pytest tests/e2e/test_editor_plugin.py tests/unit/test_editor_plugin_capture_polish.py tests/unit/test_editor_plugin_coverage_parity.py --no-cov` exit 0 — 76 passed in 1.22s (PowerShell `$env:CI='true'` adaptation).
+- **Configured `verify_phase`:** `ruff check src/ tests/` exit 0; `black --check src/ tests/` exit 0; `CI=true pytest` exit 0 — 2385 passed, 10 skipped in 1060.15s; total coverage 95.53% (required 80%).
+- **Independence checks:** `phase_guard` reported `ok: true`, clean working tree, no state or secret violations, no changes outside Touches, evidence present; commits reported `69250c1`, `dcf5660`, `can_squash: true`.
+- **Result:** PASS.

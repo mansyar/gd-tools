@@ -30,14 +30,14 @@
 - **Covers:** FR-3, FR-4, FR-5, NFR-1, NFR-2, AC-3, AC-4
 - **Touches:** `src/gd_tools/addons/gd-tools-editor/dock.gd`, `tests/e2e/test_editor_plugin.py`, `tests/unit/test_editor_plugin_*.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/e2e/test_editor_plugin.py tests/unit/test_editor_plugin_capture_polish.py tests/unit/test_editor_plugin_coverage_parity.py --no-cov`
-- **Status:** pending
-- **Result:** none
-- **Checkpoint:** none
-- **Evidence:** none
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** a5f91923
+- **Evidence:** conductor/tracks/20261214-editor-plugin-test-tree-actions/verification/phase-2.md
 
-- [ ] **P2.T1: Implement `Run File` (active ScriptEditor script) and `Run Selected` (selected tree suite/test) command builders and toolbar actions in `dock.gd`** — covers: FR-3
-- [ ] **P2.T2: Implement `Lint` and `Format` buttons and non-test command completion handling in `dock.gd` without artifact false alarms** — covers: FR-4, FR-5
-- [ ] **P2.T3: Add headless Godot E2E and unit tests for targeted run arguments, empty/non-test editor script handling, and lint/format output states** — covers: AC-3, AC-4
+- [x] **P2.T1: Implement `Run File` (active ScriptEditor script) and `Run Selected` (selected tree suite/test) command builders and toolbar actions in `dock.gd`** — covers: FR-3
+- [x] **P2.T2: Implement `Lint` and `Format` buttons and non-test command completion handling in `dock.gd` without artifact false alarms** — covers: FR-4, FR-5
+- [x] **P2.T3: Add headless Godot E2E and unit tests for targeted run arguments, empty/non-test editor script handling, and lint/format output states** — covers: AC-3, AC-4
 
 ## Phase 3: Layout Polish, Plugin Integration & Full Verification
 
