@@ -16,6 +16,7 @@ from gd_tools.coverage.plan_generator import (
     CoveragePlan,
     FilePlan,
     LinePlan,
+    PLAN_META_VERSION,
     PLAN_VERSION,
     generate_plan,
     generate_plan_cached,
@@ -397,6 +398,8 @@ def test_cache_hit_with_explicit_exclude_and_test_dirs(tmp_path):
         tmp_path,
         cache_path,
         {"player.gd": "extends Node\nfunc _ready():\n    print(1)\n"},
+        exclude_dirs=["addons"],
+        test_dirs=["test"],
     )
 
     plan, status = generate_plan_cached(
@@ -1055,14 +1058,20 @@ def test_generate_plan_no_autoload_section_all_files_included(tmp_path):
 # --- generate_plan_cached (cache check) ---
 
 
-def _write_cached_plan(tmp_path, cache_path, files):
-    """Create .gd files, generate a plan, and write it to cache_path.
+def _write_cached_plan(tmp_path, cache_path, files, **kwargs):
+    """Create .gd files, generate a plan, and prime both cache files.
 
+    ``generate_plan_cached`` writes the ``plan.meta.json`` sidecar on the
+    initial miss; the caller supplies ``plan.json`` as production callers
+    do. Extra ``kwargs`` (e.g. ``exclude_dirs``) are forwarded so the
+    primed metadata matches the configuration used on subsequent reads.
     Returns the freshly generated CoveragePlan.
     """
     for name, content in files.items():
         (tmp_path / name).write_text(content, encoding="utf-8")
-    plan = generate_plan(str(tmp_path))
+    plan, _status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path), **kwargs
+    )
     write_plan_json(plan, str(cache_path))
     return plan
 
@@ -1224,6 +1233,206 @@ def test_generate_plan_cached_no_cache_path(tmp_path):
 
     assert status.hit is False
     assert len(plan.files) == 1
+
+
+# --- FR-1 / AC-1: hash-first incremental cache ---
+
+_SIMPLE_SRC = "extends Node\nfunc _ready():\n    print(1)\n"
+_OTHER_SRC = "extends Node\nfunc _process(_d):\n    print(2)\n"
+_DATA_ONLY_SRC = (
+    "class_name Points\n"
+    "extends RefCounted\n"
+    "\n"
+    "const VALUES := [\n"
+    "\tVector2(0, 0),\n"
+    "]\n"
+)
+
+
+def _prime_cache(tmp_path, files):
+    """Write sources and prime ``plan.json`` + ``plan.meta.json`` cold."""
+    for name, content in files.items():
+        (tmp_path / name).write_text(content, encoding="utf-8")
+    cache_path = tmp_path / "plan.json"
+    plan, status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+    assert status.hit is False
+    write_plan_json(plan, str(cache_path))
+    return cache_path, plan
+
+
+def _load_meta(tmp_path):
+    """Read the sidecar JSON written by ``generate_plan_cached``."""
+    return json.loads((tmp_path / "plan.meta.json").read_text(encoding="utf-8"))
+
+
+def _count_parses(monkeypatch):
+    """Wrap ``parse_gdscript`` with a counter; return the calls list."""
+    calls: list[str] = []
+    real_parse = parse_gdscript
+
+    def counting(source):
+        calls.append(source)
+        return real_parse(source)
+
+    monkeypatch.setattr(
+        "gd_tools.coverage.plan_generator.parse_gdscript", counting
+    )
+    return calls
+
+
+def _bump_mtime(path):
+    """Advance a file's mtime without changing its content."""
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000))
+
+
+def test_meta_sidecar_schema_and_file_state(tmp_path):
+    """Cold generation writes a sidecar with identity and per-file state."""
+    cache_path, plan = _prime_cache(tmp_path, {"player.gd": _SIMPLE_SRC})
+    assert cache_path.exists()
+
+    meta = _load_meta(tmp_path)
+    assert meta["meta_version"] == PLAN_META_VERSION
+    assert meta["plan_version"] == PLAN_VERSION
+    assert isinstance(meta["gd_tools_version"], str)
+    assert isinstance(meta["gdtoolkit_version"], str)
+    assert meta["test_dirs"] == ["test", "tests"]
+
+    entry = meta["files"]["res://player.gd"]
+    stat = (tmp_path / "player.gd").stat()
+    assert entry["status"] == "tracked"
+    assert entry["sha256"] == plan.files[0].source_hash
+    assert entry["mtime_ns"] == stat.st_mtime_ns
+    assert entry["size"] == stat.st_size
+
+
+def test_warm_cache_hit_parses_zero_files(tmp_path, monkeypatch):
+    """A warm hit reuses the cached plan with zero AST parses."""
+    cache_path, plan = _prime_cache(
+        tmp_path, {"a.gd": _SIMPLE_SRC, "b.gd": _OTHER_SRC}
+    )
+    calls = _count_parses(monkeypatch)
+
+    fresh, status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+
+    assert status.hit is True
+    assert "unchanged" in status.reason
+    assert calls == []
+    assert fresh == plan
+
+
+def test_touch_with_same_content_hits_via_sha256(tmp_path, monkeypatch):
+    """A changed mtime with identical content hits and updates the sidecar."""
+    cache_path, plan = _prime_cache(tmp_path, {"player.gd": _SIMPLE_SRC})
+    path = tmp_path / "player.gd"
+    _bump_mtime(path)
+    calls = _count_parses(monkeypatch)
+
+    fresh, status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+
+    assert status.hit is True
+    assert calls == []
+    assert fresh == plan
+    assert (
+        _load_meta(tmp_path)["files"]["res://player.gd"]["mtime_ns"]
+        == path.stat().st_mtime_ns
+    )
+
+
+def test_single_file_change_parses_only_changed_file(tmp_path, monkeypatch):
+    """A one-file edit parses only that file and reuses other plans."""
+    cache_path, original = _prime_cache(
+        tmp_path, {"a.gd": _SIMPLE_SRC, "b.gd": _OTHER_SRC}
+    )
+    a_before = next(fp for fp in original.files if fp.path == "res://a.gd")
+    b_before = next(fp for fp in original.files if fp.path == "res://b.gd")
+    b_path = tmp_path / "b.gd"
+    b_path.write_text(
+        "extends Node\nfunc _process(_d):\n    print(3)\n",
+        encoding="utf-8",
+    )
+    _bump_mtime(b_path)
+    calls = _count_parses(monkeypatch)
+
+    fresh, status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+
+    assert status.hit is False
+    assert len(calls) == 1
+    a_after = next(fp for fp in fresh.files if fp.path == "res://a.gd")
+    b_after = next(fp for fp in fresh.files if fp.path == "res://b.gd")
+    assert a_after == a_before
+    assert b_after.source_hash != b_before.source_hash
+    assert [fp.file_id for fp in fresh.files] == [0, 1]
+
+
+def test_config_change_invalidates_cache(tmp_path, monkeypatch):
+    """A test_dirs change invalidates the sidecar and rebuilds."""
+    cache_path, _plan = _prime_cache(tmp_path, {"player.gd": _SIMPLE_SRC})
+    _count_parses(monkeypatch)
+
+    _fresh, status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path), test_dirs=["tests"]
+    )
+
+    assert status.hit is False
+    assert "config" in status.reason or "metadata" in status.reason
+    assert _load_meta(tmp_path)["test_dirs"] == ["tests"]
+
+
+def test_version_change_invalidates_cache(tmp_path, monkeypatch):
+    """A gd-tools/gdtoolkit version change invalidates the sidecar."""
+    cache_path, _plan = _prime_cache(tmp_path, {"player.gd": _SIMPLE_SRC})
+    monkeypatch.setattr(
+        "gd_tools.coverage.plan_generator._tool_versions",
+        lambda: ("9.9.9", "9.9.9"),
+    )
+
+    _fresh, status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+
+    assert status.hit is False
+    meta = _load_meta(tmp_path)
+    assert meta["gd_tools_version"] == "9.9.9"
+    assert meta["gdtoolkit_version"] == "9.9.9"
+
+
+def test_corrupt_sidecar_rebuilds(tmp_path):
+    """A corrupt plan.meta.json fails open with a full rebuild."""
+    cache_path, _plan = _prime_cache(tmp_path, {"player.gd": _SIMPLE_SRC})
+    (tmp_path / "plan.meta.json").write_text("{bad", encoding="utf-8")
+
+    fresh, status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+
+    assert status.hit is False
+    assert len(fresh.files) == 1
+
+
+def test_added_zero_point_file_stays_a_hit(tmp_path, monkeypatch):
+    """A newly added data-only file is tracked but not part of the plan."""
+    cache_path, original = _prime_cache(tmp_path, {"code.gd": _SIMPLE_SRC})
+    (tmp_path / "data.gd").write_text(_DATA_ONLY_SRC, encoding="utf-8")
+    calls = _count_parses(monkeypatch)
+
+    fresh, status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+
+    assert status.hit is True
+    assert len(calls) == 1
+    assert fresh.files == original.files
+    entry = _load_meta(tmp_path)["files"]["res://data.gd"]
+    assert entry["status"] == "empty_skip"
 
 
 def test_write_plan_json_failure_keeps_previous_file(tmp_path, monkeypatch):
