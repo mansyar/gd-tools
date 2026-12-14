@@ -108,6 +108,32 @@ class TestScanSource:
 
         assert findings.aliases == ()
 
+    def test_assert_no_new_orphans_is_supported(self):
+        """assert_no_new_orphans is native now, so it is not flagged.
+
+        Parity check: the bridge scan and the migration scanner share
+        ``find_unsupported_constructs``, so removing the name from
+        ``_UNSUPPORTED_NAMES`` clears both. A still-unsupported orphan
+        assertion (``assert_freed``) in the same source must still be
+        flagged, proving the scan itself is active.
+        """
+        source = (
+            "extends GutTest\n"
+            "\n"
+            "func test_x() -> void:\n"
+            "    assert_no_new_orphans()\n"
+            "    assert_freed(node)\n"
+        )
+
+        findings = scan_source(source)
+
+        assert findings.unsupported == (
+            ConstructHit(name="assert_freed", line=5),
+        )
+        assert find_unsupported_constructs(source) == [
+            ("assert_freed", 5),
+        ]
+
     def test_clean_source_reports_nothing(self):
         """The documented supported subset produces no findings."""
         source = (

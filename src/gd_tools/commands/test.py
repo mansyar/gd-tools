@@ -213,6 +213,14 @@ def _validate_shard(
     "Omit to generate a fresh seed per run. Replay a reported seed to "
     "reproduce its order.",
 )
+@click.option(
+    "--strict-orphans/--no-strict-orphans",
+    is_flag=True,
+    default=None,
+    help="Fail tests that leak orphan nodes instead of warning. Off "
+    "unless [test] strict_orphans enables it; --no-strict-orphans "
+    "restores warning-only mode for one run.",
+)
 def test(
     paths,
     runtime,
@@ -238,6 +246,7 @@ def test(
     shard,
     random_order,
     seed,
+    strict_orphans,
 ):
     """Run GDScript tests with the native runtime.
 
@@ -289,6 +298,11 @@ def test(
         )
     else:
         effective_random_order = random_order
+    effective_strict_orphans = (
+        strict_orphans
+        if strict_orphans is not None
+        else config.test.strict_orphans
+    )
 
     validate_test_flags(flags, stage=RuleStage.PRE_DISPATCH)
 
@@ -321,6 +335,7 @@ def test(
                     exitfirst=exitfirst,
                     random_order=effective_random_order,
                     seed=effective_seed,
+                    strict_orphans=effective_strict_orphans,
                 )
             )
         if selected_runtime == "native":
@@ -348,6 +363,7 @@ def test(
                 shard=shard,
                 random_order=effective_random_order,
                 seed=effective_seed,
+                strict_orphans=effective_strict_orphans,
             )
     except TestFailureError as e:
         click.echo(f"Error: {e}", err=True)

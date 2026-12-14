@@ -65,6 +65,8 @@ class TestConfig(BaseModel):
             order. Off by default; opt in per project.
         seed: Shuffle seed for random ordering, or None to generate a
             fresh seed on every run.
+        strict_orphans: Fail tests that leak orphan nodes instead of
+            warning. Off by default; opt in per project.
     """
 
     __test__ = False
@@ -82,6 +84,7 @@ class TestConfig(BaseModel):
     durations: int | None = Field(default=None, ge=0)
     random_order: bool = False
     seed: int | None = Field(default=None, ge=0)
+    strict_orphans: bool = False
 
     @model_validator(mode="before")
     @classmethod

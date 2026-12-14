@@ -1079,6 +1079,54 @@ def test_format_config_json_includes_random_order_and_seed():
     assert parsed["test"]["seed"] == 7
 
 
+# --- Strict orphans config ---
+
+
+def test_test_config_strict_orphans_defaults_to_false():
+    """Test TestConfig defaults strict_orphans to False (warn-only)."""
+    config = TestConfig()
+    assert config.strict_orphans is False
+
+
+def test_load_config_strict_orphans_present(tmp_path):
+    """Test load_config reads [test] strict_orphans from TOML."""
+    (tmp_path / "project.godot").touch()
+    (tmp_path / "gd-tools.toml").write_text("[test]\nstrict_orphans = true\n")
+    config = load_config(project_root=tmp_path)
+    assert config.test.strict_orphans is True
+
+
+def test_load_config_strict_orphans_absent_is_false(tmp_path):
+    """Test load_config leaves strict_orphans False when absent."""
+    (tmp_path / "project.godot").touch()
+    (tmp_path / "gd-tools.toml").write_text('[test]\nprefix = "check_"\n')
+    config = load_config(project_root=tmp_path)
+    assert config.test.strict_orphans is False
+
+
+def test_load_config_unknown_strict_orphans_sibling_raises(tmp_path):
+    """Test load_config rejects a typo'd strict_orphans key (extra=forbid)."""
+    (tmp_path / "project.godot").touch()
+    (tmp_path / "gd-tools.toml").write_text("[test]\nstrict_orphanss = true\n")
+    with pytest.raises(ConfigError):
+        load_config(project_root=tmp_path)
+
+
+def test_save_config_strict_orphans_round_trip(tmp_path):
+    """Test save_config + load_config round-trips strict_orphans."""
+    original = GdToolsConfig(test=TestConfig(strict_orphans=True))
+    save_config(original, project_root=tmp_path)
+    loaded = load_config(project_root=tmp_path)
+    assert loaded.test.strict_orphans is True
+
+
+def test_format_config_json_includes_strict_orphans():
+    """Test format_config_json includes the strict_orphans key."""
+    config = GdToolsConfig(test=TestConfig(strict_orphans=True))
+    parsed = json.loads(format_config_json(config))
+    assert parsed["test"]["strict_orphans"] is True
+
+
 # --- explicit project root (--project anchor) ---
 
 

@@ -16,16 +16,16 @@ import re
 # Mocking constructs (``double``, ``partial_double``, ``stub``,
 # ``assert_called*``) are NOT listed: the native runtime implements them.
 # Parameterization (``parameterize``/``use_parameters``) is native now, so it
-# is not listed either.
+# is not listed either. Orphan/leak assertions (``assert_no_new_orphans``)
+# are native now, so they are not listed either.
 _UNSUPPORTED_NAMES: tuple[str, ...] = sorted(
     (
-        # Property, orphan, and interactive assertions.
+        # Property and interactive assertions.
         "assert_setget",
         "assert_accessors",
         "assert_exports",
         "assert_property",
         "assert_freed",
-        "assert_no_new_orphans",
         "pause_before_teardown",
         # Engine error and push diagnostics.
         "assert_engine_error",

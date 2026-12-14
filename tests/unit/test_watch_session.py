@@ -85,6 +85,7 @@ def _run_watch(
     exitfirst=None,
     random_order=None,
     seed=None,
+    strict_orphans=None,
 ):
     with (
         patch(
@@ -107,6 +108,8 @@ def _run_watch(
             extra["random_order"] = random_order
         if seed is not None:
             extra["seed"] = seed
+        if strict_orphans is not None:
+            extra["strict_orphans"] = strict_orphans
         code = run_watch_mode(
             config,
             event_source=FakeEventSource(events),
@@ -137,6 +140,25 @@ def test_watch_forwards_durations_to_re_runs(tmp_path):
     )
     assert code == 0
     assert mock_native.call_args.kwargs["durations"] == 2
+
+
+def test_watch_forwards_strict_orphans_to_re_runs(tmp_path):
+    """Every watch re-run carries the resolved strict_orphans setting."""
+    _project(tmp_path)
+    output = []
+    clock = FakeClock()
+    fake_native = MagicMock(side_effect=KeyboardInterrupt)
+    code, mock_native = _run_watch(
+        tmp_path,
+        _config(tmp_path),
+        fake_native,
+        [],
+        output,
+        clock,
+        strict_orphans=True,
+    )
+    assert code == 0
+    assert mock_native.call_args.kwargs["strict_orphans"] is True
 
 
 def test_watch_forwards_exitfirst_to_every_iteration(tmp_path):

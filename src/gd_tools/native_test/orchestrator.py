@@ -177,6 +177,7 @@ class _SuiteContext:
     coverage: NativeCoverage | None
     parallel: int = 1
     snapshot_update: bool = False
+    strict_orphans: bool = False
     # The shuffle seed behind a random-order run, so the incomplete index
     # published on interrupt can still be replayed. None when unrandomized.
     random_seed: int | None = None
@@ -277,6 +278,7 @@ def run_native_tests(
     snapshot_update: bool = False,
     exitfirst: bool = False,
     random_seed: int | None = None,
+    strict_orphans: bool = False,
 ) -> NativeRunResult:
     """Run each native suite in an isolated Godot process.
 
@@ -306,6 +308,9 @@ def run_native_tests(
         random_seed: The shuffle seed a random-order run used, recorded in
             the published artifact index so the order is replayable. None
             for unrandomized runs.
+        strict_orphans: When True, suites run with
+            ``GD_TOOLS_STRICT_ORPHANS=1`` so leaked orphan nodes fail
+            their tests instead of warning.
 
     Returns:
         Aggregated native result. A process-level failure is represented as
@@ -334,6 +339,7 @@ def run_native_tests(
         parallel=parallel if parallel and parallel > 1 else 1,
         snapshot_update=snapshot_update,
         random_seed=random_seed,
+        strict_orphans=strict_orphans,
     )
     work_items = list(enumerate(suites))
     outcomes: list[tuple[int, _SuiteOutcome]] = []
@@ -669,6 +675,8 @@ def _execute_suite(
     )
     if context.snapshot_update:
         env["GD_TOOLS_SNAPSHOT_UPDATE"] = "1"
+    if context.strict_orphans:
+        env["GD_TOOLS_STRICT_ORPHANS"] = "1"
     command = [context.godot_binary]
     if (
         suite.integration is None
