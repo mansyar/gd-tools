@@ -1,0 +1,31 @@
+{
+  "id": "20261214-use-parameters-after-each-e2e",
+  "title": "Fix pre-existing E2E failures: use_parameters case preflight and after_each error-status classification",
+  "type": "bug",
+  "status": "complete",
+  "priority": "high",
+  "depends_on": [],
+  "created_at": "2026-12-14T12:36:00Z",
+  "updated_at": "2026-12-14T14:54:19Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "t3/use-parameters-after-e2e",
+  "base_branch": "main",
+  "base_sha": "fd7d5a969c83df506b4d6df0618e324015e47e1a",
+  "progress": {
+    "phases_total": 3,
+    "phases_verified": 3,
+    "tasks_total": 8,
+    "tasks_done": 8
+  },
+  "last_checkpoint": "82bdeae4",
+  "review_verdict": "PASS",
+  "review_rounds": 2,
+  "doc_sync": "updated",
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/66",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-14T14:54:19Z",
+  "archive_path": "conductor/archive/20261214-use-parameters-after-each-e2e"
+}
