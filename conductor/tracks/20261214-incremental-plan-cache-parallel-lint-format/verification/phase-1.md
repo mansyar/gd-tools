@@ -21,6 +21,21 @@ misses re-parse only changed or newly added files, reuse unchanged
 order. Missing, corrupt or invalidated sidecars fail open to a single full
 rebuild that repopulates the sidecar.
 
+## Primary verification
+
+Exact command (written for a POSIX shell; on Windows `CI=true` was exported as
+`$env:CI='true'` and `PYTEST_ADDOPTS=--no-cov` was set for this subset):
+
+```
+ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_plan_generator.py tests/unit/test_plan_generator_boolops.py tests/unit/test_plan_generator_inference_ignores.py
+```
+
+**Exit code: 1** unmodified — all 118 selected tests pass and both static checks
+pass; the exit 1 comes solely from the repo-wide `--cov=gd_tools`
+`fail_under=80` gate applied to a 118-test subset (29% of the package). With
+`PYTEST_ADDOPTS=--no-cov` the same command exits 0 with 118 passed. No project
+configuration was changed.
+
 ## Commands
 
 | Layer | Command | Exit | Summary |
