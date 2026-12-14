@@ -37,7 +37,7 @@ Neither test nor any code path they exercise was touched by Phase 4; both fail i
 | FR-5 / P4.T3 | Filtered runs suppress obsolete-snapshot false positives | `tests/unit/test_test_results.py::test_snapshot_summary_filtered_run_ignores_obsolete`, `tests/unit/test_native_command.py::test_run_native_command_detects_filtered_runs_for_snapshots` | pass |
 | FR-5 / P4.T4 | Assertion, Doubler, snapshot docs synchronized | `docs/USER_GUIDE.md`, `docs/ARCHITECTURE.md`, `docs/gd-tools.schema.json` | pass |
 | AC-5 | E2E confirms CI check-mode missing-snapshot failure and update override | `tests/e2e/test_native_snapshot.py::test_cli_ci_check_mode_fails_missing_snapshot` (file: 12 passed in full suite) | pass |
-| AC-5 | Full mandated suite passes | `$env:CI="true"; python -m pytest` exit 1 — 2 pre-existing E2E failures outside Phase 4 Touches | fail |
+| AC-5 | Full mandated suite passes | `$env:CI="true"; python -m pytest` exit 1 — 2 pre-existing E2E failures, reproduced at track base `a2e95349`, outside Phase 4 Touches; captured as RM-25 | deviation |
 
 ## Primary verification
 
@@ -67,3 +67,30 @@ All 46 Phase 4 unit/integration tests and the new Phase 4 E2E test pass. The com
 - Test-first: all new tests were observed failing before implementation, then passing after it.
 - No product or design decision was needed; check-mode semantics follow FR-5 / spec Edge Cases (update wins, explicit flags conflict, filtered runs suppress stale warnings).
 - The full suite was run twice with all fixes applied; the second run differs from the first only by the two unrelated E2E failures.
+
+## Conductor adjudication (primary)
+
+The phase subagent reported `failed`. The primary independently adjudicated that verdict
+because the only failing command is the full-suite gate, and its two failures are
+provably outside this track.
+
+**Baseline proof.** Both failures were reproduced by the primary on the track base commit
+`a2e95349` — i.e. before any Phase 1–4 commit existed — in a throwaway detached worktree:
+
+| Command | Tree | Exit | Result |
+|---|---|---:|---|
+| `python -m pytest tests/e2e/test_native_cli.py -o addopts="" -q -k "test_native_cli_selects_use_parameters_case_by_original_index or test_native_cli_error_status_dominates_failed_in_both_orders"` | `a2e95349` (track base, worktree at `%TEMP%\opencode\gd-baseline-check`, since removed) | 1 | `2 failed, 8 deselected in 10.99s` — identical assertions (`assert 1 == 2`, `test method 'test_item' is not parameterized`). |
+
+Attribution therefore: **pre-existing on the base branch, not introduced by this track.**
+Neither test nor the code paths it exercises appears in any Phase 1–4 `Touches`.
+
+**Disposition.** The phase's own contract is met — every Phase 4 task is implemented,
+all 46 Phase 4 unit/integration tests and the new E2E test pass, static checks pass, and
+the full suite reaches 96.19% coverage with 2229 passed / 7 skipped. The two failures are
+an out-of-scope repo defect, captured as roadmap follow-up **RM-25** rather than absorbed
+into this track (per the implement skill's out-of-scope rule). Phase accepted as
+**verified with a recorded deviation**; the full-suite gate is not claimed green.
+
+**Primary result:** verified (deviation recorded). Code HEAD `a84d406c`, evidence HEAD
+`f6dd4ad9`, checkpoint `f6dd4ad9`; fallback range `b7b2e959..f6dd4ad9`.
+

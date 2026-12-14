@@ -68,9 +68,13 @@
 - **Covers:** FR-5, NFR-3, AC-5
 - **Touches:** `src/gd_tools/commands/test.py`, `src/gd_tools/commands/test_validation.py`, `src/gd_tools/config.py`, `docs/gd-tools.schema.json`, `src/gd_tools/native_test/command.py`, `src/gd_tools/native_test/orchestrator.py`, `src/gd_tools/watch/session.py`, `src/gd_tools/test_results.py`, `tests/unit/**`, `tests/integration/**`, `docs/**`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** f6dd4ad9
+- **Evidence:** conductor/tracks/20261214-assertions-doubler-snapshots-godot-types/verification/phase-4.md
+- **Note:** All Phase 4 tests pass (2229 passed / 7 skipped, 96.19% coverage, static checks clean). The mandated full-suite command exits 1 solely from two pre-existing `tests/e2e/test_native_cli.py` failures, reproduced by the primary at track base `a2e95349` in a detached worktree — attributed pre-existing and captured as roadmap follow-up RM-25, not absorbed into this track. Task commits retained (no squash); fallback range `b7b2e959..f6dd4ad9`.
 
-- [ ] **P4.T1: Add `--snapshot-check`, `[test].snapshot_check`, validation rules, and regenerated `docs/gd-tools.schema.json`** — covers: FR-5
-- [ ] **P4.T2: Propagate `GD_TOOLS_SNAPSHOT_CHECK` / `CI=true` resolution and env hygiene across `command.py`, `orchestrator.py`, and `watch/session.py`** — covers: FR-5
-- [ ] **P4.T3: Suppress false-positive obsolete snapshot warnings on filtered `--test`/`--tag`/`--changed` runs in `test_results.py`** — covers: FR-5
-- [ ] **P4.T4: Add unit/integration tests and synchronize assertion, Doubler, and snapshot documentation** — covers: AC-5
+- [x] **P4.T1: Add `--snapshot-check`, `[test].snapshot_check`, validation rules, and regenerated `docs/gd-tools.schema.json`** — covers: FR-5
+- [x] **P4.T2: Propagate `GD_TOOLS_SNAPSHOT_CHECK` / `CI=true` resolution and env hygiene across `command.py`, `orchestrator.py`, and `watch/session.py`** — covers: FR-5
+- [x] **P4.T3: Suppress false-positive obsolete snapshot warnings on filtered `--test`/`--tag`/`--changed` runs in `test_results.py`** — covers: FR-5
+- [x] **P4.T4: Add unit/integration tests and synchronize assertion, Doubler, and snapshot documentation** — covers: AC-5
