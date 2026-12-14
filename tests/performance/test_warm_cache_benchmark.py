@@ -32,7 +32,7 @@ pytestmark = [
     ),
 ]
 
-FILE_COUNT = int(os.environ.get("GD_TOOLS_BENCHMARK_FILES", "80"))
+FILE_COUNT = int(os.environ.get("GD_TOOLS_BENCHMARK_FILES", "100"))
 ITERATIONS = int(os.environ.get("GD_TOOLS_BENCHMARK_ITERATIONS", "3"))
 
 
@@ -106,14 +106,19 @@ def test_plan_cache_warm_runs_are_faster(tmp_path, record_property) -> None:
 
     warm_times: list[float] = []
     hits = 0
-    for _ in range(ITERATIONS):
-        elapsed, (_, status) = _timed(
-            lambda: generate_plan_cached(
-                str(project), cache_path=str(cache_path)
+    # A cache hit must not parse any source file (NFR-3).
+    with patch(
+        "gd_tools.coverage.plan_generator.parse_gdscript",
+        side_effect=AssertionError("plan cache miss: parse_gdscript called"),
+    ):
+        for _ in range(ITERATIONS):
+            elapsed, (_, status) = _timed(
+                lambda: generate_plan_cached(
+                    str(project), cache_path=str(cache_path)
+                )
             )
-        )
-        warm_times.append(elapsed)
-        hits += int(status.hit)
+            warm_times.append(elapsed)
+            hits += int(status.hit)
 
     warm_median = _report("plan_cache", record_property, cold, warm_times)
     assert (project / ".gd-tools" / "coverage" / "plan.meta.json").exists()
