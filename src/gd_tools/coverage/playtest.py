@@ -328,9 +328,11 @@ def _collect_and_report(
     # percentage threshold's exit 1. The report file is still written
     # first so the partial figures remain inspectable.
     gate_threshold = min_percent
-    if gate_threshold is None:
+    gate_flag = "--min"
+    if gate_threshold is None and min_branch_percent is not None:
         gate_threshold = min_branch_percent
-    gate = omission_gate_message(omissions, gate_threshold)
+        gate_flag = "--min-branch"
+    gate = omission_gate_message(omissions, gate_threshold, flag_name=gate_flag)
 
     try:
         report = reporter.generate_report(

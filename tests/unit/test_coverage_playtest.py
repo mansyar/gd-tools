@@ -523,6 +523,7 @@ def test_playtest_omission_with_min_gate_raises_exit_2(
 
     assert excinfo.value.exit_code == 2
     assert "incomplete" in str(excinfo.value)
+    assert "--min 1" in str(excinfo.value)
     named = [w for w in warnings if "res://scripts/" in w]
     assert len(named) == 1, named
     # The partial report is still written so the figures stay inspectable.
@@ -538,3 +539,4 @@ def test_playtest_omission_with_min_branch_gate_raises_exit_2(playtest_env):
 
     assert excinfo.value.exit_code == 2
     assert "incomplete" in str(excinfo.value)
+    assert "--min-branch 1" in str(excinfo.value)

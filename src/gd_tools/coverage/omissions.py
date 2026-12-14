@@ -118,8 +118,9 @@ def reconcile_omissions(
 def omission_gate_message(
     report: OmissionReport,
     min_percent: int | None,
+    flag_name: str = "--min",
 ) -> str | None:
-    """Build the ``--min`` gate failure for a partial measurement (spec R6).
+    """Build the ``--min``/``--min-branch`` gate failure for a partial measurement (spec R6).
 
     The two conditions are deliberately not collapsed into one number. The
     percentage answers "how well is the code we measured covered"; this gate
@@ -134,7 +135,8 @@ def omission_gate_message(
 
     Args:
         report: The reconciliation result.
-        min_percent: The ``--min`` threshold, or None when not requested.
+        min_percent: The threshold value, or None when not requested.
+        flag_name: CLI flag name shown in the refusal message.
 
     Returns:
         The gate failure message, or ``None`` when the gate is satisfied.
@@ -155,7 +157,7 @@ def omission_gate_message(
             lines.append(f"    Fix:   {target.fix}")
     lines.append("")
     lines.append(
-        f"--min {min_percent} was evaluated over the "
+        f"{flag_name} {min_percent} was evaluated over the "
         f"{report.instrumented_count} target(s) that were instrumented, so "
         "the percentage above does not describe the whole project."
     )
