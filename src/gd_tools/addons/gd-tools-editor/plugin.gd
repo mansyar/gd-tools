@@ -26,9 +26,18 @@ func _enter_tree() -> void:
 	_overlay.set_script(load(OVERLAY_SCRIPT))
 	add_child(_overlay)
 	_dock.coverage_updated.connect(_overlay.refresh)
+	resource_saved.connect(_on_resource_saved)
 
 
 func _exit_tree() -> void:
+	# Stop any CLI child before tearing the UI down, so no process survives
+	# disabling/uninstalling the plugin (FR-3 / AC-3).
+	if _dock and _dock.has_method("terminate_running_process"):
+		_dock.terminate_running_process()
+	if resource_saved.is_connected(_on_resource_saved):
+		resource_saved.disconnect(_on_resource_saved)
+	if _dock.coverage_updated.is_connected(_overlay.refresh):
+		_dock.coverage_updated.disconnect(_overlay.refresh)
 	if _overlay:
 		_overlay.clear()
 		_overlay.queue_free()
@@ -37,3 +46,16 @@ func _exit_tree() -> void:
 		remove_control_from_docks(_dock)
 		_dock.queue_free()
 		_dock = null
+
+
+## Forwards editor saves to the stale-aware overlay and dock. A saved script
+## is newer than its coverage data, so its heatmap must be muted and the
+## dock must show the stale banner until coverage is re-run.
+func _on_resource_saved(resource: Resource) -> void:
+	var stale := false
+	if _overlay and _overlay.has_method("is_stale_for_resource"):
+		stale = bool(_overlay.is_stale_for_resource(resource))
+	if _overlay and _overlay.has_method("on_resource_saved"):
+		_overlay.on_resource_saved(resource)
+	if _dock and _dock.has_method("set_stale_indicator"):
+		_dock.set_stale_indicator(stale)

@@ -111,6 +111,28 @@ func is_stale(res_path: String) -> bool:
 	return source_time > _data_modified_time
 
 
+## Called from EditorPlugin.resource_saved. Repaints so a just-saved script
+## never keeps the previous (now stale) heatmap colors.
+func on_resource_saved(resource: Resource) -> void:
+	if resource == null:
+		return
+	var res_path: String = resource.resource_path
+	if res_path.is_empty() or not _line_statuses.has(res_path):
+		return
+	apply_to_current_script()
+	coverage_data_changed.emit()
+
+
+## True when a saved resource has coverage older than its source file.
+func is_stale_for_resource(resource: Resource) -> bool:
+	if resource == null:
+		return false
+	var res_path: String = resource.resource_path
+	if res_path.is_empty() or not _line_statuses.has(res_path):
+		return false
+	return is_stale(res_path)
+
+
 ## Paints the heatmap for the currently edited script, if any.
 ## Clearing is delegated to `_apply_to_script` so an unchanged script keeps
 ## its painted colors and cache instead of being repainted on every signal.
