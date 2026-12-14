@@ -27,11 +27,11 @@
 - **Covers:** FR-2, NFR-1, NFR-2, NFR-3, AC-2
 - **Touches:** `src/gd_tools/lint_runner.py`, `src/gd_tools/commands/lint.py`, `tests/unit/test_lint_runner.py`, `tests/integration/test_lint_integration.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_lint_runner.py tests/integration/test_lint_integration.py`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P2.T1: Implement atomic content-hash lint result cache under `.gd-tools/cache/lint/` with `gdlintrc` and `gdtoolkit` invalidation** — covers: FR-2
-- [ ] **P2.T2: Add `ThreadPoolExecutor` parallel execution (`--jobs`/`-j`, `--no-cache`) and deterministic issue ordering to `lint_runner.py` & `commands/lint.py`** — covers: FR-2
-- [ ] **P2.T3: Add unit and integration tests for cached/parallel lint, `--fix` cache safety, `--no-cache`, and invalid `--jobs` handling** — covers: AC-2
+- [x] **P2.T1: Implement atomic content-hash lint result cache under `.gd-tools/cache/lint/` with `gdlintrc` and `gdtoolkit` invalidation** — covers: FR-2
+- [x] **P2.T2: Add `ThreadPoolExecutor` parallel execution (`--jobs`/`-j`, `--no-cache`) and deterministic issue ordering to `lint_runner.py` & `commands/lint.py`** — covers: FR-2
+- [x] **P2.T3: Add unit and integration tests for cached/parallel lint, `--fix` cache safety, `--no-cache`, and invalid `--jobs` handling** — covers: AC-2
 
 ## Phase 3: Parallel & Cached Format Runner and CLI
 
