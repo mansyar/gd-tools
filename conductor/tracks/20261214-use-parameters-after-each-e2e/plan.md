@@ -1,6 +1,6 @@
 # Fix pre-existing E2E failures: use_parameters case preflight and after_each error-status classification — Implementation Plan
 
-> **Branch:** `fix/20261214-use-parameters-after-each-e2e`
+> **Branch:** `t3/use-parameters-after-e2e`
 > **Base:** `main` @ `fd7d5a969c83df506b4d6df0618e324015e47e1a`
 >
 > Phase states are `pending`, `in_progress`, `verified`, `failed`, or `blocked`.
