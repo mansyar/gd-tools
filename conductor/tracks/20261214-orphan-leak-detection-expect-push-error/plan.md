@@ -14,19 +14,16 @@
 - **Covers:** FR-1, FR-2, FR-3, FR-4, NFR-1, NFR-2, AC-1, AC-2, AC-3, AC-4
 - **Touches:** `src/gd_tools/addons/gd-tools-test/gd_tools_test.gd`, `src/gd_tools/addons/gd-tools-test/gd_tools_test_runner.gd`
 - **Verification:** `pwsh -c "ruff check src/ tests/ && black --check src/ tests/ && $env:CI='true'; pytest tests/unit -q"`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P1.T1: Add auto_free, autofree, add_child_auto_free, and add_child_autofree helpers with safe LIFO teardown in gd_tools_test.gd** — covers: FR-1
-- [ ] **P1.T2: Implement get_orphan_node_count() and assert_no_new_orphans() accounting for pending out-of-tree auto_free node subtrees** — covers: FR-2
-- [ ] **P1.T3: Track per-test orphan baseline/end delta in gd_tools_test_runner.gd, record diagnostics/warnings, and enforce GD_TOOLS_STRICT_ORPHANS** — covers: FR-3
-- [ ] **P1.T4: Implement expect_push_error() / get_captured_push_errors() and expand logger trap to match and count-aware demote expected ERROR_TYPE_ERROR hits** — covers: FR-4
+- [x] **P1.T1: Add auto_free, autofree, add_child_auto_free, and add_child_autofree helpers with safe LIFO teardown in gd_tools_test.gd** — covers: FR-1
+- [x] **P1.T2: Implement get_orphan_node_count() and assert_no_new_orphans() accounting for pending out-of-tree auto_free node subtrees** — covers: FR-2
+- [x] **P1.T3: Track per-test orphan baseline/end delta in gd_tools_test_runner.gd, record diagnostics/warnings, and enforce GD_TOOLS_STRICT_ORPHANS** — covers: FR-3
+- [x] **P1.T4: Implement expect_push_error() / get_captured_push_errors() and expand logger trap to match and count-aware demote expected ERROR_TYPE_ERROR hits** — covers: FR-4
 
-<!--
-The primary appends after acceptance:
 **Result:** verified
-**Checkpoint:** <short-sha>
+**Checkpoint:** 726264de
 **Evidence:** conductor/tracks/20261214-orphan-leak-detection-expect-push-error/verification/phase-1.md
--->
 
 ## Phase 2: Python CLI, Config, Orchestrator & Migration Scanner
 
