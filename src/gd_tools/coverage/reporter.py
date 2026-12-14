@@ -456,23 +456,19 @@ def compute_file_summary(
     Returns:
         A :class:`FileSummary` with coverage metrics.
     """
-    covered_lines = 0
-    total_lines = 0
     covered_branches = 0
     total_branches = 0
-    uncovered_lines: list[int] = []
     uncovered_branches: list[int] = []
     uncovered_branch_types: list[str] = []
 
+    # Deduplicate by source line: several plan points (statement, branch,
+    # site) can share one line, but the line counts once with max hits.
+    line_to_max_hit: dict[int, int] = {}
     for line in file_plan.lines:
-        total_lines += 1
         hit_count = file_data.hits.get(str(line.id), 0)
-
-        if hit_count > 0:
-            covered_lines += 1
-        else:
-            uncovered_lines.append(line.line)
-
+        line_to_max_hit[line.line] = max(
+            line_to_max_hit.get(line.line, 0), hit_count
+        )
         if line.type == "branch":
             total_branches += 1
             if hit_count > 0:
@@ -480,6 +476,10 @@ def compute_file_summary(
             else:
                 uncovered_branches.append(line.line)
                 uncovered_branch_types.append(line.branch_type or "unknown")
+
+    total_lines = len(line_to_max_hit)
+    covered_lines = sum(1 for h in line_to_max_hit.values() if h > 0)
+    uncovered_lines = sorted(ln for ln, h in line_to_max_hit.items() if h == 0)
 
     line_rate = covered_lines / total_lines if total_lines > 0 else 0.0
     branch_rate = (
@@ -889,7 +889,7 @@ def generate_report(
         )
 
         output_path = output_dir / "coverage_report.txt"
-        report_text = generate_terminal_report(plan, data)
+        report_text = generate_terminal_report(plan, data, color=False)
         output_path.write_text(report_text, encoding="utf-8")
     elif format == "lcov":
         from gd_tools.coverage.lcov_reporter import generate_lcov_report
@@ -904,7 +904,7 @@ def generate_report(
         output_path = output_dir / "cobertura.xml"
         generate_cobertura_report(plan, data, output_path)
     elif format == "json":
-        output_path = output_dir / "coverage.json"
+        output_path = output_dir / "coverage_report.json"
         _write_json_report(output_path, summary, file_summaries)
     elif format == "github-actions":
         output_path = output_dir / "coverage.github-actions.txt"

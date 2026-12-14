@@ -61,10 +61,10 @@ def test_cobertura_has_class_per_file(tmp_path):
     classes = tree.findall(".//class")
     assert len(classes) == 2
 
-    # Check filenames match res:// paths
+    # Check filenames have the res:// prefix stripped
     filenames = [c.get("filename") for c in classes]
-    assert "res://player.gd" in filenames
-    assert "res://enemy.gd" in filenames
+    assert "player.gd" in filenames
+    assert "enemy.gd" in filenames
 
 
 def test_cobertura_line_elements_have_attributes(tmp_path):
@@ -145,9 +145,7 @@ def test_cobertura_rates_match_computed_metrics(tmp_path):
 
     # Check per-class rates for file 0 (player.gd)
     classes = tree.findall(".//class")
-    player_cls = [c for c in classes if c.get("filename") == "res://player.gd"][
-        0
-    ]
+    player_cls = [c for c in classes if c.get("filename") == "player.gd"][0]
     player_line_rate = float(player_cls.get("line-rate"))
     player_branch_rate = float(player_cls.get("branch-rate"))
 
@@ -166,9 +164,7 @@ def test_cobertura_line_hits_correct(tmp_path):
 
     # File 0 (player.gd) hits: {0:3, 1:2, 2:1, 3:1, 4:3}
     # Lines: id0->line5, id1->line7, id2->line10, id3->line12, id4->line15
-    player_cls = [c for c in classes if c.get("filename") == "res://player.gd"][
-        0
-    ]
+    player_cls = [c for c in classes if c.get("filename") == "player.gd"][0]
     player_lines = player_cls.findall(".//line")
     player_hits = {
         int(ln.get("number")): int(ln.get("hits")) for ln in player_lines
@@ -181,7 +177,7 @@ def test_cobertura_line_hits_correct(tmp_path):
 
     # File 1 (enemy.gd) hits: {0:2, 1:5, 2:2}
     # Lines: id0->line3, id1->line5, id2->line8
-    enemy_cls = [c for c in classes if c.get("filename") == "res://enemy.gd"][0]
+    enemy_cls = [c for c in classes if c.get("filename") == "enemy.gd"][0]
     enemy_lines = enemy_cls.findall(".//line")
     enemy_hits = {
         int(ln.get("number")): int(ln.get("hits")) for ln in enemy_lines

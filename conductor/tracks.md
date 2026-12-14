@@ -384,3 +384,5 @@ _Archived tracks live in `./archive/`._
 - [x] **Track: Prune unnecessary, dead-legacy, and brittle unit tests** — [20261214-prune-unnecessary-unit-tests](./archive/20261214-prune-unnecessary-unit-tests/index.md) — chore — high
 
 - [x] **Track: Fix critical native test runtime, orchestrator, and cache bugs** — [20261214-native-runtime-orchestrator-cache-bugs](./archive/20261214-native-runtime-orchestrator-cache-bugs/index.md) — bug — high
+
+- [x] **Track: Fix coverage line/branch accuracy, JSON clobbering, and LCOV/Cobertura compliance** — [20261214-coverage-accuracy-report-fixes](./archive/20261214-coverage-accuracy-report-fixes/index.md) — bug — high

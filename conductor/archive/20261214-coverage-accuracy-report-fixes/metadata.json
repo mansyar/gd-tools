@@ -1,0 +1,31 @@
+{
+  "id": "20261214-coverage-accuracy-report-fixes",
+  "title": "Fix coverage line/branch accuracy, JSON clobbering, and LCOV/Cobertura compliance",
+  "type": "bug",
+  "status": "complete",
+  "priority": "high",
+  "depends_on": [],
+  "created_at": "2026-12-13T20:54:00Z",
+  "updated_at": "2026-12-14T11:15:00+11:00",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "fix/20261214-coverage-accuracy-report-fixes",
+  "base_branch": "main",
+  "base_sha": "4aba026b0d390c80fe5ad42031ea26cefaa452b4",
+  "progress": {
+    "phases_total": 3,
+    "phases_verified": 3,
+    "tasks_total": 13,
+    "tasks_done": 13
+  },
+  "last_checkpoint": "708d48e8",
+  "review_verdict": "PASS",
+  "review_rounds": 2,
+  "doc_sync": "updated",
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/60",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-14T11:15:00+11:00",
+  "archive_path": "conductor/archive/20261214-coverage-accuracy-report-fixes"
+}

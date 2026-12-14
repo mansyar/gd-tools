@@ -38,6 +38,8 @@ def _color_for_rate(rate: float) -> str:
 def generate_terminal_report(
     plan: CoveragePlan,
     data: CoverageData,
+    *,
+    color: bool = True,
 ) -> str:
     """Generate a Rich table coverage report as a string.
 
@@ -48,12 +50,25 @@ def generate_terminal_report(
     Args:
         plan: The instrumentation plan.
         data: The runtime coverage data.
+        color: Whether to emit ANSI color codes (default ``True``);
+            when ``False`` the report is plain text with no ANSI codes.
 
     Returns:
-        A formatted Rich table string with ANSI color codes.
+        A formatted Rich table string, containing ANSI color codes
+        only when ``color`` is enabled.
     """
     buf = io.StringIO()
-    console = Console(file=buf, force_terminal=True, width=120)
+    if color:
+        console = Console(file=buf, force_terminal=True, width=120)
+    else:
+        console = Console(
+            file=buf,
+            force_terminal=False,
+            no_color=True,
+            color_system=None,
+            width=120,
+            height=25,
+        )
 
     table = Table(title="Coverage Report", box=box.ASCII)
     table.add_column("File")

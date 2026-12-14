@@ -283,7 +283,7 @@ def build_patch_annotations(result: PatchCoverageResult) -> str:
     Each contiguous run of uncovered lines in a file renders as one
     workflow log command::
 
-        ::warning file=<path>,line=<n>,end_line=<m>,title=Uncovered in patch
+        ::warning file=<path>,line=<n>,end_line=<m>,title=Uncovered in patch::Lines <n>-<m> not covered
 
     Property values are escaped with
     :func:`gd_tools.gh_annotations.escape_gh_property`.
@@ -303,6 +303,7 @@ def build_patch_annotations(result: PatchCoverageResult) -> str:
                 f"line={start},"
                 f"end_line={end},"
                 f"title={escape_gh_property('Uncovered in patch')}"
+                f"::Lines {start}-{end} not covered"
             )
     if not lines:
         return ""

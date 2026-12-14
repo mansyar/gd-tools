@@ -103,6 +103,27 @@ def test_terminal_report_color_coding_yellow():
     assert "\x1b[33m" in result
 
 
+def test_terminal_report_no_color_has_no_ansi_escapes():
+    """color=False yields plain text with zero ANSI escapes (AC-5/NFR-1)."""
+    plan = read_plan_json(_PLAN_FIXTURE)
+    data = read_coverage_json(_PARTIAL_COV)
+    result = generate_terminal_report(plan, data, color=False)
+    assert "\x1b[" not in result
+    assert "Coverage Report" in result
+
+
+def test_text_format_file_has_no_ansi_escapes(tmp_path):
+    """generate_report(format='text') file content is ANSI-free."""
+    from gd_tools.coverage.reporter import generate_report
+
+    plan = read_plan_json(_PLAN_FIXTURE)
+    data = read_coverage_json(_PARTIAL_COV)
+    result = generate_report(plan, data, tmp_path, format="text")
+    content = result.output_path.read_text(encoding="utf-8")
+    assert result.output_path.name == "coverage_report.txt"
+    assert "\x1b[" not in content
+
+
 def test_terminal_report_color_coding_red():
     """Red color markers present for <50% coverage (zero coverage)."""
     plan = read_plan_json(_PLAN_FIXTURE)

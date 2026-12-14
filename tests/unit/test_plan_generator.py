@@ -85,11 +85,13 @@ def test_coverage_plan_construction_with_files():
 
 
 def test_line_plan_type_field_values():
-    """LinePlan type field accepts 'statement' and 'branch'."""
+    """LinePlan type field accepts 'statement', 'branch', and 'site'."""
     lp_stmt = LinePlan(line=1, id=0, type="statement")
     lp_branch = LinePlan(line=2, id=1, type="branch", branch_type="loop_body")
+    lp_site = LinePlan(line=3, id=2, type="site", branch_type="and_site")
     assert lp_stmt.type == "statement"
     assert lp_branch.type == "branch"
+    assert lp_site.type == "site"
 
 
 # --- write_plan_json ---
@@ -207,7 +209,9 @@ def test_generate_plan_emits_current_version(tmp_path):
     )
     plan = generate_plan(str(tmp_path))
 
+    assert PLAN_VERSION == 10
     assert plan.version == PLAN_VERSION
+    assert plan.version == 10
 
 
 def test_read_plan_json_accepts_current_version(tmp_path):
@@ -313,6 +317,35 @@ def test_cache_v4_plan_is_regenerated_with_outdated_reason(tmp_path):
     assert "4" in status.reason
     assert f"expected {PLAN_VERSION}" in status.reason
     assert plan.version == PLAN_VERSION
+    assert plan.files  # a fresh plan was generated
+
+
+def test_cache_v9_plan_is_regenerated_with_outdated_reason(tmp_path):
+    """A v9 cache file -- carrying ``<op>_site`` as ``"branch"`` -- is a miss.
+
+    Version 9 stored boolop entry sites as branch points, inflating
+    branch denominators. A v9 cache must regenerate under v10 so the
+    sites are re-emitted as ``"site"`` points.
+    """
+    cache_path = tmp_path / "plan.json"
+    _write_cached_plan(
+        tmp_path,
+        cache_path,
+        {"player.gd": "extends Node\nfunc _ready():\n    print(1)\n"},
+    )
+    data = json.loads(cache_path.read_text(encoding="utf-8"))
+    data["version"] = 9
+    cache_path.write_text(json.dumps(data), encoding="utf-8")
+
+    plan, status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+
+    assert status.hit is False
+    assert "9" in status.reason
+    assert f"expected {PLAN_VERSION}" in status.reason
+    assert plan.version == PLAN_VERSION
+    assert plan.version == 10
     assert plan.files  # a fresh plan was generated
 
 

@@ -55,9 +55,12 @@ def _expression_plan() -> CoveragePlan:
     """A one-file plan with a statement and all eight expression arms."""
     lines = [LinePlan(line=4, id=0, type="statement")]
     for arm_id, (branch_type, line) in enumerate(EXPRESSION_ARMS, start=1):
+        point_type = (
+            "site" if branch_type in ("and_site", "or_site") else "branch"
+        )
         lines.append(
             LinePlan(
-                line=line, id=arm_id, type="branch", branch_type=branch_type
+                line=line, id=arm_id, type=point_type, branch_type=branch_type
             )
         )
     return CoveragePlan(
@@ -93,9 +96,9 @@ def test_expression_arms_count_in_branch_denominator():
 
     summary = compute_summary(plan, data)
 
-    assert summary.total_branches == 8
-    assert summary.covered_branches == 4
-    assert summary.branch_rate == 0.5
+    assert summary.total_branches == 6
+    assert summary.covered_branches == 2
+    assert summary.branch_rate == 2 / 6
 
 
 def test_uncovered_expression_arm_fails_branch_threshold(tmp_path):
@@ -186,17 +189,17 @@ def test_render_uncovered_panels_expression_arm_annotations():
     console.print(panels)
     output = console.file.getvalue()
 
-    assert "4 (and_site)" in output
+    assert "and_site" not in output
+    assert "or_site" not in output
     assert "4 (and_right)" in output
     assert "4 (and_short)" in output
-    assert "6 (or_site)" in output
     assert "6 (or_right)" in output
     assert "6 (or_short)" in output
     assert "8 (assert_true)" in output
     assert "8 (assert_false)" in output
     # Per-arm entries: one line-number occurrence per uncovered arm.
-    assert output.count("4 (") == 3
-    assert output.count("6 (") == 3
+    assert output.count("4 (") == 2
+    assert output.count("6 (") == 2
     assert output.count("8 (") == 2
 
 
@@ -204,30 +207,25 @@ def test_render_uncovered_panels_expression_arm_annotations():
 
 
 def test_lcov_branch_counts_include_expression_arms(tmp_path):
-    """BRF/BRH include branch lines that carry expression arms.
-
-    lcov aggregates per source line (max arm hit wins), matching the
-    existing ternary behavior: a line counts as one branch record.
-    """
+    """BRF/BRH count each branch arm; sites are not branches."""
     plan = _expression_plan()
     data = _expression_data({"and_site", "and_right", "and_short"})
 
     output = generate_lcov_report(plan, data, tmp_path / "coverage.info")
     lines = output.read_text(encoding="utf-8").splitlines()
 
-    assert "BRF:3" in lines
-    assert "BRH:1" in lines
+    assert "BRF:6" in lines
+    assert "BRH:2" in lines
     assert "BRDA:4,0,0,1" in lines
+    assert "BRDA:4,0,1,1" in lines
     assert "BRDA:6,0,0,0" in lines
+    assert "BRDA:6,0,1,0" in lines
     assert "BRDA:8,0,0,0" in lines
+    assert "BRDA:8,0,1,0" in lines
 
 
 def test_cobertura_branch_rate_includes_expression_arms(tmp_path):
-    """Cobertura marks expression-arm lines as branch lines.
-
-    Cobertura aggregates per source line like the existing ternary
-    behavior: the line carries branch=true with combined hits.
-    """
+    """Cobertura branch totals count each arm (sites excluded)."""
     plan = _expression_plan()
     data = _expression_data({"and_site", "and_right", "and_short"})
 
@@ -235,7 +233,8 @@ def test_cobertura_branch_rate_includes_expression_arms(tmp_path):
     root = ET.parse(tmp_path / "cobertura.xml").getroot()
 
     assert root.get("branch-rate") == "0.3333"
-    assert root.get("branches-valid") == "3"
+    assert root.get("branches-valid") == "6"
+    assert root.get("branches-covered") == "2"
 
 
 def _snapshot(hits_by_id: dict[int, int]) -> BaselineSnapshot:
@@ -259,5 +258,5 @@ def test_diff_counts_expression_arm_deltas():
     fd = result.files[0]
 
     assert fd.base_covered_branches == 0
-    assert fd.head_covered_branches == 2
-    assert fd.covered_branch_delta == 2
+    assert fd.head_covered_branches == 1
+    assert fd.covered_branch_delta == 1
