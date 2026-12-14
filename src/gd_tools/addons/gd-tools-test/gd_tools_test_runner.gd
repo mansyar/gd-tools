@@ -441,13 +441,15 @@ func _run_test_attempt(
 	var cleanup_failure_start: int = test_context.get_failures().size()
 	var cleanup_failures: Array[Dictionary] = []
 	var cleanup_timed_out := false
+	var cleanup_script_errors: Array = []
 	if test_context.has_method("after_each"):
 		_begin_error_trap(test_context)
 		if timed_out:
 			await _run_cleanup(test_context, "after_each", timeout_seconds)
 		else:
 			await _await_test_call(test_context, "after_each")
-		_end_error_trap()
+		var cleanup_trap_result := _end_error_trap()
+		cleanup_script_errors = cleanup_trap_result.get("script_errors", [])
 		cleanup_timed_out = _test_timeout_reached
 		if cleanup_timed_out:
 			timed_out = true
@@ -478,15 +480,30 @@ func _run_test_attempt(
 		# escalate below: they are infrastructure, not the test's verdict.
 		status = "skipped"
 		message = test_context.get_skip_reason()
-	if not cleanup_failures.is_empty() or cleanup_timed_out:
+	if (
+		not cleanup_failures.is_empty()
+		or cleanup_timed_out
+		or not cleanup_script_errors.is_empty()
+	):
 		status = "error"
-		# A cleanup failure is infrastructure, but the assertion that failed
-		# first is the actionable part, so both are reported.
-		var cleanup_message := (
-			"after_each timed out after %.3f seconds" % timeout_seconds
-			if cleanup_timed_out
-			else "after_each failed: %s" % _failure_message(cleanup_failures)
-		)
+		# Cleanup is infrastructure: keep every actionable cause visible, so a
+		# script error that aborted the hook is reported alongside the body
+		# failure, a cleanup assertion failure and a cleanup timeout.
+		var cleanup_parts: Array[String] = []
+		if cleanup_timed_out:
+			cleanup_parts.append(
+				"after_each timed out after %.3f seconds" % timeout_seconds
+			)
+		if not cleanup_failures.is_empty():
+			cleanup_parts.append(
+				"after_each failed: %s" % _failure_message(cleanup_failures)
+			)
+		if not cleanup_script_errors.is_empty():
+			cleanup_parts.append(
+				"after_each script error: %s"
+				% _script_error_message(cleanup_script_errors)
+			)
+		var cleanup_message := "; ".join(cleanup_parts)
 		message = (
 			"%s; %s" % [message, cleanup_message] if not message.is_empty() else cleanup_message
 		)
