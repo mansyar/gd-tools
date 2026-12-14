@@ -148,7 +148,10 @@ All three phases (P1.T1–P1.T3, P2.T1–P2.T4, P3.T1–P3.T3) are marked comple
 
 ## Doc sync
 
-`pending`
+`none` — the review fixes changed internal behavior (pipe tail buffering, TOML
+scalar parsing, success-header gating) inside the contract already documented in
+`docs/USER_GUIDE.md` §7; the one user-facing wording defect (F7) was corrected in
+Phase R1. `conductor/tech-stack.md` already records the pipe-capture behavior.
 
 ## History
 
