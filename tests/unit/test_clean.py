@@ -1,7 +1,8 @@
 """Unit tests for the ``gd-tools clean`` core module (``gd_tools.clean``).
 
 Covers the ``run_clean`` contract from the track spec:
-- per-flag targets (coverage / artifacts / baselines / cache),
+- per-flag targets (coverage / artifacts / baselines / cache, including
+  the lint/format cache root),
 - ``--all`` removing everything,
 - missing targets reported as "nothing to remove" (no exception),
 - ``--baselines``+``--coverage`` subsumption,
@@ -107,6 +108,36 @@ def test_cache_flag_removes_the_preflight_cache(tmp_path):
     assert not preflight_entry.exists()
 
 
+def test_cache_flag_also_removes_lint_and_format_cache(tmp_path):
+    """--cache clears the shared lint/format cache root as well as native."""
+    root = _make_project(tmp_path)
+    tool_cache = root / ".gd-tools" / "cache"
+    _write(tool_cache / "lint" / "abc123.json", 40)
+    _write(tool_cache / "format" / "def456.json", 60)
+
+    result = run_clean(cache=True, project_root=root)
+
+    entry = _status(result, "tool_cache")
+    assert not tool_cache.exists()
+    assert entry.status == "removed"
+    assert entry.freed_bytes == 100
+    assert entry.path == tool_cache
+    # The native scratch target is still cleared by the same flag.
+    assert _status(result, "cache").status == "removed"
+    assert result.freed_bytes == CACHE_BYTES + 64 + 100
+
+
+def test_tool_cache_survives_other_targets(tmp_path):
+    root = _make_project(tmp_path)
+    tool_cache = root / ".gd-tools" / "cache"
+    _write(tool_cache / "lint" / "abc123.json", 40)
+
+    result = run_clean(coverage=True, project_root=root)
+
+    assert tool_cache.exists()
+    assert all(entry.name != "tool_cache" for entry in result.targets)
+
+
 def test_baselines_flag_removes_only_baseline_json(tmp_path):
     root = _make_project(tmp_path)
     result = run_clean(baselines=True, project_root=root)
@@ -137,6 +168,27 @@ def test_all_removes_every_target_directory(tmp_path):
         + ARTIFACT_BYTES
         + CACHE_BYTES
         + 64
+    )
+
+
+def test_all_removes_lint_and_format_cache(tmp_path):
+    root = _make_project(tmp_path)
+    tool_cache = root / ".gd-tools" / "cache"
+    _write(tool_cache / "lint" / "abc123.json", 40)
+    _write(tool_cache / "format" / "def456.json", 60)
+
+    result = run_clean(all=True, project_root=root)
+
+    assert not tool_cache.exists()
+    assert _status(result, "tool_cache").status == "removed"
+    assert result.freed_bytes == (
+        COVERAGE_BYTES
+        + 100
+        + BASELINE_BYTES
+        + ARTIFACT_BYTES
+        + CACHE_BYTES
+        + 64
+        + 100
     )
 
 
@@ -243,6 +295,31 @@ def test_no_flags_returns_inventory_without_deleting(tmp_path):
     assert (root / ".gd-tools" / "coverage" / "coverage.json").exists()
     assert (root / ".gd-tools" / "artifacts").exists()
     assert (root / ".gd-tools" / "native").exists()
+
+
+def test_inventory_reports_lint_and_format_cache(tmp_path):
+    root = _make_project(tmp_path)
+    tool_cache = root / ".gd-tools" / "cache"
+    _write(tool_cache / "lint" / "abc123.json", 40)
+
+    result = run_clean(project_root=root)
+
+    entry = _status(result, "tool_cache")
+    assert entry.status == "present"
+    assert entry.freed_bytes == 40
+    assert tool_cache.exists()
+
+
+def test_dry_run_reports_would_remove_tool_cache(tmp_path):
+    root = _make_project(tmp_path)
+    tool_cache = root / ".gd-tools" / "cache"
+    _write(tool_cache / "format" / "def456.json", 60)
+
+    result = run_clean(cache=True, dry_run=True, project_root=root)
+
+    assert _status(result, "tool_cache").status == "would-remove"
+    assert _status(result, "tool_cache").freed_bytes == 60
+    assert tool_cache.exists()
 
 
 def test_no_flags_inventory_reports_absent_targets(tmp_path):
