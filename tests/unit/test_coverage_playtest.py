@@ -18,6 +18,8 @@ from gd_tools.coverage.playtest import run_playtest_coverage
 from gd_tools.errors import GdToolsError
 from gd_tools.godot import GodotInfo
 
+pytestmark = pytest.mark.unit
+
 GODOT_INFO = GodotInfo(path="godot-fake", version="4.7.1", is_valid=True)
 
 PROJECT_GODOT_TEMPLATE = """
@@ -30,7 +32,9 @@ run/main_scene="{main_scene}"
 """
 
 
-def _make_project(tmp_path: Path, main_scene: str | None) -> Path:
+def _make_project(
+    tmp_path: Path, main_scene: str | None, *, with_autoload: bool = True
+) -> Path:
     """Create a minimal Godot project with one instrumentable script."""
     project = tmp_path / "proj"
     (project / "scripts").mkdir(parents=True)
@@ -43,6 +47,11 @@ def _make_project(tmp_path: Path, main_scene: str | None) -> Path:
     godot_file = 'config_version=5\n\n[application]\n\nconfig/name="P"\n'
     if main_scene is not None:
         godot_file += f'run/main_scene="{main_scene}"\n'
+    if with_autoload:
+        godot_file += (
+            "\n[autoload]\n\n_GDTCoverage="
+            '"*res://addons/gd-tools-coverage/coverage.gd"\n'
+        )
     (project / "project.godot").write_text(godot_file, encoding="utf-8")
     return project
 
@@ -412,3 +421,124 @@ def test_playtest_uses_default_interval_without_timeout(playtest_env):
 
     env = playtest_env["captured"]["env"]
     assert env["GD_TOOLS_COVERAGE_PLAYTEST_INTERVAL"] == "5.0"
+
+
+# --- startup parity gates (Phase 2: addon / autoload / Godot / omissions) ---
+
+
+def test_playtest_missing_autoload_raises_exit_2_before_launch(
+    tmp_path, monkeypatch
+):
+    """Without the _GDTCoverage autoload the tracker cannot run: fail fast."""
+    project = _make_project(
+        tmp_path, main_scene="res://scenes/main.tscn", with_autoload=False
+    )
+    captured: dict = {}
+    monkeypatch.setattr(
+        "gd_tools.coverage.playtest.find_project_root", lambda: project
+    )
+    monkeypatch.setattr(
+        "gd_tools.coverage.playtest.find_godot", lambda config: GODOT_INFO
+    )
+    monkeypatch.setattr(
+        "gd_tools.coverage.playtest.run_godot", _fake_run_godot(captured)
+    )
+    config = GdToolsConfig()
+
+    with pytest.raises(GdToolsError) as excinfo:
+        run_playtest_coverage(config)
+
+    assert excinfo.value.exit_code == 2
+    assert "_GDTCoverage" in str(excinfo.value)
+    assert "gd-tools init" in str(excinfo.value)
+    assert captured == {}, "the game session must not launch without data"
+
+
+def test_playtest_invalid_godot_version_warns_and_continues(
+    playtest_env, monkeypatch
+):
+    """An unsupported Godot warns (like `gd-tools init`), then runs."""
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        "gd_tools.coverage.playtest.output.print_warning", warnings.append
+    )
+    monkeypatch.setattr(
+        "gd_tools.coverage.playtest.find_godot",
+        lambda config: GodotInfo(
+            path="godot-old", version="4.4.0", is_valid=False
+        ),
+    )
+
+    result = run_playtest_coverage(GdToolsConfig())
+
+    assert result.output_path is not None
+    assert any("4.4.0" in w and "4.5.0" in w for w in warnings), warnings
+    assert playtest_env["captured"] != {}, "the session still launched"
+
+
+def _add_second_script(project: Path) -> None:
+    """Add a script the fake playtest session will not instrument."""
+    (project / "scripts" / "other.gd").write_text(
+        "extends Node\n\nfunc helper() -> int:\n\treturn 2\n",
+        encoding="utf-8",
+    )
+
+
+def test_playtest_omission_warns_with_instrumented_figure(
+    playtest_env, monkeypatch
+):
+    """An uninstrumented plan target is named, with both figures shown."""
+    _add_second_script(playtest_env["project"])
+    warnings: list[str] = []
+    infos: list[str] = []
+    monkeypatch.setattr(
+        "gd_tools.coverage.playtest.output.print_warning", warnings.append
+    )
+    monkeypatch.setattr(
+        "gd_tools.coverage.playtest.output.print_info", infos.append
+    )
+
+    result = run_playtest_coverage(GdToolsConfig())
+
+    assert result.output_path is not None
+    assert any("partial" in w.lower() for w in warnings), warnings
+    # Exactly one scripted path is named as the omitted target.
+    named = [w for w in warnings if "res://scripts/" in w]
+    assert len(named) == 1, named
+    assert ("subject.gd" in named[0]) != ("other.gd" in named[0]), named
+    assert any("1/2 instrumented" in i for i in infos), infos
+    assert any("whole plan" in i for i in infos), infos
+
+
+def test_playtest_omission_with_min_gate_raises_exit_2(
+    playtest_env, monkeypatch
+):
+    """--min over a partial measurement refuses with exit 2 (FR-4)."""
+    _add_second_script(playtest_env["project"])
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        "gd_tools.coverage.playtest.output.print_warning", warnings.append
+    )
+
+    with pytest.raises(GdToolsError) as excinfo:
+        run_playtest_coverage(GdToolsConfig(), min_percent=1)
+
+    assert excinfo.value.exit_code == 2
+    assert "incomplete" in str(excinfo.value)
+    assert "--min 1" in str(excinfo.value)
+    named = [w for w in warnings if "res://scripts/" in w]
+    assert len(named) == 1, named
+    # The partial report is still written so the figures stay inspectable.
+    assert excinfo.value.report_result.output_path.is_file()
+
+
+def test_playtest_omission_with_min_branch_gate_raises_exit_2(playtest_env):
+    """--min-branch alone also refuses a partial measurement (FR-4)."""
+    _add_second_script(playtest_env["project"])
+
+    with pytest.raises(GdToolsError) as excinfo:
+        run_playtest_coverage(GdToolsConfig(), min_branch_percent=1)
+
+    assert excinfo.value.exit_code == 2
+    assert "incomplete" in str(excinfo.value)
+    assert "--min-branch 1" in str(excinfo.value)

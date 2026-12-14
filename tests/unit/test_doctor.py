@@ -361,7 +361,7 @@ def test_check_coverage_addon_passes_when_all_files_present(tmp_path):
     """Test check_coverage_addon passes when all coverage files exist."""
     cov_dir = tmp_path / "addons" / "gd-tools-coverage"
     cov_dir.mkdir(parents=True)
-    for fname in ("coverage.gd",):
+    for fname in ("coverage.gd", "coverage_core.gd"):
         (cov_dir / fname).touch()
     (cov_dir / "_version.txt").write_text("0.3.0\n")
     result = check_coverage_addon(tmp_path)
@@ -396,7 +396,7 @@ def test_check_coverage_addon_warns_when_version_file_missing(tmp_path):
     """Test check_coverage_addon warns when addon files present but version file missing."""
     cov_dir = tmp_path / "addons" / "gd-tools-coverage"
     cov_dir.mkdir(parents=True)
-    for fname in ("coverage.gd",):
+    for fname in ("coverage.gd", "coverage_core.gd"):
         (cov_dir / fname).touch()
     result = check_coverage_addon(tmp_path)
     assert result.passed is True
@@ -411,7 +411,7 @@ def test_check_coverage_addon_warns_when_stale(tmp_path):
     """Test check_coverage_addon warns with both versions when addon is stale."""
     cov_dir = tmp_path / "addons" / "gd-tools-coverage"
     cov_dir.mkdir(parents=True)
-    for fname in ("coverage.gd",):
+    for fname in ("coverage.gd", "coverage_core.gd"):
         (cov_dir / fname).touch()
     (cov_dir / "_version.txt").write_text("0.2.0\n")
     result = check_coverage_addon(tmp_path)
@@ -428,7 +428,7 @@ def test_check_coverage_addon_warns_when_unparseable_version(tmp_path):
     """Test check_coverage_addon warns when addon version is unparseable."""
     cov_dir = tmp_path / "addons" / "gd-tools-coverage"
     cov_dir.mkdir(parents=True)
-    for fname in ("coverage.gd",):
+    for fname in ("coverage.gd", "coverage_core.gd"):
         (cov_dir / fname).touch()
     (cov_dir / "_version.txt").write_text("not-a-version\n")
     result = check_coverage_addon(tmp_path)

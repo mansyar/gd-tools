@@ -42,6 +42,14 @@ NATIVE_ADDON = (
     / "addons"
     / "gd-tools-test"
 )
+COVERAGE_CORE = (
+    Path(__file__).parent.parent.parent
+    / "src"
+    / "gd_tools"
+    / "addons"
+    / "gd-tools-coverage"
+    / "coverage_core.gd"
+)
 
 
 def _prepare_project(
@@ -55,6 +63,13 @@ def _prepare_project(
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(dedent(content), encoding="utf-8")
     shutil.copytree(NATIVE_ADDON, project / "addons" / "gd-tools-test")
+    (project / "addons" / "gd-tools-coverage").mkdir(
+        parents=True, exist_ok=True
+    )
+    shutil.copy2(
+        COVERAGE_CORE,
+        project / "addons" / "gd-tools-coverage" / "coverage_core.gd",
+    )
 
     import_godot_project(godot_bin, project)
     return project

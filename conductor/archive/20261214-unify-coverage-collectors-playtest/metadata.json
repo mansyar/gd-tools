@@ -1,0 +1,33 @@
+{
+  "id": "20261214-unify-coverage-collectors-playtest",
+  "title": "Unify GDScript coverage collectors and fix playtest/addon parity",
+  "type": "refactor",
+  "status": "complete",
+  "priority": "high",
+  "depends_on": [
+    "20261214-coverage-accuracy-report-fixes"
+  ],
+  "created_at": "2026-12-14T00:50:00Z",
+  "updated_at": "2026-12-14T12:46:00+11:00",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "t3/unify-coverage-collectors-playtest",
+  "base_branch": "main",
+  "base_sha": "4ee1fdce067798b22139c4f629164696435ff259",
+  "progress": {
+    "phases_total": 3,
+    "phases_verified": 3,
+    "tasks_total": 10,
+    "tasks_done": 10
+  },
+  "last_checkpoint": "9b400b49",
+  "review_verdict": "PASS",
+  "review_rounds": 1,
+  "doc_sync": "none",
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/62",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-14T12:46:00+11:00",
+  "archive_path": "conductor/archive/20261214-unify-coverage-collectors-playtest"
+}

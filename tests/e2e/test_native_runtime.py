@@ -33,6 +33,14 @@ NATIVE_ADDON = (
     / "addons"
     / "gd-tools-test"
 )
+COVERAGE_CORE = (
+    Path(__file__).parent.parent.parent
+    / "src"
+    / "gd_tools"
+    / "addons"
+    / "gd-tools-coverage"
+    / "coverage_core.gd"
+)
 
 
 def _prepare_project(tmp_path: Path, godot_bin: str) -> Path:
@@ -40,6 +48,13 @@ def _prepare_project(tmp_path: Path, godot_bin: str) -> Path:
     project = tmp_path / "native_test_project"
     shutil.copytree(NATIVE_FIXTURE, project)
     shutil.copytree(NATIVE_ADDON, project / "addons" / "gd-tools-test")
+    (project / "addons" / "gd-tools-coverage").mkdir(
+        parents=True, exist_ok=True
+    )
+    shutil.copy2(
+        COVERAGE_CORE,
+        project / "addons" / "gd-tools-coverage" / "coverage_core.gd",
+    )
 
     import_godot_project(godot_bin, project)
     return project
@@ -97,6 +112,13 @@ def test_native_fixture_loads_without_gut(godot_bin, tmp_path):
     project = tmp_path / "native_test_project"
     shutil.copytree(NATIVE_FIXTURE, project)
     shutil.copytree(NATIVE_ADDON, project / "addons" / "gd-tools-test")
+    (project / "addons" / "gd-tools-coverage").mkdir(
+        parents=True, exist_ok=True
+    )
+    shutil.copy2(
+        COVERAGE_CORE,
+        project / "addons" / "gd-tools-coverage" / "coverage_core.gd",
+    )
 
     import_godot_project(godot_bin, project)
 

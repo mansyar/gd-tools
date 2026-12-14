@@ -56,7 +56,7 @@ reporting) and GDScript (runtime instrumentation).
 | Phase | Language | Component | Responsibility |
 |-------|----------|-----------|----------------|
 | 1. Plan generation | Python | `coverage/plan_generator.py` | Parse GDScript via Lark AST, identify trackable lines and branches, emit `plan.json` |
-| 2. Runtime instrumentation | GDScript | `gd_tools_native_coverage.gd` (native), `coverage.gd` (playtest) | Inject tracker calls into source at runtime, activate the tracker, collect hit data, write `coverage.json` |
+| 2. Runtime instrumentation | GDScript | `gd_tools_native_coverage.gd` (native), `coverage.gd` (playtest), shared `coverage_core.gd` | Inject tracker calls into source at runtime, activate the tracker, collect hit data, write `coverage.json` |
 | 3. Report generation | Python | `coverage/reporter.py` | Cross-reference plan with hit data, compute metrics, emit reports (HTML, LCOV, Cobertura, text) |
 
 > **Native runtime note:** in the current flow, Phase 2 runs inside each
@@ -64,7 +64,9 @@ reporting) and GDScript (runtime instrumentation).
 > which reuses the same plan format and tracker mechanics. The bundled
 > `coverage.gd` now serves only playtest mode; the GUT hook scripts that
 > once drove Phase 2 were removed - they extended `GutHookScript`, the
-> base class the GUT-bridge removal deleted.
+> base class the GUT-bridge removal deleted. Both collectors preload the
+> single shared `coverage_core.gd` and delegate the instrumentation
+> logic to it (see §5.2), so Phase 2 exists in exactly one place.
 
 ### Comparison with Alternatives
 
@@ -528,12 +530,14 @@ it treat it as empty when absent --- the schema version stays `1`.
 ## 5. Component Details
 
 > The GDScript components in this part originate from the legacy
-> GUT-hook era. Only `coverage.gd` still ships (playtest mode); the
+> GUT-hook era. `coverage.gd` (playtest mode) and the shared
+> `coverage_core.gd` still ship; the
 > `pre_run_hook.gd`/`post_run_hook.gd` hooks were removed - they
 > extended `GutHookScript`, deleted by the GUT-bridge removal. The
 > native test runtime activates coverage through
-> `gd_tools_native_coverage.gd` (Section 11.11), which reuses the
-> same instrumentation plan and tracker mechanics without GUT hooks.
+> `gd_tools_native_coverage.gd` (Section 11.11), which preloads the
+> same `coverage_core.gd` and reuses the same instrumentation plan and
+> tracker mechanics without GUT hooks.
 
 ### 5.1 plan_generator.py
 
@@ -576,12 +580,43 @@ sequential `id`, and appends a `LinePlan` to `self.points`.
 
 ### 5.2 coverage.gd
 
-**Location:** `src/gd_tools/addons/gd-tools-coverage/coverage.gd`
+**Location:** `src/gd_tools/addons/gd-tools-coverage/coverage.gd`,
+with the shared instrumentation core in
+`src/gd_tools/addons/gd-tools-coverage/coverage_core.gd` (same
+directory, deployed alongside it).
 
 **Responsibility:** Autoload singleton registered as `_GDTCoverage`
 in `project.godot` (first autoload, position 0). Instruments GDScript
 files with coverage tracking calls in `_ready()`, then records line
-hit counts during GUT test execution.
+hit counts during playtest sessions (and, in the legacy flow, test
+execution). Hit storage and the active flag are class-level
+**static** state behind a `class_name GdToolsCoverage` static
+callable, so tracker calls injected into `static func` bodies --
+where the autoload singleton is unreachable -- still record hits
+into exactly the storage the `_GDTCoverage` instance reads.
+
+**Shared core (`coverage_core.gd`):** a stateless `RefCounted`
+module that both this autoload and the native collector
+(`gd_tools_native_coverage.gd`, §11.11) preload as `CORE` and
+delegate to, so the instrumentation logic exists in exactly one
+place: branch validation (`KNOWN_BRANCH_TYPES` -- a plan carrying an
+unknown `branch_type` is rejected loudly instead of being silently
+mis-measured), operand wrapping, header scanning
+(`_find_header_end`, skipping blank lines after a header colon via
+`_detect_body_indent` so a blank line cannot dedent the tracker out
+of the block), tracker injection (`_inject_trackers`, carrying
+same-line `@warning_ignore` prefixes from the plan's
+`warning_ignores` entries), short-circuit short-arm derivation,
+payload assembly (`build_coverage_json`), and atomic JSON writes
+(`write_json_atomic`: a `.tmp` sibling renamed over the target, so
+a killed playtest cannot leave a truncated payload). The core is
+stateless -- collectors own their hit storage, active flag, omitted
+list, and derived pairs and pass them in; the only per-collector
+difference is the tracker symbol injected into instrumented source
+(`GdToolsCoverage` for playtest, `GdToolsNativeCoverage` for the
+native runner), passed to the wrapping/injection helpers. This
+autoload keeps only lifecycle: playtest-vs-hook activation, the
+periodic/exit flush, and omission logging.
 
 **Instrumentation:** In `_ready()`, the autoload checks the
 `GD_TOOLS_COVERAGE_PLAN` environment variable. If set, it loads and
@@ -600,12 +635,18 @@ the `hit()` method returns immediately ---
 a single boolean check for minimal overhead.
 
 **Data structure:** Hits are stored as a nested dictionary:
-`_hits[file_id][line_id] = count`. The `hit(file_id, line_id)` method
-increments the count for the given pair.
+`_hits[file_id][line_id] = count` (static class state). The static
+`hit(file_id, line_id)` entrypoint increments the count for the
+given pair via the core's `record_hit`; `hit_ret`/`hit_bool` wrap
+ternary/boolean/assert operands and pass the value through
+unchanged.
 
 **Key methods:**
 
-- `hit(file_id, line_id)` --- records a hit (no-op when inactive).
+- `hit(file_id, line_id)` / `hit_ret(file_id, line_id, value)` /
+  `hit_bool(file_id, true_id, false_id, value)` (all static) ---
+  record a hit (no-op when inactive); the `_ret`/`_bool` forms pass
+  the tracked value through so wrapped operands evaluate once.
 - `get_hits()` --- returns the full hits dictionary.
 - `reset()` --- clears all recorded hits.
 - `set_active(active)` --- programmatically activates/deactivates
@@ -615,8 +656,15 @@ increments the count for the given pair.
   (moved from `pre_run_hook.gd` in Track 24.5).
 - `_instrument_file(file_entry)` --- instruments a single file via
   `load()` -> modify `source_code` -> `reload()`.
-- `_inject_trackers(source, file_id, lines)` --- injects tracker calls
-  bottom-to-top to preserve line numbers.
+- `_inject_trackers(source, file_id, lines, warning_ignores)` ---
+  injects tracker calls bottom-to-top to preserve line numbers;
+  delegates to the core with the `GdToolsCoverage` tracker symbol.
+  `_instrument_file` passes the plan file entry's `warning_ignores`
+  through, so same-line `@warning_ignore(...)` prefixes keep
+  `:=`-inferred wrapped expressions compiling.
+- `_build_coverage_json(hits, omitted)` / `_write_json(path, data)`
+  --- delegate payload assembly and the atomic `.tmp`-rename write
+  to the core (`build_coverage_json` / `write_json_atomic`).
 - `_record_omission(file_id, path, what, cause, fix)` --- records a
   target the collector could not instrument and emits it as a
   `push_warning` with `Cause:`/`Fix:` lines. Per-target failures are
@@ -1397,7 +1445,13 @@ format rather than two.
 Instrumentation happens in memory through the Script API. The tracker is reached
 through a static callable, so instrumented code pays no lookup cost per hit.
 On completion it writes the same `coverage.json` shape the Python reporter
-already consumes.
+already consumes. The collector preloads the same shared
+`res://addons/gd-tools-coverage/coverage_core.gd` as the playtest autoload
+(§5.2) and delegates branch validation, operand wrapping, header scanning
+(including blank-line-tolerant body-indent detection), tracker injection
+(with each collector's own tracker symbol, `GdToolsNativeCoverage` here),
+short-arm derivation, payload assembly, and atomic writes to it; only hit
+storage, the active flag, and the omitted list stay collector-owned.
 
 A target the collector cannot instrument --- a stale plan referencing a
 deleted file, a script that fails `load()`, a script that rejects tracker
@@ -1409,8 +1463,13 @@ plan and the broken script get distinct messages, discriminated by
 `FileAccess.file_exists`. The runner surfaces each omission as an
 `engine_warnings` entry and in the run result's
 `diagnostics.coverage_omissions` --- never as an engine error, so a partial
-measurement cannot fail the run on its own (the `--min` threshold governs
-that separately). When a target fails to load, Godot itself prints
+measurement cannot fail the native run on its own (the `--min` threshold
+governs that separately). The playtest path is stricter on the Python side:
+`coverage run` reconciles the same omissions against the plan, warns per
+target, reports percentages of the instrumented set alongside the whole
+plan, and -- when a `--min`/`--min-branch` gate is set -- refuses the
+partial measurement with exit code 2 (distinct from the exit-1 percentage
+threshold), still writing the report first. When a target fails to load, Godot itself prints
 `SCRIPT ERROR:`/`ERROR:` lines while the collector attempts instrumentation;
 the runner snapshots the log after activation and demotes exactly those
 activation-window errors to warnings, so they ride the omission's evidence
