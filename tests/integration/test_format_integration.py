@@ -248,3 +248,128 @@ def test_format_respects_same_excludes_as_gdformatrc(tmp_path):
     assert addon_file.read_text() == original_addon
     # root file formatted
     assert bad_file.read_text() != original_bad
+
+
+# --- Parallel execution and cache via the CLI (FR-3 / FR-4 / AC-3) ---
+
+
+def test_format_jobs_flag_matches_serial(tmp_path):
+    """``--jobs 4`` produces the same report as ``--jobs 1``."""
+    _copy_fixture(tmp_path, "clean.gd")
+    _copy_fixture(tmp_path, "bad.gd")
+    runner = CliRunner()
+    mock_config = GdToolsConfig()
+
+    with patch(
+        "gd_tools.commands.format.load_config", return_value=mock_config
+    ):
+        serial = runner.invoke(
+            cli,
+            ["format", "--check", "--no-cache", "--jobs", "1", str(tmp_path)],
+        )
+        parallel = runner.invoke(
+            cli,
+            ["format", "--check", "--no-cache", "--jobs", "4", str(tmp_path)],
+        )
+
+    assert serial.exit_code == parallel.exit_code == 1
+    assert parallel.output == serial.output
+
+
+def test_format_short_jobs_flag(tmp_path):
+    """The ``-j`` shorthand is accepted by the format command."""
+    _copy_fixture(tmp_path, "clean.gd")
+    runner = CliRunner()
+
+    with patch(
+        "gd_tools.commands.format.load_config", return_value=GdToolsConfig()
+    ):
+        result = runner.invoke(
+            cli, ["format", "--check", "-j", "2", str(tmp_path)]
+        )
+
+    assert result.exit_code == 0, result.output
+    assert "All 1 file(s) are formatted" in result.output
+
+
+@pytest.mark.parametrize("value", ["0", "-2"])
+def test_format_invalid_jobs_exits_2(tmp_path, value):
+    """Non-positive job counts are argument errors (exit 2)."""
+    runner = CliRunner()
+    result = runner.invoke(cli, ["format", str(tmp_path), "--jobs", value])
+    assert result.exit_code == 2
+
+
+def test_format_no_cache_flag_forces_reformat(tmp_path, monkeypatch):
+    """A warm run hits the format cache; ``--no-cache`` reformats again."""
+    import gd_tools.format_runner as format_runner
+
+    _copy_fixture(tmp_path, "clean.gd")
+    real = format_runner.format_code
+    calls = []
+
+    def counted(code, **kwargs):
+        calls.append(code)
+        return real(code, **kwargs)
+
+    monkeypatch.setattr(format_runner, "format_code", counted)
+    runner = CliRunner()
+    args = ["format", str(tmp_path)]
+
+    with patch(
+        "gd_tools.commands.format.load_config", return_value=GdToolsConfig()
+    ):
+        first = runner.invoke(cli, args)
+        second = runner.invoke(cli, args)
+        third = runner.invoke(cli, args + ["--no-cache"])
+
+    assert first.exit_code == second.exit_code == third.exit_code == 0
+    assert len(calls) == 2
+    assert "already formatted" in first.output
+    assert "already formatted" in second.output
+    assert "already formatted" in third.output
+
+
+def test_format_check_repeated_runs_cache_safe(tmp_path):
+    """Repeated cached --check runs agree and leave files untouched."""
+    bad_file = _copy_fixture(tmp_path, "bad.gd")
+    original = bad_file.read_text()
+    runner = CliRunner()
+
+    with patch(
+        "gd_tools.commands.format.load_config", return_value=GdToolsConfig()
+    ):
+        first = runner.invoke(cli, ["format", "--check", str(tmp_path)])
+        second = runner.invoke(cli, ["format", "--check", str(tmp_path)])
+
+    assert first.exit_code == second.exit_code == 1
+    assert first.output == second.output
+    assert bad_file.read_text() == original
+
+
+def test_format_diff_parallel_matches_serial(tmp_path):
+    """Parallel ``--diff`` output is byte-identical to serial output."""
+    _copy_fixture(tmp_path, "clean.gd")
+    bad_file = _copy_fixture(tmp_path, "bad.gd")
+    original = bad_file.read_text()
+    runner = CliRunner()
+
+    with patch(
+        "gd_tools.commands.format.load_config", return_value=GdToolsConfig()
+    ):
+        serial = runner.invoke(
+            cli,
+            ["format", "--diff", "--no-cache", "--jobs", "1", str(tmp_path)],
+        )
+        parallel = runner.invoke(
+            cli,
+            ["format", "--diff", "--no-cache", "--jobs", "4", str(tmp_path)],
+        )
+        repeated = runner.invoke(
+            cli, ["format", "--diff", "--jobs", "4", str(tmp_path)]
+        )
+
+    assert serial.exit_code == parallel.exit_code == repeated.exit_code == 0
+    assert parallel.output == serial.output
+    assert repeated.output == serial.output
+    assert bad_file.read_text() == original
