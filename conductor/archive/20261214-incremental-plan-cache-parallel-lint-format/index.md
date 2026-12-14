@@ -6,7 +6,7 @@
 
 **Type:** `feature`
 **Priority:** `high`
-**Branch:** `feat/20261214-incremental-plan-cache-parallel-lint-format`
+**Branch:** `t3/incremental-plan-cache-parallel-lint-format`
 **Depends on:** `20261214-coverage-accuracy-report-fixes`
 
 ## Artifacts
