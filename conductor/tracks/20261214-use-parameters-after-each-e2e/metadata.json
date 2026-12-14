@@ -6,7 +6,7 @@
   "priority": "high",
   "depends_on": [],
   "created_at": "2026-12-14T12:36:00Z",
-  "updated_at": "2026-12-15T13:20:00Z",
+  "updated_at": "2026-12-15T14:05:00Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "t3/use-parameters-after-e2e",
@@ -19,7 +19,7 @@
     "tasks_done": 5
   },
   "last_checkpoint": "4d9fdc90",
-  "review_verdict": null,
+  "review_verdict": "BLOCK",
   "review_rounds": 0,
   "doc_sync": "pending",
   "pr_url": null,

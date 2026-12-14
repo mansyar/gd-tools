@@ -37,3 +37,16 @@
 - [x] **P2.T1: Diagnose and fix `after_each` cleanup failure `"error"` classification and suite error precedence** — covers: FR-2, FR-3, NFR-2
 - [x] **P2.T2: Verify `test_native_cli_error_status_dominates_failed_in_both_orders` and add regression tests for hook failure classification** — covers: AC-3
 - [x] **P2.T3: Run full static, unit, integration, and E2E verification suite without deselections** — covers: NFR-3, AC-4
+
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings F1, F2, F3: make the harness regression pin actually fail if checkout-first resolution regresses, cover the untested `after_each()` timeout classification, and classify a script error raised inside `after_each()` as that test's own `"error"` status rather than only escalating the suite.
+- **Depends on:** Phase 2
+- **Covers:** F1, F2, F3
+- **Touches:** `tests/unit/test_native_cli_harness.py`, `tests/e2e/test_native_integration.py`, `src/gd_tools/addons/gd-tools-test/gd_tools_test_runner.gd`
+- **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest`
+- **Status:** pending
+
+- [ ] **R1.T1: Resolve F1 — pin checkout-first resolution against a competing console script and cover the installed-CLI fallback** - covers: F1
+- [ ] **R1.T2: Resolve F2 — cover `after_each()` timeout classification after a failing body** - covers: F2
+- [ ] **R1.T3: Resolve F3 — classify `after_each()` script errors as the test's own `"error"` status** - covers: F3
