@@ -1083,6 +1083,7 @@ command-line arguments, so long paths and `res://` values survive intact.
 | `GD_TOOLS_NATIVE_LOG` | orchestrator | runner --- captured engine log |
 | `GD_TOOLS_NATIVE_SCREENSHOT` | orchestrator | runner --- failure capture path |
 | `GD_TOOLS_NATIVE_RUN_ID` | orchestrator | runner --- run identifier |
+| `GD_TOOLS_STRICT_ORPHANS` | orchestrator | runner --- when `1`, a per-test orphan leak fails the test instead of only warning (set only when strict orphans are enabled) |
 | `GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST` | preflight | preflight script |
 | `GD_TOOLS_NATIVE_PREFLIGHT_RESULT` | preflight | preflight script |
 
@@ -1103,9 +1104,16 @@ naming the remedy: add a suite extending `GdToolsTest`. The most
 useful error is the one that tells you what to do next.
 
 There is no pre-run scan of legacy `GutTest` suites: the GUT compatibility
-bridge was removed in v0.6.0, so the unsupported-construct catalog
-(property/orphan assertions, engine-error assertions) survives only inside
-the `gd-tools migrate` scanner ([docs/gut-migration.md](./gut-migration.md)).
+bridge was removed in v0.6.0, so the unsupported-construct catalog survives
+only inside the `gd-tools migrate` scanner
+([docs/gut-migration.md](./gut-migration.md); constructs that later gained
+native equivalents --- orphan assertions, expected-`push_error` matching
+--- were dropped from the catalog).
+
+The effective strict-orphans setting is folded here, not in the
+orchestrator: `--strict-orphans` / `--no-strict-orphans` win when passed,
+else `[test].strict_orphans`, and the boolean travels to
+`run_native_tests()` as `strict_orphans`.
 
 `_raise_for_native_error()` maps a terminal `error` status onto exit `2` before
 any coverage threshold is evaluated --- an infrastructure failure must not be
@@ -1163,6 +1171,12 @@ omission.
 `_merge_coverage_shards()` is order-independent by design, so coverage results
 do not depend on suite order or on whether suites ran sequentially or through
 the worker pool.
+
+Strict orphans ride the same per-suite context as the runner environment:
+when `strict_orphans` is enabled, each suite process gets
+`GD_TOOLS_STRICT_ORPHANS=1`; when disabled the variable is left unset, so
+the runner's default (warn-only) applies and no stale value can leak in
+from the parent environment.
 
 `DEFAULT_RUNNER_SCRIPT` pins the runner to
 `res://addons/gd-tools-test/gd_tools_test_runner.gd`.
@@ -1269,7 +1283,22 @@ cannot inherit mutated resources or a half-torn-down scene.
 `_capture_engine_diagnostics()` collects Godot errors and warnings into the
 result, so an engine-level complaint becomes structured test output instead of
 a line in a log nobody reads. An engine error escalates the suite to `error`,
-which is exit `2`.
+which is exit `2`. Errors matched by the test's `expect_push_error()`
+expectations are demoted out of that escalation count-aware (each matched
+error consumes one expectation, compared against the same captured log);
+unmatched errors and script errors still escalate, and expectations left
+unmet at test end become an `expect_push_error` failure on the test.
+
+After teardown (auto_free cleanup, integration context free, one process
+frame) the runner diffs the engine orphan counter against the baseline
+taken before the test body. A positive delta always lands in the test
+diagnostics as `orphan_nodes_leaked` plus a `push_warning`; under
+`GD_TOOLS_STRICT_ORPHANS=1` it additionally synthesizes an
+`assert_no_new_orphans` failure (runner source, actual = delta, expected
+`0`) and fails the test --- without demoting a test that already ended in
+`error` or `timeout`. Pending
+`auto_free` subtrees are excluded from the delta inside the base class, so
+only genuinely untracked nodes count.
 
 ### 11.9 gd_tools_test.gd
 
@@ -1287,6 +1316,9 @@ process management.
 | Skipping | `skip_test`, `pending_test` (an alias of it), `is_skipped`, `get_skip_reason` |
 | Async waits | `wait_process_frame`, `wait_physics_frames`, `wait_seconds`, `wait_for_signal(signal, timeout)` (bounded, returns whether the signal was emitted) |
 | Context | `get_test_context()` |
+| Cleanup helpers | `auto_free(obj)` / `autofree(obj)` (returns the target, freed LIFO at teardown; skips freed/queued/null/RefCounted targets), `add_child_auto_free(node, legible_unique_name)` / `add_child_autofree(...)` |
+| Orphan checks | `get_orphan_node_count()`, `assert_no_new_orphans(message := "")`, `add_child_auto_free` pending-subtree accounting shared with the runner delta |
+| Expected engine errors | `expect_push_error(pattern)` (substring, `""` matches any, count-aware), `get_captured_push_errors()` |
 | Suite state | suite-scoped storage for sharing fixtures across tests |
 
 The mocking surface (detailed in the user guide) generates a subclass of the

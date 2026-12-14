@@ -53,9 +53,12 @@ def _run_native_manifest(
     *,
     events_path: Path | None = None,
     log_path: Path | None = None,
+    extra_env: dict | None = None,
 ):
     """Run the native Godot runner with optional event and log artifacts."""
     env = os.environ.copy()
+    if extra_env:
+        env.update(extra_env)
     env["GD_TOOLS_NATIVE_MANIFEST"] = str(
         result_path.with_suffix(".manifest.json")
     )
@@ -3395,3 +3398,363 @@ def test_native_empty_argument_pattern_is_strict(godot_bin, tmp_path):
     assert "assert_signal_emitted()" in message, message
     assert "not watched" in message, message
     assert "watch_signals(" in message, message
+
+
+ORPHAN_AUTOFREE_PASSING_METHODS = [
+    "test_auto_free_returns_target_and_defers_free",
+    "test_autofree_alias_returns_target",
+    "test_auto_free_out_of_tree_subtree_passes_orphan_assertion",
+    "test_add_child_auto_free_adds_child_and_returns_it",
+    "test_add_child_autofree_alias",
+    "test_add_child_auto_free_with_legible_unique_name",
+    # Order matters: the LIFO register test must run immediately before the
+    # test that reads the recorded free order back from disk.
+    "test_auto_free_cleanup_is_lifo",
+    "test_auto_free_cleanup_lifo_order_is_reverse_registration",
+    "test_auto_free_refcounted_target_is_returned_and_skipped",
+    "test_auto_free_non_node_object_is_returned",
+    "test_auto_free_already_freed_target_is_ignored",
+    "test_auto_free_queued_target_is_ignored",
+    "test_auto_free_null_is_ignored",
+    "test_get_orphan_node_count_tracks_untracked_nodes",
+]
+
+EXPECT_PUSH_ERROR_PASSING_METHODS = [
+    "test_expect_push_error_matches_substring",
+    "test_expect_push_error_empty_pattern_matches_any",
+    "test_expect_push_error_is_count_aware",
+    "test_get_captured_push_errors_returns_every_error_in_order",
+    "test_expect_push_error_matches_earliest_matching_expectation",
+]
+
+
+def test_native_auto_free_helpers_pass_and_teardown_releases_orphans(
+    godot_bin, tmp_path
+):
+    """auto_free/autofree/add_child_auto_free pass and teardown frees (FR-1/FR-2)."""
+    project = _prepare_project(tmp_path, godot_bin)
+    result_path = tmp_path / "orphan-autofree.json"
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/orphan_autofree_suite.gd",
+            ORPHAN_AUTOFREE_PASSING_METHODS,
+            "NativeOrphanAutofreeSuite",
+        ),
+        result_path,
+        log_path=tmp_path / "orphan-autofree.log",
+    )
+
+    # The pending out-of-tree subtree and in-tree children are only freed by
+    # runner teardown, after the last test body finishes. A zero orphan
+    # delta on every test therefore proves teardown released them all.
+    assert result.returncode == 0, result.stdout + result.stderr
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert payload["status"] == "passed", payload["status"]
+    assert payload["engine_errors"] == [], payload["engine_errors"]
+    assert len(payload["tests"]) == len(ORPHAN_AUTOFREE_PASSING_METHODS)
+    for entry in payload["tests"]:
+        assert entry["status"] == "passed", (entry["name"], entry["message"])
+        assert "orphan_nodes_leaked" not in entry["diagnostics"], entry
+
+
+def test_native_assert_no_new_orphans_fails_on_untracked_leak(
+    godot_bin, tmp_path
+):
+    """An untracked orphan fails assert_no_new_orphans with its shape (FR-2)."""
+    project = _prepare_project(tmp_path, godot_bin)
+    result_path = tmp_path / "orphan-assert.json"
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/orphan_leak_suite.gd",
+            ["test_assert_no_new_orphans_fails_on_untracked_leak"],
+            "NativeOrphanLeakSuite",
+        ),
+        result_path,
+        log_path=tmp_path / "orphan-assert.log",
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert payload["status"] == "failed", payload["status"]
+    assert payload["engine_errors"] == [], payload["engine_errors"]
+    failure = _single_failure(
+        payload, "test_assert_no_new_orphans_fails_on_untracked_leak"
+    )
+    assert failure["assertion"] == "assert_no_new_orphans", failure
+    assert failure["actual"] == "1", failure
+    assert failure["expected"] == "0", failure
+    assert "untracked leak must be reported" in failure["message"], failure
+    assert "1 new orphan node(s) leaked" in failure["message"], failure
+    # The explicit assertion reports at the fixture call site, unlike the
+    # runner-synthesized strict-orphan failure (runner source, line 0).
+    assert "orphan_leak_suite.gd" in failure["source"], failure
+    assert failure["line"] > 0, failure
+    # The fixture frees the node after asserting, so the runner-level
+    # per-test delta stays zero and no leak diagnostic is synthesized.
+    entry = payload["tests"][0]
+    assert "orphan_nodes_leaked" not in entry["diagnostics"], entry
+
+
+def test_native_orphan_leak_warns_by_default_and_fails_when_strict(
+    godot_bin, tmp_path
+):
+    """A silent leak warns by default and fails the test under strict (FR-3)."""
+    project = _prepare_project(tmp_path, godot_bin)
+    manifest = _manifest(
+        project,
+        "res://test/orphan_leak_suite.gd",
+        ["test_leaks_orphan_node"],
+        "NativeOrphanLeakSuite",
+    )
+
+    default_path = tmp_path / "orphan-leak-default.json"
+    default_result = _run_native_manifest(
+        project,
+        godot_bin,
+        manifest,
+        default_path,
+        log_path=tmp_path / "orphan-leak-default.log",
+    )
+    assert default_result.returncode == 0, (
+        default_result.stdout + default_result.stderr
+    )
+    payload = json.loads(default_path.read_text(encoding="utf-8"))
+    assert payload["status"] == "passed", payload["status"]
+    entry = payload["tests"][0]
+    assert entry["status"] == "passed", (entry["name"], entry["message"])
+    assert entry["diagnostics"].get("orphan_nodes_leaked") == 1, entry
+    assert entry["diagnostics"].get("failures") == [], entry
+    assert any(
+        "leaked 1 orphan node(s)" in warning
+        for warning in payload["engine_warnings"]
+    ), payload["engine_warnings"]
+
+    strict_path = tmp_path / "orphan-leak-strict.json"
+    strict_result = _run_native_manifest(
+        project,
+        godot_bin,
+        manifest,
+        strict_path,
+        log_path=tmp_path / "orphan-leak-strict.log",
+        extra_env={"GD_TOOLS_STRICT_ORPHANS": "1"},
+    )
+    assert strict_result.returncode == 1, (
+        strict_result.stdout + strict_result.stderr
+    )
+    payload = json.loads(strict_path.read_text(encoding="utf-8"))
+    assert payload["status"] == "failed", payload["status"]
+    assert payload["engine_errors"] == [], payload["engine_errors"]
+    entry = payload["tests"][0]
+    assert entry["status"] == "failed", (entry["name"], entry["message"])
+    assert entry["diagnostics"].get("orphan_nodes_leaked") == 1, entry
+    failure = _single_failure(payload, "test_leaks_orphan_node")
+    assert failure["assertion"] == "assert_no_new_orphans", failure
+    assert failure["actual"] == "1", failure
+    assert failure["expected"] == "0", failure
+    assert "leaked 1 orphan node(s)" in failure["message"], failure
+
+
+def test_native_strict_orphans_command_fails_leaking_suite(
+    godot_bin, tmp_path, monkeypatch
+):
+    """run_native_test_command(strict_orphans=True) fails a leaking test (FR-5)."""
+    project = _prepare_project(tmp_path, godot_bin)
+    monkeypatch.chdir(project)
+    config = GdToolsConfig(
+        godot=GodotConfig(binary=godot_bin),
+        test=TestConfig(test_dirs=["test"]),
+    )
+
+    default_result = run_native_test_command(
+        config,
+        suite="NativeOrphanLeakSuite",
+        test_name="test_leaks_orphan_node",
+        timeout=60,
+        no_exit_code=True,
+    )
+    assert (
+        default_result.total,
+        default_result.passed,
+        default_result.failed,
+    ) == (
+        1,
+        1,
+        0,
+    ), default_result.test_details
+
+    strict_result = run_native_test_command(
+        config,
+        suite="NativeOrphanLeakSuite",
+        test_name="test_leaks_orphan_node",
+        strict_orphans=True,
+        timeout=60,
+        no_exit_code=True,
+    )
+    assert (
+        strict_result.total,
+        strict_result.passed,
+        strict_result.failed,
+    ) == (
+        1,
+        0,
+        1,
+    ), strict_result.test_details
+    detail = strict_result.test_details[0]
+    assert detail.status == "fail", detail
+    assert "leaked 1 orphan node(s)" in (detail.message or ""), detail
+    assert detail.diagnostics.get("orphan_nodes_leaked") == 1, detail
+
+
+def test_native_expect_push_error_matches_and_demotes_expected_errors(
+    godot_bin, tmp_path
+):
+    """Matched push_errors exit cleanly with no engine errors (FR-4)."""
+    project = _prepare_project(tmp_path, godot_bin)
+    result_path = tmp_path / "expect-push-error.json"
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/expect_push_error_suite.gd",
+            EXPECT_PUSH_ERROR_PASSING_METHODS,
+            "NativeExpectPushErrorSuite",
+        ),
+        result_path,
+        log_path=tmp_path / "expect-push-error.log",
+    )
+
+    # Demotion is only non-vacuous with log capture on: every method emits
+    # real push_error()s, yet the payload must report zero engine errors.
+    assert result.returncode == 0, result.stdout + result.stderr
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert payload["status"] == "passed", payload["status"]
+    assert payload["engine_errors"] == [], payload["engine_errors"]
+    assert len(payload["tests"]) == len(EXPECT_PUSH_ERROR_PASSING_METHODS)
+    for entry in payload["tests"]:
+        assert entry["status"] == "passed", (entry["name"], entry["message"])
+
+
+def test_native_unmet_expect_push_error_fails(godot_bin, tmp_path):
+    """Queued expectations that never occur fail their test (FR-4)."""
+    project = _prepare_project(tmp_path, godot_bin)
+    result_path = tmp_path / "expect-push-error-unmet.json"
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/expect_push_error_failures_suite.gd",
+            [
+                "test_unmet_expectation_fails",
+                "test_partially_met_expectations_fail",
+            ],
+            "NativeExpectPushErrorFailuresSuite",
+        ),
+        result_path,
+        log_path=tmp_path / "expect-push-error-unmet.log",
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert payload["status"] == "failed", payload["status"]
+    assert payload["engine_errors"] == [], payload["engine_errors"]
+
+    unmet = _single_failure(payload, "test_unmet_expectation_fails")
+    assert unmet["assertion"] == "expect_push_error", unmet
+    assert "never emitted" in unmet["actual"], unmet
+    assert "never occurred" in unmet["message"], unmet
+
+    partial = _single_failure(payload, "test_partially_met_expectations_fail")
+    assert partial["assertion"] == "expect_push_error", partial
+    assert (
+        "Expected 1 push_error(s) that never occurred" in partial["message"]
+    ), partial
+
+
+def test_native_unexpected_push_error_still_escalates_run(godot_bin, tmp_path):
+    """Unmatched push_errors still escalate the run to error (FR-4)."""
+    project = _prepare_project(tmp_path, godot_bin)
+
+    unexpected_path = tmp_path / "push-error-unexpected.json"
+    unexpected_result = _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/expect_push_error_failures_suite.gd",
+            ["test_unexpected_push_error_escalates_run"],
+            "NativeExpectPushErrorFailuresSuite",
+        ),
+        unexpected_path,
+        log_path=tmp_path / "push-error-unexpected.log",
+    )
+    assert unexpected_result.returncode == 2, (
+        unexpected_result.stdout + unexpected_result.stderr
+    )
+    payload = json.loads(unexpected_path.read_text(encoding="utf-8"))
+    assert payload["status"] == "error", payload["status"]
+    assert payload["engine_errors"] == ["unexpected boom"], payload[
+        "engine_errors"
+    ]
+    assert any(
+        entry["name"] == "<engine>" and entry["status"] == "error"
+        for entry in payload["tests"]
+    ), payload["tests"]
+
+    # Count-aware demotion: one of the two identical errors is matched, the
+    # extra one remains and escalates on its own.
+    extra_path = tmp_path / "push-error-extra.json"
+    extra_result = _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/expect_push_error_failures_suite.gd",
+            ["test_extra_error_beyond_expectation_escalates_run"],
+            "NativeExpectPushErrorFailuresSuite",
+        ),
+        extra_path,
+        log_path=tmp_path / "push-error-extra.log",
+    )
+    assert extra_result.returncode == 2, (
+        extra_result.stdout + extra_result.stderr
+    )
+    payload = json.loads(extra_path.read_text(encoding="utf-8"))
+    assert payload["status"] == "error", payload["status"]
+    assert payload["engine_errors"] == ["dup"], payload["engine_errors"]
+
+
+def test_native_script_error_is_not_swallowed_by_expect_push_error(
+    godot_bin, tmp_path
+):
+    """A script error under a pending expectation still errors the run (FR-4)."""
+    project = _prepare_project(tmp_path, godot_bin)
+    result_path = tmp_path / "push-error-script.json"
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        _manifest(
+            project,
+            "res://test/expect_push_error_failures_suite.gd",
+            ["test_script_error_is_not_swallowed_by_expectation"],
+            "NativeExpectPushErrorFailuresSuite",
+        ),
+        result_path,
+        log_path=tmp_path / "push-error-script.log",
+    )
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert payload["status"] == "error", payload["status"]
+    entry = payload["tests"][0]
+    assert entry["status"] == "error", (entry["name"], entry["message"])
+    assert any(
+        "no_such_method_exists" in error for error in payload["engine_errors"]
+    ), payload["engine_errors"]

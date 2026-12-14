@@ -199,6 +199,7 @@ binary = "/usr/local/bin/godot"
 | `suffix` | string | `".gd"` | Filename suffix for test scripts. |
 | `random_order` | boolean | `false` | Shuffle suite and test-method execution order by default. A configured `seed` alone also enables it; `--random-order` overrides this for one invocation. |
 | `seed` | integer `>= 0` | None | Shuffle seed used when random ordering is on. Omit to generate a fresh seed per run; `--seed` overrides this for one invocation. |
+| `strict_orphans` | boolean | `false` | Fail a test that leaks orphan nodes (nodes created but neither added to the scene tree nor freed/registered for teardown) instead of only warning. The leak count is recorded in the test diagnostics either way; `--strict-orphans` / `--no-strict-orphans` override this for one invocation. |
 
 Example -- custom test layout:
 
@@ -412,6 +413,7 @@ gd-tools test [PATHS]... [OPTIONS]
 | `--shard` | string `K/N` | None | Run only suite shard `K` of `N` for CI matrix splitting: suite *i* of the deterministic plan order belongs to shard `(i mod N) + 1`. Applied after `--changed`, before `--parallel`. `--shard 1/1` is valid; malformed values exit 2. Incompatible with `--watch` (exit 2). |
 | `--random-order` / `--no-random-order` | flag | Config `[test].random_order` | Shuffle the execution order of the selected suites and of the test methods within each suite. Off unless `[test] random_order` enables it or a seed is configured; `--no-random-order` restores the discovery order for one run. |
 | `--seed` | integer `>= 0` | Config `[test].seed` | Pin the shuffle seed; passing it implies `--random-order`. Omit to generate a fresh seed per run. Replay a reported seed to reproduce its order. Negative values exit 2. A bare `--seed` without a value is a usage error (exit 2). |
+| `--strict-orphans` / `--no-strict-orphans` | flag | Config `[test].strict_orphans` | Fail tests that leak orphan nodes instead of only warning (leak counts always land in diagnostics; strict mode turns them into test failures, exit 1). `--no-strict-orphans` restores warn-only behavior for one invocation when the config enables strict mode. |
 
 **Examples:**
 
@@ -479,6 +481,12 @@ gd-tools test --shard 2/4 --random-order --seed 42
 # Run one invocation in discovery order despite [test] random_order = true
 gd-tools test --no-random-order
 
+# Fail tests that leak orphan nodes instead of only warning about them
+gd-tools test --strict-orphans
+
+# Warn-only orphan leaks for one invocation despite [test] strict_orphans = true
+gd-tools test --no-strict-orphans
+
 # Run exactly one native test file
 gd-tools test tests/unit/test_player.gd
 
@@ -499,10 +507,17 @@ gd-tools test --snapshot-update
   `.gd-tools/artifacts/<run_id>/artifacts.json`) and the requested JUnit XML;
   `--coverage` adds plan-v1 data and a merged report.
 - Results include timestamps, assertion diagnostics, and Godot engine
-  errors/warnings. Engine errors are infrastructure failures (exit `2`).
-  A script error that aborts a test body mid-run (for example a call to a
-  nonexistent method) is reported as `error` for that test rather than a
-  false `passed`.
+  errors/warnings. Engine errors are infrastructure failures (exit `2`),
+  except errors matched by `expect_push_error()` (see below), which are
+  demoted to warnings. A script error that aborts a test body mid-run (for
+  example a call to a nonexistent method) is reported as `error` for that
+  test rather than a false `passed`.
+- Every test is checked for orphan-node leaks after teardown: nodes created
+  during the test but neither added to the tree nor freed (directly or via
+  `auto_free`) are counted into the test's `orphan_nodes_leaked` diagnostic
+  with a `Test <suite>/<test> leaked N orphan node(s)` warning. By default
+  leaks only warn; `[test].strict_orphans = true` or `--strict-orphans`
+  fails the leaking test instead (see "Orphan leak detection" below).
 - Async tests may await process frames, physics frames, timers, and signals.
   The default per-test timeout is `5.0` seconds (`[test].timeout_seconds`);
   `--test-timeout` overrides it for one invocation, while `--timeout` limits
@@ -769,6 +784,39 @@ func _heal_after(frames: int) -> void:
     health_changed.emit(2)
 ```
 
+**Expected engine errors (`expect_push_error`):**
+
+Some code under test is *supposed* to call `push_error()`. Without a way to
+declare that, the expected error escalates the whole run to exit `2`.
+`expect_push_error(pattern)` queues an expectation before the error is
+emitted; matched errors are demoted out of the run's engine errors (they
+still appear in the engine warnings), so the test passes.
+
+- `expect_push_error("bad")` matches the next emitted error whose message
+  contains `"bad"` (substring match, scanned in registration order). Queue
+  one expectation per expected error: matching is count-aware, so two
+  identical errors need two expectations.
+- `expect_push_error("")` matches any single error.
+- `get_captured_push_errors()` returns every error captured so far in the
+  test, in emission order -- matched or not -- for exact assertions.
+- An expectation that never occurs fails the test at teardown
+  (`Expected N push_error(s) that never occurred`) with exit `1`.
+- Errors beyond the matched expectations are not swallowed: they stay
+  engine errors and escalate the run to exit `2`, exactly like an
+  unexpected `push_error()` with no expectation at all.
+- Script errors aborting the test body are never swallowed either: the
+  test reports `error` (and the run exits `2`) even if an expectation is
+  still pending, alongside the unmet-expectation failure.
+
+```gdscript
+extends GdToolsTest
+
+func test_invalid_input_is_rejected() -> void:
+    expect_push_error("bad input")
+    validate_input("bad input!")
+    assert_eq(get_captured_push_errors(), ["bad input: rejected"])
+```
+
 **Snapshot assertions:**
 
 `assert_snapshot(value, name := "")` compares the rendered value against a
@@ -855,6 +903,52 @@ Declaration rules:
   inherited scene or resource.
 - Unknown fields, invalid modes, and overrides for methods that are not
   `test_*` methods are reported with the suite path and the expected shape.
+
+**Orphan leak detection and `auto_free` helpers:**
+
+A node created during a test but neither added to the scene tree nor freed
+is an *orphan*. The runner snapshots the engine orphan counter before each
+test body and compares it after teardown; any growth is a leak, recorded
+in the test's `orphan_nodes_leaked` diagnostic with a
+`Test <suite>/<test> leaked N orphan node(s)` warning. Leaks warn by
+default; `[test].strict_orphans = true` (or `--strict-orphans`) turns a
+leak into a test failure named `assert_no_new_orphans` (actual = leaked
+count, expected = `0`), so CI can gate on nodes a test forgot to free.
+`--no-strict-orphans` restores warn-only behavior for one invocation.
+
+Writing leak-free tests is mostly a matter of registering what you create:
+
+- `auto_free(obj)` (alias `autofree(obj)`) returns `obj` and frees it in
+  teardown. Works for out-of-tree nodes and whole pending subtrees: a
+  registered subtree does not count as orphaned while it is pending.
+  Teardown frees registrations in reverse registration order (LIFO), and
+  skips targets that are already freed, queued for deletion, `null`, or
+  `RefCounted` (which release themselves). Passing `null` is a no-op.
+- `add_child_auto_free(node, legible_unique_name := false)` (alias
+  `add_child_autofree`) adds `node` as a child of the test instance,
+  registers it for teardown, and returns it. With
+  `legible_unique_name = true`, Godot keeps the readable name unique
+  instead of mangling it.
+- `assert_no_new_orphans(message := "")` fails immediately when nodes
+  leaked since the test started, recording the leaked count as `actual`
+  (`0` expected) with your message prefixed. Created for mid-test checks
+  where the exact creation point matters.
+- `get_orphan_node_count()` returns the raw engine orphan counter, for
+  tests that assert on the count directly.
+
+```gdscript
+extends GdToolsTest
+
+func test_enemy_spawner_builds_wave() -> void:
+    var spawner: EnemySpawner = auto_free(EnemySpawner.new())
+    var enemy := add_child_auto_free(spawner.build_enemy())
+    assert_not_null(enemy, "spawner should produce an enemy")
+    assert_no_new_orphans("wave setup must not leak nodes")
+```
+
+Nothing here changes teardown ownership of the scene tree itself:
+integration contexts are still freed by the runner, and nodes you add to
+*those* are the context's responsibility, not the orphan counter's.
 
 **Test context API** (`get_test_context()` returns a `GdToolsTestContext`):
 
