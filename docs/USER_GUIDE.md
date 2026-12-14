@@ -218,6 +218,8 @@ suffix = ".gd"
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `exclude` | list of strings | `["addons", ".godot", ".gd-tools", ".git"]` | Directories excluded from linting. |
+| `jobs` | integer `>= 1` | None | Optional persistent worker count. Validated by the config schema; an invocation sets its worker count with `--jobs` / `-j`. |
+| `cache` | boolean | `true` | Optional cache toggle. Validated by the config schema; an invocation currently disables lint caching with `--no-cache`. |
 
 The `exclude` list is written to `gdlintrc` during `init`. Add or remove
 entries here and re-run `gd-tools init` to regenerate the rc file.
@@ -227,6 +229,8 @@ Example -- excluding a vendored library:
 ```toml
 [lint]
 exclude = ["addons", ".godot", ".gd-tools", ".git", "vendor"]
+jobs = 4
+cache = true
 ```
 
 ### 2.5 Section: [format]
@@ -235,6 +239,8 @@ exclude = ["addons", ".godot", ".gd-tools", ".git", "vendor"]
 |---|---|---|---|
 | `exclude` | list of strings | `["addons", ".godot", ".gd-tools", ".git"]` | Directories excluded from formatting. |
 | `max_line_length` | integer | `100` | Maximum line length for the formatter. |
+| `jobs` | integer `>= 1` | None | Optional persistent worker count. Validated by the config schema; an invocation sets its worker count with `--jobs` / `-j`. |
+| `cache` | boolean | `true` | Optional cache toggle. Validated by the config schema; an invocation currently disables format caching with `--no-cache`. |
 
 The `exclude` list and `max_line_length` are written to `gdformatrc` during `init`.
 
@@ -243,6 +249,8 @@ Example:
 ```toml
 [format]
 exclude = ["addons", ".godot", ".gd-tools", ".git", "third_party"]
+jobs = 4
+cache = true
 ```
 
 ### 2.6 Section: [coverage]
@@ -1037,17 +1045,20 @@ and any other directory, including one that happens to contain `native/` or
 **Plan Caching:**
 
 When `--coverage` is used, `gd-tools` caches the coverage plan
-(`plan.json`) to skip AST parsing on subsequent runs. The cache is
-validated by comparing source file hashes -- any file added, deleted,
-or modified invalidates the cache automatically. Use `--no-cache` to
-force a full plan regeneration:
+(`plan.json` plus a `plan.meta.json` hash sidecar) to skip AST parsing on
+subsequent runs. The cache is validated by comparing source file hashes --
+any file added, deleted, or modified invalidates the cache automatically.
+Use `--no-cache` to force a full plan regeneration:
 
 ```bash
 # Bypass the plan cache (useful after switching branches)
 gd-tools test --coverage --no-cache
 ```
 
-Cache hit/miss status is logged when `--verbose` is active.
+Cache hit/miss status is logged when `--verbose` is active. The plan cache
+lives inside the coverage output, so `gd-tools clean --coverage` removes it;
+`gd-tools clean --cache` removes the separate lint and format tool caches
+under `.gd-tools/cache/`.
 
 **Output Format:**
 
@@ -1107,8 +1118,15 @@ gd-tools lint [PATHS]... [OPTIONS]
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--report-format` | choice | `text` | Output format: `text`, `json`, or `github-actions`. |
-| `--fix` | flag | `false` | Attempt to fix lint issues. Note: `gdlint` is read-only, so this flag prints a warning and has no effect. |
+| `--fix` | flag | `false` | Attempt to fix lint issues. Note: `gdlint` is read-only, so this flag prints a warning and has no effect. It also forces a fresh lint, bypassing the cache. |
 | `--lint-config` | path | project `gdlintrc` | Path to a gdlint config file. Defaults to the project's `gdlintrc`/`.gdlintrc` (same file `init` generates), so `disable:` lists and rule settings behave exactly like bare `gdlint`. |
+| `--jobs`, `-j` | integer `>= 1` | up to 8 | Number of parallel lint workers. One worker is used for a single file. |
+| `--no-cache` | flag | `false` | Ignore cached lint results and re-lint every file. |
+
+Lint results are cached per file under `.gd-tools/cache/lint/` and validated
+against the file contents, the lint configuration, and tool versions, so
+unchanged files are not re-linted. Use `gd-tools clean --cache` to remove the
+cache, or `--no-cache` to bypass it for a single run.
 
 **Examples:**
 
@@ -1130,6 +1148,12 @@ gd-tools lint src/scripts/
 
 # Use a specific gdlint config instead of the project's gdlintrc
 gd-tools lint --lint-config path/to/gdlintrc
+
+# Lint with four parallel workers
+gd-tools lint --jobs 4
+
+# Force a fresh lint of every file
+gd-tools lint --no-cache
 ```
 
 **Output Format (text):**
@@ -1183,9 +1207,16 @@ gd-tools format [PATHS]... [OPTIONS]
 |---|---|---|---|
 | `--check` | flag | `false` | Check formatting without modifying files. |
 | `--diff` | flag | `false` | Show a diff of changes that would be applied. |
+| `--jobs`, `-j` | integer `>= 1` | up to 8 | Number of parallel formatting workers. One worker is used for a single file. |
+| `--no-cache` | flag | `false` | Ignore cached clean results and re-check every file. |
 
 The `--check` and `--diff` flags are mutually exclusive. Using both
 together results in an error with exit code 2.
+
+Formatting verdicts are cached per file under `.gd-tools/cache/format/`,
+keyed by file contents, formatter configuration, and tool versions, so
+unchanged clean files are not reformatted. Use `gd-tools clean --cache` to
+remove the cache, or `--no-cache` to bypass it for a single run.
 
 **Examples:**
 
@@ -1204,6 +1235,12 @@ gd-tools format src/player.gd
 
 # Format multiple files or directories
 gd-tools format src/player.gd src/enemy.gd scripts/
+
+# Check with four parallel workers
+gd-tools format --check --jobs 4
+
+# Force a fresh format check of every file
+gd-tools format --check --no-cache
 ```
 
 **Output Format:**
@@ -1997,7 +2034,7 @@ gd-tools clean [flags]
 | `--coverage` | `.gd-tools/coverage` | Remove the coverage output directory, including the plan cache (`plan.json`) and `baseline.json`. |
 | `--artifacts` | `.gd-tools/artifacts` | Remove native test artifacts (per-run diagnostics, JUnit XML, screenshots). |
 | `--baselines` | `.gd-tools/coverage/baseline.json` | Remove only the saved coverage baseline. |
-| `--cache` | `.gd-tools/native` | Remove the native worker scratch directory. |
+| `--cache` | `.gd-tools/native` and `.gd-tools/cache` | Remove the native worker scratch directory **and** the lint/format tool caches. |
 | `--all` | all of the above | Remove every target directory (overrides individual flags). |
 | `--dry-run` | — | Report what would be removed, with sizes, without deleting anything. |
 
@@ -2030,6 +2067,9 @@ gd-tools clean --coverage
 
 # Remove stored test snapshots
 gd-tools clean --snapshots
+
+# Clear native scratch plus lint/format caches
+gd-tools clean --cache
 
 # Full reset of generated artifacts
 gd-tools clean --all

@@ -25,6 +25,14 @@ def _make_project(root: Path) -> None:
     (root / "gd-tools.toml").write_text("[test]\n", encoding="utf-8")
 
 
+def _make_tool_cache(root: Path) -> Path:
+    """Create the lint/format cache root with a known-size file."""
+    tool_cache = root / ".gd-tools" / "cache"
+    (tool_cache / "lint").mkdir(parents=True, exist_ok=True)
+    (tool_cache / "lint" / "abc123.json").write_text("c" * 40, encoding="utf-8")
+    return tool_cache
+
+
 def _invoke_in(tmp_path: Path, args: list[str]):
     runner = CliRunner()
     import os
@@ -83,6 +91,41 @@ def test_clean_all_removes_everything_but_config(tmp_path):
     assert not (tmp_path / ".gd-tools" / "artifacts").exists()
     assert (tmp_path / ".gd-tools").exists()
     assert (tmp_path / "gd-tools.toml").exists()
+
+
+def test_clean_cache_removes_lint_and_format_cache(tmp_path):
+    """`clean --cache` clears .gd-tools/cache and reports both targets."""
+    _make_project(tmp_path)
+    tool_cache = _make_tool_cache(tmp_path)
+
+    result = _invoke_in(tmp_path, ["clean", "--cache"])
+
+    assert result.exit_code == 0, result.output
+    assert not tool_cache.exists()
+    assert ".gd-tools/cache" in result.output
+    assert "removed" in result.output.lower()
+
+
+def test_clean_all_removes_lint_and_format_cache(tmp_path):
+    _make_project(tmp_path)
+    tool_cache = _make_tool_cache(tmp_path)
+
+    result = _invoke_in(tmp_path, ["clean", "--all"])
+
+    assert result.exit_code == 0, result.output
+    assert not tool_cache.exists()
+    assert ".gd-tools/cache" in result.output
+
+
+def test_clean_inventory_lists_lint_and_format_cache(tmp_path):
+    _make_project(tmp_path)
+    _make_tool_cache(tmp_path)
+
+    result = _invoke_in(tmp_path, ["clean"])
+
+    assert result.exit_code == 0
+    assert ".gd-tools/cache" in result.output
+    assert (tmp_path / ".gd-tools" / "cache" / "lint" / "abc123.json").exists()
 
 
 def test_clean_reports_nothing_to_remove_without_error(tmp_path):
@@ -156,3 +199,4 @@ def test_clean_help_documents_flags_and_all_override(tmp_path):
     ]:
         assert flag in result.output
     assert "override" in result.output.lower()
+    assert ".gd-tools/cache" in result.output

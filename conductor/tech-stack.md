@@ -13,7 +13,7 @@
 
 | Package | Purpose | Notes |
 |---------|---------|-------|
-| `gdtoolkit` | Lark-based GDScript parser — used by lint, format, and coverage plan generation | Core dependency; provides `gdlint`, `gdformat`, and `parser.parse()` |
+| `gdtoolkit` | Lark-based GDScript parser — used by lint, format, and coverage plan generation | Core dependency; provides `gdlint`, `gdformat`, and `parser.parse()`. 2026-12-14: lint/format add `ThreadPoolExecutor` parallelism and per-file content-hash caches; plan generation uses a hash-first `plan.meta.json` sidecar. The shared Lark parser state is guarded by module-level locks during parallel lint/format calls. |
 | `click` | CLI framework | Chosen over `typer` for broader ecosystem and simpler group/subcommand structure. PRD §16 Open Question resolved. |
 | `jinja2` | HTML coverage report generation | Templates for source-highlighted coverage views |
 | `rich` | Terminal output — tables, colors, progress bars | All user-facing CLI output |

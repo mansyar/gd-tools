@@ -5,6 +5,7 @@ Covers FormatResult dataclass, run_format function with all modes
 and no-files-found edge case.
 """
 
+import os
 from unittest.mock import patch
 
 import pytest
@@ -532,3 +533,289 @@ def test_run_format_syntax_error_in_diff_mode(tmp_path, capsys):
     assert result.diffs == []
     captured = capsys.readouterr()
     assert "broken.gd" in captured.err
+
+
+# --- Parallel execution and clean-file cache (FR-3 / AC-3) ---
+
+_UNFORMATTED = "extends Node\nfunc _ready():\n    pass\n"
+_BAD_NAME = "extends Node\n\nfunc BadFunctionName():\n    pass\n"
+
+
+def _cache_dir(tmp_path):
+    """Return the format cache directory a test project would use."""
+    return tmp_path / ".gd-tools" / "cache" / "format"
+
+
+def _count_format_calls(monkeypatch):
+    """Wrap ``format_code`` with the real implementation and a call counter."""
+    import gd_tools.format_runner as runner
+
+    real = runner.format_code
+    calls = []
+
+    def counted(code, **kwargs):
+        calls.append(code)
+        return real(code, **kwargs)
+
+    monkeypatch.setattr(runner, "format_code", counted)
+    return calls
+
+
+def _result_tuple(result):
+    """Return comparable fields from a FormatResult."""
+    return (
+        result.files_checked,
+        result.files_formatted,
+        result.files_needing_format,
+        tuple(result.files_needing_format_paths),
+        result.files_skipped,
+        tuple(result.diffs),
+    )
+
+
+def test_parallel_results_match_serial_discovery_order(tmp_path):
+    """Parallel format output matches serial output in discovery order."""
+    (tmp_path / "a_clean.gd").write_text("extends Node\n", encoding="utf-8")
+    (tmp_path / "b_bad.gd").write_text(_BAD_NAME, encoding="utf-8")
+    (tmp_path / "c_broken.gd").write_text(
+        "extends Node\nfunc ():\n    pass\n", encoding="utf-8"
+    )
+    (tmp_path / "d_clean.gd").write_text("extends Node\n", encoding="utf-8")
+    config = GdToolsConfig()
+    cache = _cache_dir(tmp_path)
+
+    serial = run_format(
+        config,
+        [str(tmp_path)],
+        check=True,
+        jobs=1,
+        use_cache=False,
+        cache_dir=cache,
+    )
+    parallel = run_format(
+        config,
+        [str(tmp_path)],
+        check=True,
+        jobs=4,
+        use_cache=False,
+        cache_dir=cache,
+    )
+
+    # One syntax-error file is skipped in each pass.
+    assert serial.files_checked == parallel.files_checked == 3
+    assert _result_tuple(parallel) == _result_tuple(serial)
+
+
+def test_warm_cache_hit_skips_format_code(tmp_path, monkeypatch):
+    """A warm cache hit returns the same verdict with zero format_code calls."""
+    from gdtoolkit.formatter import format_code
+
+    clean = format_code(_UNFORMATTED, max_line_length=100)
+    (tmp_path / "clean.gd").write_text(clean, encoding="utf-8")
+    calls = _count_format_calls(monkeypatch)
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    first = run_format(config, [str(tmp_path)], cache_dir=cache)
+    assert len(calls) == 1
+    assert list(cache.glob("*.json"))
+
+    second = run_format(config, [str(tmp_path)], cache_dir=cache)
+    assert len(calls) == 1
+    assert _result_tuple(second) == _result_tuple(first)
+
+
+def test_cache_invalidates_on_file_change(tmp_path, monkeypatch):
+    """A changed file is reformatted and its entry is refreshed."""
+    from gdtoolkit.formatter import format_code
+
+    target = tmp_path / "clean.gd"
+    clean = format_code(_UNFORMATTED, max_line_length=100)
+    target.write_text(clean, encoding="utf-8")
+    calls = _count_format_calls(monkeypatch)
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    first = run_format(config, [str(tmp_path)], cache_dir=cache)
+    assert first.files_needing_format == 0
+
+    target.write_text(_UNFORMATTED, encoding="utf-8")
+    second = run_format(config, [str(tmp_path)], check=True, cache_dir=cache)
+
+    assert len(calls) == 2
+    assert second.files_needing_format == 1
+
+
+def test_touch_with_same_content_hits_cache(tmp_path, monkeypatch):
+    """A changed mtime with unchanged content is still a cache hit."""
+    from gdtoolkit.formatter import format_code
+
+    target = tmp_path / "clean.gd"
+    target.write_text(
+        format_code(_UNFORMATTED, max_line_length=100), encoding="utf-8"
+    )
+    calls = _count_format_calls(monkeypatch)
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    run_format(config, [str(tmp_path)], cache_dir=cache)
+    assert len(calls) == 1
+
+    stat = target.stat()
+    os.utime(
+        target,
+        ns=(
+            stat.st_atime_ns + 1_000_000_000,
+            stat.st_mtime_ns + 1_000_000_000,
+        ),
+    )
+    run_format(config, [str(tmp_path)], cache_dir=cache)
+    assert len(calls) == 1
+
+
+def test_cache_invalidates_on_max_line_length_change(tmp_path, monkeypatch):
+    """Changing max_line_length misses the cache even for unchanged content."""
+    from gdtoolkit.formatter import format_code
+
+    (tmp_path / "clean.gd").write_text(
+        format_code(_UNFORMATTED, max_line_length=100), encoding="utf-8"
+    )
+    calls = _count_format_calls(monkeypatch)
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    run_format(config, [str(tmp_path)], cache_dir=cache)
+    assert len(calls) == 1
+
+    config.format.max_line_length = 80
+    run_format(config, [str(tmp_path)], cache_dir=cache)
+    assert len(calls) == 2
+
+
+def test_corrupt_cache_entry_fails_open(tmp_path, monkeypatch):
+    """A corrupt cache entry is ignored and the file is reformatted."""
+    from gdtoolkit.formatter import format_code
+
+    (tmp_path / "clean.gd").write_text(
+        format_code(_UNFORMATTED, max_line_length=100), encoding="utf-8"
+    )
+    calls = _count_format_calls(monkeypatch)
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    run_format(config, [str(tmp_path)], cache_dir=cache)
+    entries = list(cache.glob("*.json"))
+    assert len(entries) == 1
+    entries[0].write_text("{not json", encoding="utf-8")
+
+    run_format(config, [str(tmp_path)], cache_dir=cache)
+    assert len(calls) == 2
+
+
+def test_unwritable_cache_dir_fails_open(tmp_path, monkeypatch):
+    """A cache write failure never crashes the format command."""
+    import gd_tools.format_runner as runner
+
+    def fail_write(*args, **kwargs):
+        raise OSError("read-only cache")
+
+    monkeypatch.setattr(runner, "atomic_write_text", fail_write)
+    (tmp_path / "bad.gd").write_text(_UNFORMATTED, encoding="utf-8")
+
+    result = run_format(
+        GdToolsConfig(),
+        [str(tmp_path)],
+        check=True,
+        cache_dir=_cache_dir(tmp_path),
+    )
+    assert result.files_needing_format == 1
+
+
+def test_no_cache_forces_reformat(tmp_path, monkeypatch):
+    """``--no-cache`` ignores a warm cache and re-checks every file."""
+    from gdtoolkit.formatter import format_code
+
+    (tmp_path / "clean.gd").write_text(
+        format_code(_UNFORMATTED, max_line_length=100), encoding="utf-8"
+    )
+    calls = _count_format_calls(monkeypatch)
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    run_format(config, [str(tmp_path)], cache_dir=cache)
+    run_format(config, [str(tmp_path)], cache_dir=cache)
+    assert len(calls) == 1
+
+    run_format(config, [str(tmp_path)], use_cache=False, cache_dir=cache)
+    assert len(calls) == 2
+
+
+def test_parallel_warm_cache_hits(tmp_path, monkeypatch):
+    """Concurrent cache writes on a cold run are safely readable on warm."""
+    from gdtoolkit.formatter import format_code
+
+    for index in range(6):
+        source = (
+            "extends Node\n"
+            if index % 2 == 0
+            else format_code(_UNFORMATTED, max_line_length=100)
+        )
+        (tmp_path / f"f{index}.gd").write_text(source, encoding="utf-8")
+    calls = _count_format_calls(monkeypatch)
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    first = run_format(config, [str(tmp_path)], jobs=4, cache_dir=cache)
+    assert len(calls) == 6
+
+    second = run_format(config, [str(tmp_path)], jobs=4, cache_dir=cache)
+    assert len(calls) == 6
+    assert _result_tuple(second) == _result_tuple(first)
+
+
+def test_unformatted_file_is_never_cached_clean(tmp_path, monkeypatch):
+    """Files needing formatting never receive a clean cache entry."""
+    (tmp_path / "bad.gd").write_text(_UNFORMATTED, encoding="utf-8")
+    _count_format_calls(monkeypatch)
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    first = run_format(config, [str(tmp_path)], check=True, cache_dir=cache)
+    second = run_format(config, [str(tmp_path)], check=True, cache_dir=cache)
+
+    assert first.files_needing_format == second.files_needing_format == 1
+    assert not list(cache.glob("*.json"))
+
+
+def test_run_format_rejects_nonpositive_jobs(tmp_path):
+    """Direct callers get a clean error for invalid worker counts."""
+    with pytest.raises(ValueError, match="jobs"):
+        run_format(GdToolsConfig(), [str(tmp_path)], jobs=0, use_cache=False)
+
+
+def test_warm_format_cache_hit_does_not_read_file(tmp_path, monkeypatch):
+    """A fast clean-file hit is decided from stat data alone (F6)."""
+    from pathlib import Path
+
+    from gdtoolkit.formatter import format_code
+
+    clean = format_code(_UNFORMATTED, max_line_length=100)
+    source = tmp_path / "clean.gd"
+    source.write_text(clean, encoding="utf-8")
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+    run_format(config, [str(tmp_path)], check=True, cache_dir=cache)
+
+    real_read = Path.read_bytes
+    reads: list[str] = []
+
+    def counting_read(self):
+        reads.append(str(self))
+        return real_read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", counting_read)
+    result = run_format(config, [str(tmp_path)], check=True, cache_dir=cache)
+
+    assert reads == []
+    assert result.files_checked == 1
+    assert result.files_needing_format == 0

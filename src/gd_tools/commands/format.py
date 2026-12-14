@@ -12,7 +12,19 @@ from ..format_runner import run_format
 @click.argument("paths", nargs=-1)
 @click.option("--check", is_flag=True, help="Check only, don't modify files.")
 @click.option("--diff", is_flag=True, help="Show diff of changes.")
-def format(paths, check, diff):
+@click.option(
+    "--jobs",
+    "-j",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Number of parallel formatting workers (default: up to 8).",
+)
+@click.option(
+    "--no-cache",
+    is_flag=True,
+    help="Ignore cached clean results and re-check every file.",
+)
+def format(paths, check, diff, jobs, no_cache):
     """Format GDScript files."""
     if check and diff:
         click.echo("Error: --check and --diff are mutually exclusive", err=True)
@@ -26,7 +38,20 @@ def format(paths, check, diff):
         ctx = click.get_current_context()
         ctx.exit(2)
 
-    result = run_format(config, list(paths), check=check, diff=diff)
+    # Only forward optional kwargs when explicitly set: callers that rely
+    # on the runner defaults pass exactly check/diff.
+    kwargs = {}
+    if jobs is not None:
+        kwargs["jobs"] = jobs
+    if no_cache:
+        kwargs["use_cache"] = False
+    result = run_format(
+        config,
+        list(paths),
+        check=check,
+        diff=diff,
+        **kwargs,
+    )
 
     ctx = click.get_current_context()
     has_skipped = result.files_skipped > 0

@@ -90,3 +90,43 @@ def test_checked_in_schema_snapshot_is_current():
         "Regenerate it with:\n"
         "    gd-tools config schema --output docs/gd-tools.schema.json"
     )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("section", ["LintConfig", "FormatConfig"])
+def test_schema_exposes_jobs_and_cache_settings(section: str) -> None:
+    """The checked-in schema advertises the lint/format jobs + cache keys."""
+    repo_root = Path(__file__).resolve().parents[2]
+    snapshot = repo_root / "docs" / "gd-tools.schema.json"
+    schema = json.loads(snapshot.read_text(encoding="utf-8"))
+    properties = schema["$defs"][section]["properties"]
+
+    assert "jobs" in properties
+    jobs = properties["jobs"]
+    assert set(jobs["anyOf"][0].keys()) >= {"type", "minimum"}
+    assert jobs["anyOf"][0]["type"] == "integer"
+    assert jobs["anyOf"][0]["minimum"] == 1
+    assert jobs["anyOf"][1]["type"] == "null"
+    assert jobs["default"] is None
+
+    assert "cache" in properties
+    cache = properties["cache"]
+    assert cache["type"] == "boolean"
+    assert cache["default"] is True
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("section", ["lint", "format"])
+def test_jobs_and_cache_config_values_round_trip(section: str) -> None:
+    """The new keys are accepted by the strict config models and serialized."""
+    from gd_tools.config import FormatConfig, GdToolsConfig, LintConfig
+
+    kwargs = {"jobs": 4, "cache": False}
+    section_config = (
+        LintConfig(**kwargs) if section == "lint" else FormatConfig(**kwargs)
+    )
+    config = GdToolsConfig(**{section: section_config})
+    parsed = json.loads(config.model_dump_json())
+
+    assert parsed[section]["jobs"] == 4
+    assert parsed[section]["cache"] is False

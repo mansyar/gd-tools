@@ -38,6 +38,7 @@ def _clean_target_label(name: str) -> str:
         "artifacts": ".gd-tools/artifacts",
         "baselines": ".gd-tools/coverage/baseline.json",
         "cache": ".gd-tools/native",
+        "tool_cache": ".gd-tools/cache",
         "snapshots": ".gd-tools/snapshots",
     }
     return labels.get(name, name)
@@ -131,7 +132,11 @@ def _render_clean(result: CleanResult, inventory: bool, dry_run: bool) -> None:
 @click.option(
     "--cache",
     is_flag=True,
-    help="Remove the native worker scratch directory (.gd-tools/native).",
+    help=(
+        "Remove cached data: the native worker scratch directory "
+        "(.gd-tools/native) and the lint/format cache root "
+        "(.gd-tools/cache)."
+    ),
 )
 @click.option(
     "--snapshots",
