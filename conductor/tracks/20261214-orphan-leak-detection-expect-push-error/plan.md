@@ -32,12 +32,16 @@
 - **Covers:** FR-5, FR-6, AC-5, AC-6
 - **Touches:** `src/gd_tools/config.py`, `src/gd_tools/commands/test.py`, `src/gd_tools/native_test/command.py`, `src/gd_tools/native_test/orchestrator.py`, `src/gd_tools/native_test/bridge_scan.py`, `tests/unit/test_config.py`, `tests/unit/test_native_command.py`, `tests/unit/test_native_orchestrator.py`, `tests/unit/test_migration_scan.py`
 - **Verification:** `pwsh -c "ruff check src/ tests/ && black --check src/ tests/ && $env:CI='true'; pytest tests/unit -q"`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P2.T1: Add strict_orphans: bool = False to TestConfig in config.py** — covers: FR-5
-- [ ] **P2.T2: Add --strict-orphans / --no-strict-orphans CLI flag and forward GD_TOOLS_STRICT_ORPHANS=1 through command.py and orchestrator.py** — covers: FR-5
-- [ ] **P2.T3: Remove assert_no_new_orphans from _UNSUPPORTED_NAMES in bridge_scan.py** — covers: FR-6
-- [ ] **P2.T4: Add unit tests for TestConfig.strict_orphans, CLI flag, env forwarding, and migration scanner parity** — covers: FR-5, FR-6
+- [x] **P2.T1: Add strict_orphans: bool = False to TestConfig in config.py** — covers: FR-5
+- [x] **P2.T2: Add --strict-orphans / --no-strict-orphans CLI flag and forward GD_TOOLS_STRICT_ORPHANS=1 through command.py and orchestrator.py** — covers: FR-5
+- [x] **P2.T3: Remove assert_no_new_orphans from _UNSUPPORTED_NAMES in bridge_scan.py** — covers: FR-6
+- [x] **P2.T4: Add unit tests for TestConfig.strict_orphans, CLI flag, env forwarding, and migration scanner parity** — covers: FR-5, FR-6
+
+**Result:** verified
+**Checkpoint:** 77b46a42
+**Evidence:** conductor/tracks/20261214-orphan-leak-detection-expect-push-error/verification/phase-2.md
 
 ## Phase 3: End-to-End Runtime Tests & Documentation Sync
 
