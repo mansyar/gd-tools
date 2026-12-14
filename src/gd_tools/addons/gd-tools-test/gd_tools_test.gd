@@ -18,6 +18,7 @@ var _gd_tools_wait_signal = null
 var _gd_tools_wait_timer: SceneTreeTimer = null
 var _gd_tools_wait_callable = null
 var _gd_tools_mock_methods: Dictionary = {}
+var _gd_tools_typed_array_zeros: Dictionary = {}
 var _gd_tools_stub_registry: Dictionary = {}
 var _gd_tools_signal_watchers: Dictionary = {}
 var _gd_tools_case_index := 0
@@ -1214,10 +1215,13 @@ func assert_match(value, pattern, message: String = "") -> void:
 ##
 ## Every doublable script method is redeclared on the generated double as an
 ## untyped override. Unstubbed double methods return null and never run the
-## real implementation (GUT semantics). Accepts a preloaded Script or a
-## resource path string; an unusable target fails the test immediately.
-func double(target: Variant) -> Object:
-	return _gd_tools_make_double(target, false)
+## real implementation (GUT semantics). Accepts a preloaded Script, a script
+## resource path, a PackedScene, or a native ClassDB class name. Scripts
+## without a resource path (inner/in-memory scripts) and native classes are
+## doubled through a forwarding proxy. [param init_args] is passed to the
+## double's constructor, preserving the target's `_init` contract.
+func double(target: Variant, init_args: Array = []) -> Object:
+	return _gd_tools_make_double(target, false, init_args, null)
 
 
 ## Return a partial test double of a GDScript script.
@@ -1225,24 +1229,165 @@ func double(target: Variant) -> Object:
 ## Identical to [method double] except that unstubbed methods forward to the
 ## real implementation via super(), preserving real behaviour except where a
 ## later stub overrides it.
-func partial_double(target: Variant) -> Object:
-	return _gd_tools_make_double(target, true)
+func partial_double(target: Variant, init_args: Array = []) -> Object:
+	return _gd_tools_make_double(target, true, init_args, null)
 
 
-func _gd_tools_make_double(target: Variant, is_partial: bool) -> Object:
-	var target_script := _gd_tools_resolve_mock_script(target)
+## Wrap a live instance in a recording proxy that forwards every call to it.
+##
+## Unlike a double, a spy exercises the real implementation, so it is the
+## tool of choice when the behaviour under test must stay intact while calls
+## are observed.
+func spy(target: Object, init_args: Array = []) -> Object:
+	if target == null or not is_instance_valid(target):
+		fail("spy() requires a live instance; got: %s" % [target])
+		return null
+	var target_script := target.get_script() as Script
 	if target_script == null:
 		fail(
 			(
-				"double() and partial_double() require a GDScript script"
-				+ " or a script resource path; got: %s" % [target]
+				"spy() requires an instance of a GDScript script; got: %s"
+				% [target]
 			)
 		)
 		return null
-	var methods := _gd_tools_mock_methods_for(target_script)
+	return _gd_tools_make_proxy(target_script, false, init_args, target)
+
+
+func _gd_tools_make_double(
+		target: Variant, is_partial: bool, init_args: Array, forward_target: Variant
+) -> Object:
+	var resolved := _gd_tools_resolve_mock_target(target)
+	if resolved.is_empty():
+		fail(
+			(
+				"double() and partial_double() require a GDScript script,"
+				+ " a script resource path, a PackedScene, or a ClassDB class"
+				+ " name; got: %s" % [target]
+			)
+		)
+		return null
+	var script: Script = resolved.get("script")
+	if script != null and script.resource_path.is_empty():
+		return _gd_tools_make_proxy(script, is_partial, init_args, forward_target)
+	if script == null:
+		return _gd_tools_make_class_double(
+				str(resolved.get("class_name", "")),
+				is_partial,
+				init_args,
+				forward_target
+		)
+	var methods := _gd_tools_mock_methods_for(script)
 	var source := GdToolsMock.Doubler.generate(
-		target_script, get_instance_id(), is_partial, methods
+		script, get_instance_id(), is_partial, methods
 	)
+	var generated := _gd_tools_compile_double(source, script.resource_path)
+	if generated == null:
+		return null
+	# The generated `_init` declares the target's parameters with default
+	# expressions, so `new()` with no arguments remains valid too.
+	var instance: Object = generated.callv("new", init_args)
+	if instance == null:
+		return null
+	return _gd_tools_finish_double(instance)
+
+
+func _gd_tools_make_class_double(
+		native_class: String, is_partial: bool, init_args: Array, forward_target: Variant
+) -> Object:
+	var metadata_path := "gdtools://class_db/%s" % native_class
+	# GDScript cannot override native ClassDB methods: doing so is a warning
+	# that the runner treats as an error. A native double therefore attaches
+	# the mock runtime to a real instance without redeclaring its methods;
+	# interceptable behaviour lives in GDScript scripts, which the other
+	# double paths handle.
+	var methods: Array = []
+	_gd_tools_mock_methods[metadata_path] = methods
+	var source := GdToolsMock.Doubler.generate_proxy(
+		native_class,
+		metadata_path,
+		get_instance_id(),
+		is_partial,
+		methods,
+		_gd_tools_forward_id(is_partial, forward_target, null, native_class, init_args)
+	)
+	var generated := _gd_tools_compile_double(source, native_class)
+	if generated == null:
+		return null
+	var instance: Object = generated.new()
+	if instance == null:
+		return null
+	return _gd_tools_finish_double(instance)
+
+
+func _gd_tools_make_proxy(
+		script: Script, is_partial: bool, init_args: Array, forward_target: Variant
+) -> Object:
+	var metadata_path := "gdtools://proxy/%d" % script.get_instance_id()
+	var methods := _gd_tools_mock_methods_for_script(script, metadata_path)
+	var real: Variant = forward_target
+	if real == null and is_partial:
+		real = script.callv("new", init_args)
+	var source := GdToolsMock.Doubler.generate_proxy(
+		script.get_instance_base_type(),
+		metadata_path,
+		get_instance_id(),
+		is_partial,
+		methods,
+		(real.get_instance_id() if real != null and is_instance_valid(real) else 0)
+	)
+	var generated := _gd_tools_compile_double(source, script.resource_path)
+	if generated == null:
+		return null
+	var instance: Object = generated.new()
+	if instance == null:
+		return null
+	return _gd_tools_finish_double(instance)
+
+
+func _gd_tools_forward_id(
+		is_partial: bool, forward_target: Variant, script: Variant,
+		native_class: String, init_args: Array
+) -> int:
+	var target: Variant = forward_target
+	if target == null and is_partial:
+		if script != null:
+			target = (script as Script).callv("new", init_args)
+		elif native_class != "":
+			target = ClassDB.instantiate(native_class)
+	if target != null and is_instance_valid(target):
+		return target.get_instance_id()
+	return 0
+
+
+func _gd_tools_resolve_mock_target(target: Variant) -> Dictionary:
+	var candidate := target
+	if candidate is String:
+		var text := str(candidate)
+		# A bare class name is not a resource path; checking ClassDB first
+		# avoids a spurious "resource not found" engine error.
+		if ClassDB.class_exists(text):
+			return {"class_name": text}
+		var loaded: Variant = load(text)
+		if loaded is PackedScene or loaded is Script:
+			candidate = loaded
+		else:
+			return {}
+	if candidate is PackedScene:
+		var node := (candidate as PackedScene).instantiate()
+		if node == null:
+			return {}
+		auto_free(node)
+		var script := node.get_script() as Script
+		if script == null:
+			return {}
+		return {"script": script}
+	if candidate is Script:
+		return {"script": candidate}
+	return {}
+
+
+func _gd_tools_compile_double(source: String, label: String) -> Script:
 	var generated := GDScript.new()
 	generated.source_code = source
 	var reload_error := generated.reload()
@@ -1253,26 +1398,51 @@ func _gd_tools_make_double(target: Variant, is_partial: bool) -> Object:
 					"Unable to generate a double of '%s': the generated script"
 					+ " did not load"
 				)
-				% target_script.resource_path
+				% label
 			)
 		)
 		return null
-	return generated.new()
+	return generated
 
 
-func _gd_tools_resolve_mock_script(target: Variant) -> Script:
-	if target is Script:
-		return target
-	if target is String:
-		return load(str(target)) as Script
-	return null
+func _gd_tools_finish_double(instance: Object) -> Object:
+	# Node-backed doubles are registered so the runner frees them at test end
+	# even when the test itself does not hold a reference.
+	if instance is Node:
+		auto_free(instance)
+	return instance
 
 
 func _gd_tools_mock_methods_for(target_script: Script) -> Array:
-	var path := target_script.resource_path
+	return _gd_tools_mock_methods_for_script(
+		target_script, target_script.resource_path
+	)
+
+
+func _gd_tools_mock_methods_for_script(target_script: Script, path: String) -> Array:
 	if not _gd_tools_mock_methods.has(path):
 		_gd_tools_mock_methods[path] = (GdToolsMock.Doubler.collect_methods(target_script))
 	return _gd_tools_mock_methods[path]
+
+
+func _gd_tools_typed_array_zero(element_type: String) -> Variant:
+	## Produce an empty `Array[<element_type>]` without hard-coding element
+	## types. A tiny generated factory carries the compile-time type through
+	## `coerce()`, so assigning the zero value to a typed variable never
+	## raises a runtime type error. A fresh duplicate is returned each time so
+	## tests cannot mutate a shared cached value.
+	if not _gd_tools_typed_array_zeros.has(element_type):
+		var script := GDScript.new()
+		script.source_code = (
+			"func make() -> Array[%s]:\n\treturn []\n" % element_type
+		)
+		var zero: Variant = []
+		if script.reload() == OK and script.can_instantiate():
+			var factory = script.new()
+			zero = factory.call("make")
+		_gd_tools_typed_array_zeros[element_type] = zero
+	var cached: Array = _gd_tools_typed_array_zeros[element_type]
+	return cached.duplicate()
 
 
 func _gd_tools_mock_return_meta(script_path: String, method: String) -> Dictionary:
@@ -1313,10 +1483,16 @@ func stub(target: Object, method: String, args: Array = []) -> GdToolsMock.StubB
 		return _gd_tools_disabled_stub_builder()
 	var script_path := str(mock.get("_script_path"))
 	var method_names := []
-	var target_script := load(script_path) as Script
-	if target_script != null:
-		for meta in _gd_tools_mock_methods_for(target_script):
-			method_names.append(str(meta.get("name", "")))
+	# Proxy doubles carry a synthetic metadata path (they have no loadable
+	# resource), so consult the suite's metadata cache first and fall back to
+	# loading a real script by path.
+	var methods: Array = _gd_tools_mock_methods.get(script_path, [])
+	if methods.is_empty():
+		var target_script := load(script_path) as Script
+		if target_script != null:
+			methods = _gd_tools_mock_methods_for(target_script)
+	for meta in methods:
+		method_names.append(str(meta.get("name", "")))
 	if not method in method_names:
 		fail('stub() cannot stub "%s": %s has no such method' % [method, script_path])
 		return _gd_tools_disabled_stub_builder()
@@ -1449,20 +1625,62 @@ func _gd_tools_mock_default(script_path: String, method: String, index: int) -> 
 	return null
 
 
-func assert_called(target: Object, method: String, message: String = "") -> void:
+func assert_called(
+		target: Object,
+		method: String,
+		expected_args_or_message: Variant = null,
+		message: String = ""
+) -> void:
 	## Assert that a double recorded at least one call to `method`.
+	##
+	## Passing an Array as the third argument narrows the assertion to calls
+	## whose arguments match it (with "any" as a per-element wildcard). A
+	## String there keeps the original message overload, so existing callers
+	## remain source-compatible.
+	var expected: Array = []
+	var detail_message := message
+	if expected_args_or_message is Array:
+		expected = expected_args_or_message
+	elif expected_args_or_message is String and detail_message.is_empty():
+		detail_message = expected_args_or_message
 	if _gd_tools_assert_target_is_double(target, "assert_called"):
 		return
 	var calls: Array = _gd_tools_double_calls(target, method)
-	if calls.is_empty():
+	if expected.is_empty():
+		if calls.is_empty():
+			_gd_tools_record_failure(
+				"assert_called",
+				_gd_tools_detail(
+					detail_message,
+					'Expected "%s" to have been called at least once, but it was never called.'
+							% method
+				),
+				0,
+				"at least 1"
+			)
+		return
+	var matches := 0
+	for call in calls:
+		if _gd_tools_args_match(expected, call):
+			matches += 1
+	if matches == 0:
 		_gd_tools_record_failure(
 			"assert_called",
 			_gd_tools_detail(
-				message,
-				'Expected "%s" to have been called at least once, but it was never called.' % method
+				detail_message,
+				(
+					'Expected "%s" to have been called with arguments %s at least'
+					+ " once, but no such call was recorded."
+				)
+						% [method, expected]
+					+ "\n" + _gd_tools_calls_listing(method, calls)
+					+ (
+						"\n" + _gd_tools_args_diff(expected, calls.back())
+						if not calls.is_empty() else ""
+					)
 			),
 			0,
-			"at least 1"
+			1
 		)
 
 
