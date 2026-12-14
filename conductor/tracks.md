@@ -399,4 +399,4 @@ _Archived tracks live in `./archive/`._
 
 - [x] **Track: Fix pre-existing E2E failures: use_parameters case preflight and after_each error-status classification** — [20261214-use-parameters-after-each-e2e](./archive/20261214-use-parameters-after-each-e2e/index.md) — bug — high
 
-- [ ] **Track: Upgrade Godot Editor Plugin with test tree, click-to-jump, and lint/format actions** — [20261214-editor-plugin-test-tree-actions](./tracks/20261214-editor-plugin-test-tree-actions/index.md) — feature — medium
+- [~] **Track: Upgrade Godot Editor Plugin with test tree, click-to-jump, and lint/format actions** — [20261214-editor-plugin-test-tree-actions](./tracks/20261214-editor-plugin-test-tree-actions/index.md) — feature — medium
