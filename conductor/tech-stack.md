@@ -13,7 +13,7 @@
 
 | Package | Purpose | Notes |
 |---------|---------|-------|
-| `gdtoolkit` | Lark-based GDScript parser — used by lint, format, and coverage plan generation | Core dependency; provides `gdlint`, `gdformat`, and `parser.parse()` |
+| `gdtoolkit` | Lark-based GDScript parser — used by lint, format, and coverage plan generation | Core dependency; provides `gdlint`, `gdformat`, and `parser.parse()`. 2026-12-14: lint/format add `ThreadPoolExecutor` parallelism and per-file content-hash caches; plan generation uses a hash-first `plan.meta.json` sidecar. The shared Lark parser state is guarded by module-level locks during parallel lint/format calls. |
 | `click` | CLI framework | Chosen over `typer` for broader ecosystem and simpler group/subcommand structure. PRD §16 Open Question resolved. |
 | `jinja2` | HTML coverage report generation | Templates for source-highlighted coverage views |
 | `rich` | Terminal output — tables, colors, progress bars | All user-facing CLI output |
@@ -49,7 +49,9 @@
 | **Coverage Addon** (`addons/gd-tools-coverage/`) | Runtime instrumentation + hit tracking. Ships as package data inside the Python distribution. Files: `coverage.gd`, `coverage_core.gd` (shared stateless instrumentation core preloaded by both `coverage.gd` and `gd_tools_native_coverage.gd`, extracted 2026-12-14; legacy GUT hook scripts were removed and `gd-tools init` self-heals stale copies) |
 | **Native Test Addon** (`addons/gd-tools-test/`) | `GdToolsTest` base class, transient native runner, assertions, lifecycle management, and native coverage integration. Ships as package data; no new runtime dependency. Files: `gd_tools_test.gd`, `gd_tools_mock.gd`, `gd_tools_parameter_naming.gd`, `gd_tools_test_context.gd`, `gd_tools_test_runner.gd`, `gd_tools_test_preflight.gd`, `gd_tools_native_coverage.gd`, `gd_tools_snapshot_serializer.gd`, `gd_tools_snapshot_store.gd` — all are managed by `gd-tools init` and verified by `gd-tools doctor`. |
 | **GUT** (legacy, not supported) | GDScript test framework. Since v0.6.0, gd-tools does not install, download, or run GUT, and no Godot-to-GUT version mapping exists. Projects that still carry `addons/gut/`, `.gutconfig.json`, or `extends GutTest` suites get an informational `doctor` advisory pointing at `gd-tools migrate`. Not a runtime dependency. |
-| **Editor Plugin** (`addons/gd-tools-editor/`) | Godot editor plugin: test/coverage dock panel (async CLI runs, results summary, missing-CLI fallback) and a `CodeEdit` coverage heatmap overlay (green/red/yellow line backgrounds from `.gd-tools/` artifacts). Ships as package data. Files: `plugin.gd`, `dock.gd`, `coverage_overlay.gd` — deployed by `gd-tools init` and verified by `gd-tools doctor`. |
+| **Editor Plugin** (`addons/gd-tools-editor/`) | Godot editor plugin: test/coverage dock panel (non-blocking CLI output capture via `OS.execute_with_pipe()`, Stop/cancel, stale-artifact guard, rich diagnostics, multi-source CLI resolution, missing-CLI fallback) and a `CodeEdit` coverage heatmap overlay (v10-parity statuses, stale dimming). Ships as package data. Files: `plugin.gd`, `dock.gd`, `coverage_overlay.gd`, `plugin.cfg` — deployed by `gd-tools init` and verified by `gd-tools doctor`. |
+
+> **Note (2026-12-14):** The editor plugin now reads live stdout/stderr through Godot's `OS.execute_with_pipe()` in `_process()` instead of detached `OS.create_process()` calls, and resolves the `gd-tools` CLI through `EditorSettings` → project venv → `PATH`. No new Python runtime dependency or `[editor]` config key was introduced; `plugin.cfg` declares `0.10.0`.
 
 ---
 

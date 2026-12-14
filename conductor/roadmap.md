@@ -16,7 +16,6 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-5 | Fix editor plugin coverage heatmap, output capture, and dock polish | bug | high | RM-3 | — | user |
 | RM-7 | Prepare v1.0.0 release readiness, CI hardening, and docs truth pass | chore | high | RM-1, RM-2, RM-3, RM-6 | — | user |
 
 ## Next
@@ -24,7 +23,6 @@
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
 | RM-9 | Add unified check command, doctor --fix, addons update, and JSON/SARIF parity | feature | high | RM-1 | — | user |
-| RM-10 | Implement true hash-first incremental plan cache and parallel/cached lint & format | feature | high | RM-3 | — | user |
 | RM-21 | Add universal --json CLI envelope, strict stdout/stderr hygiene, and compact agent failure & uncovered-coverage output | feature | high | RM-3 | — | user |
 | RM-12 | Build GDScript/scene dependency graph for --changed and interactive --watch v2 | feature | medium | RM-2 | — | user |
 | RM-13 | Upgrade HTML coverage report with full source context and multi-format output | feature | medium | RM-3 | — | user |

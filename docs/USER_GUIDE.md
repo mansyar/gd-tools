@@ -219,6 +219,8 @@ suffix = ".gd"
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `exclude` | list of strings | `["addons", ".godot", ".gd-tools", ".git"]` | Directories excluded from linting. |
+| `jobs` | integer `>= 1` | None | Optional persistent worker count. Validated by the config schema; an invocation sets its worker count with `--jobs` / `-j`. |
+| `cache` | boolean | `true` | Optional cache toggle. Validated by the config schema; an invocation currently disables lint caching with `--no-cache`. |
 
 The `exclude` list is written to `gdlintrc` during `init`. Add or remove
 entries here and re-run `gd-tools init` to regenerate the rc file.
@@ -228,6 +230,8 @@ Example -- excluding a vendored library:
 ```toml
 [lint]
 exclude = ["addons", ".godot", ".gd-tools", ".git", "vendor"]
+jobs = 4
+cache = true
 ```
 
 ### 2.5 Section: [format]
@@ -236,6 +240,8 @@ exclude = ["addons", ".godot", ".gd-tools", ".git", "vendor"]
 |---|---|---|---|
 | `exclude` | list of strings | `["addons", ".godot", ".gd-tools", ".git"]` | Directories excluded from formatting. |
 | `max_line_length` | integer | `100` | Maximum line length for the formatter. |
+| `jobs` | integer `>= 1` | None | Optional persistent worker count. Validated by the config schema; an invocation sets its worker count with `--jobs` / `-j`. |
+| `cache` | boolean | `true` | Optional cache toggle. Validated by the config schema; an invocation currently disables format caching with `--no-cache`. |
 
 The `exclude` list and `max_line_length` are written to `gdformatrc` during `init`.
 
@@ -244,6 +250,8 @@ Example:
 ```toml
 [format]
 exclude = ["addons", ".godot", ".gd-tools", ".git", "third_party"]
+jobs = 4
+cache = true
 ```
 
 ### 2.6 Section: [coverage]
@@ -1085,17 +1093,20 @@ and any other directory, including one that happens to contain `native/` or
 **Plan Caching:**
 
 When `--coverage` is used, `gd-tools` caches the coverage plan
-(`plan.json`) to skip AST parsing on subsequent runs. The cache is
-validated by comparing source file hashes -- any file added, deleted,
-or modified invalidates the cache automatically. Use `--no-cache` to
-force a full plan regeneration:
+(`plan.json` plus a `plan.meta.json` hash sidecar) to skip AST parsing on
+subsequent runs. The cache is validated by comparing source file hashes --
+any file added, deleted, or modified invalidates the cache automatically.
+Use `--no-cache` to force a full plan regeneration:
 
 ```bash
 # Bypass the plan cache (useful after switching branches)
 gd-tools test --coverage --no-cache
 ```
 
-Cache hit/miss status is logged when `--verbose` is active.
+Cache hit/miss status is logged when `--verbose` is active. The plan cache
+lives inside the coverage output, so `gd-tools clean --coverage` removes it;
+`gd-tools clean --cache` removes the separate lint and format tool caches
+under `.gd-tools/cache/`.
 
 **Output Format:**
 
@@ -1155,8 +1166,15 @@ gd-tools lint [PATHS]... [OPTIONS]
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--report-format` | choice | `text` | Output format: `text`, `json`, or `github-actions`. |
-| `--fix` | flag | `false` | Attempt to fix lint issues. Note: `gdlint` is read-only, so this flag prints a warning and has no effect. |
+| `--fix` | flag | `false` | Attempt to fix lint issues. Note: `gdlint` is read-only, so this flag prints a warning and has no effect. It also forces a fresh lint, bypassing the cache. |
 | `--lint-config` | path | project `gdlintrc` | Path to a gdlint config file. Defaults to the project's `gdlintrc`/`.gdlintrc` (same file `init` generates), so `disable:` lists and rule settings behave exactly like bare `gdlint`. |
+| `--jobs`, `-j` | integer `>= 1` | up to 8 | Number of parallel lint workers. One worker is used for a single file. |
+| `--no-cache` | flag | `false` | Ignore cached lint results and re-lint every file. |
+
+Lint results are cached per file under `.gd-tools/cache/lint/` and validated
+against the file contents, the lint configuration, and tool versions, so
+unchanged files are not re-linted. Use `gd-tools clean --cache` to remove the
+cache, or `--no-cache` to bypass it for a single run.
 
 **Examples:**
 
@@ -1178,6 +1196,12 @@ gd-tools lint src/scripts/
 
 # Use a specific gdlint config instead of the project's gdlintrc
 gd-tools lint --lint-config path/to/gdlintrc
+
+# Lint with four parallel workers
+gd-tools lint --jobs 4
+
+# Force a fresh lint of every file
+gd-tools lint --no-cache
 ```
 
 **Output Format (text):**
@@ -1231,9 +1255,16 @@ gd-tools format [PATHS]... [OPTIONS]
 |---|---|---|---|
 | `--check` | flag | `false` | Check formatting without modifying files. |
 | `--diff` | flag | `false` | Show a diff of changes that would be applied. |
+| `--jobs`, `-j` | integer `>= 1` | up to 8 | Number of parallel formatting workers. One worker is used for a single file. |
+| `--no-cache` | flag | `false` | Ignore cached clean results and re-check every file. |
 
 The `--check` and `--diff` flags are mutually exclusive. Using both
 together results in an error with exit code 2.
+
+Formatting verdicts are cached per file under `.gd-tools/cache/format/`,
+keyed by file contents, formatter configuration, and tool versions, so
+unchanged clean files are not reformatted. Use `gd-tools clean --cache` to
+remove the cache, or `--no-cache` to bypass it for a single run.
 
 **Examples:**
 
@@ -1252,6 +1283,12 @@ gd-tools format src/player.gd
 
 # Format multiple files or directories
 gd-tools format src/player.gd src/enemy.gd scripts/
+
+# Check with four parallel workers
+gd-tools format --check --jobs 4
+
+# Force a fresh format check of every file
+gd-tools format --check --no-cache
 ```
 
 **Output Format:**
@@ -2045,7 +2082,7 @@ gd-tools clean [flags]
 | `--coverage` | `.gd-tools/coverage` | Remove the coverage output directory, including the plan cache (`plan.json`) and `baseline.json`. |
 | `--artifacts` | `.gd-tools/artifacts` | Remove native test artifacts (per-run diagnostics, JUnit XML, screenshots). |
 | `--baselines` | `.gd-tools/coverage/baseline.json` | Remove only the saved coverage baseline. |
-| `--cache` | `.gd-tools/native` | Remove the native worker scratch directory. |
+| `--cache` | `.gd-tools/native` and `.gd-tools/cache` | Remove the native worker scratch directory **and** the lint/format tool caches. |
 | `--all` | all of the above | Remove every target directory (overrides individual flags). |
 | `--dry-run` | — | Report what would be removed, with sizes, without deleting anything. |
 
@@ -2078,6 +2115,9 @@ gd-tools clean --coverage
 
 # Remove stored test snapshots
 gd-tools clean --snapshots
+
+# Clear native scratch plus lint/format caches
+gd-tools clean --cache
 
 # Full reset of generated artifacts
 gd-tools clean --all
@@ -2708,8 +2748,11 @@ directly into the Godot editor — no terminal or context switch needed.
 
 ### 7.1 Deployment and Enabling
 
-Run `gd-tools init` in your project root. The plugin addon is deployed
-to `addons/gd-tools-editor/` alongside the test and coverage addons.
+Run `gd-tools init` in your project root. The plugin addon (`plugin.cfg`
+at version `0.10.0`, plus `plugin.gd`, `dock.gd`, and
+`coverage_overlay.gd`) is deployed to `addons/gd-tools-editor/`
+alongside the test and coverage addons. No `[editor]` keys are added to
+your `gd-tools.toml`.
 
 Then enable it once in Godot:
 
@@ -2721,39 +2764,87 @@ The **gd-tools** dock appears in the editor's right-hand panel.
 
 ### 7.2 The Dock Panel
 
-The dock has two buttons and a results area:
+The dock has three controls — **Run Tests**, **Run Coverage**, and
+**Stop** — plus a live output section and a results area.
 
-- **Run Tests** — launches `gd-tools test` as a background process.
-  Buttons are disabled while a run is in flight; clicking again has no
-  effect until the run finishes. When it completes, the results area
-  shows pass/fail/skip counts, total duration, every failed test with
-  its assertion message, and the artifact directory
-  (`.gd-tools/artifacts/<run_id>/`) for full details.
+Commands are launched as a background process with
+`OS.execute_with_pipe()` using an **argument array** (never a shell
+string). Both stdout and stderr are captured and drained into the
+Output section a bounded chunk at a time each frame (up to 256 lines
+per frame), so the editor stays responsive and a fast-failing CLI
+does not lose its output. The Output text is selectable and
+BBCode-escaped, so literal brackets in test names, types, and paths
+display as written.
+
+- **Run Tests** — launches `gd-tools test`. While a run is in flight
+  the two Run buttons are disabled and **Stop** is enabled; clicking
+  again has no effect until the run finishes. When it completes, the
+  results area shows pass/fail/skip counts, total duration, every
+  failed test with its assertion message, and the artifact directory
+  (`.gd-tools/artifacts/<run_id>/`) for full details. Diagnostics from
+  the artifacts index (CLI exit code, run status, preflight result,
+  omitted coverage targets, skipped suites) are appended to the
+  results.
 - **Run Coverage** — launches `gd-tools test --coverage`. Results
   include the same test summary plus a coverage line
   (`lines X%, branches Y%`), and the script-editor heatmap refreshes
   automatically when the run finishes.
+- **Stop** — cancels the in-flight run: it flags the CLI as cancelled
+  and terminates the child process. The same cleanup runs when the
+  plugin unloads, so no orphaned process survives closing the editor
+  or disabling the plugin.
 
-If the `gd-tools` command is not found (not installed or not on
-`PATH`), the dock shows the exact install hint
-(`pip install gd-tools-cli`) and re-enables the buttons.
+**CLI resolution.** Before showing the missing-CLI hint, the dock
+looks for the executable in this order:
+
+1. The `gd_tools/cli_path` override in Editor Settings (must point to
+   an existing executable file).
+2. The project's virtual environment — `.venv/bin/gd-tools`,
+   `.venv/Scripts/gd-tools.exe`, `venv/bin/gd-tools`, and the other
+   standard venv layouts.
+3. The executable on `PATH` (on Windows, `.exe`, `.cmd`, `.bat`, and
+   extensionless names are checked).
+
+If none is found, the dock shows the exact install hint
+(`pip install gd-tools-cli`) and re-enables the buttons. When an
+artifacts index exists but its files are older than the launch, the
+dock ignores that stale run rather than displaying results from a
+previous invocation.
 
 ### 7.3 Coverage Heatmap
 
 After a coverage run, gd-tools colors the lines of the script you are
-editing in the script editor:
+editing in the script editor. The overlay uses the **same v10
+status semantics as the HTML coverage report**, so the dock, the
+heatmap, and `gd-tools report` never disagree:
 
 | Color | Meaning |
 |-------|---------|
-| Green | Line executed during the test run |
-| Red | Line never executed |
-| Yellow | Branch point that executed but only partially |
+| Green | Covered — the line's points were executed |
+| Red | Uncovered — every point on the line has 0 hits |
+| Yellow | Partial — a branch point on the line was not taken |
+| Gray | Excluded line (marked with `# gd-tools: no cover`) |
 
-The overlay loads automatically when the editor opens (if coverage data
-exists) and refreshes after each dock coverage run. If you edit a file
-after the coverage run, its colors turn muted (dimmed) — the overlay
-never shows stale data as fresh, and never clears it silently. Run
-coverage again to refresh.
+For each line the overlay aggregates all plan points (statements,
+branches, and sites) by taking the **maximum** hit count. A line is
+`partial` only when at least one point was hit **and** an uncovered
+`branch` point exists on that line; otherwise a nonzero line is fully
+`covered`. Excluded lines win over every other status. This mirrors
+`html_reporter.py` exactly, so a line shown green in the editor is
+green in the HTML report too.
+
+The overlay reads coverage from `[coverage].output_dir` in
+`gd-tools.toml` (default `.gd-tools/coverage`). It loads automatically
+when the editor opens (if coverage data exists), refreshes after each
+dock coverage run, and repaints when a watched script is saved.
+
+**Stale data is always visible.** The overlay records the coverage
+data's modification time and compares it with each source file's
+modification time. If a file was saved after the coverage data was
+written, its colors are **dimmed** (alpha reduced to 40%) and the dock
+shows a "coverage data is stale" banner. Stale markers are never
+silently cleared; run coverage again to refresh and restore full
+brightness.
 
 Files with more than 5000 planned coverage lines are skipped by the
 overlay to keep the editor responsive.
@@ -2765,12 +2856,22 @@ overlay to keep the editor responsive.
   Settings → Plugins.
 - **"gd-tools not found"** — install the CLI
   (`pip install gd-tools-cli`), make sure the `gd-tools` script is on
-  your `PATH`, and restart the Godot editor.
+  your `PATH` (or set the `gd_tools/cli_path` Editor Setting), and
+  restart the Godot editor.
 - **Overlay does not appear** — run coverage once from the dock (or
   `gd-tools test --coverage` in a terminal); data lives in
-  `.gd-tools/coverage/`.
-- **Colors look dimmed** — the source file changed after the coverage
-  run; re-run coverage to refresh.
+  `[coverage].output_dir` (default `.gd-tools/coverage/`).
+- **Colors look dimmed / "coverage data is stale" banner** — the
+  source file changed after the coverage run; re-run coverage to
+  refresh. Saving a watched script also refreshes the overlay.
+- **A run appears stuck** — press **Stop** to cancel it. The CLI
+  process is terminated, and any active run is also terminated when
+  the plugin unloads. Stale artifacts from a cancelled run are not
+  shown as fresh results.
+- **Output looks empty for a failed run** — stdout and stderr are
+  drained up to 256 lines per frame; check the Output section and the
+  diagnostics lines in the results area for the CLI exit code and
+  status.
 - **Godot version caveats** — the plugin targets the Godot editor API
   for 4.5+ and is verified against 4.5, 4.6, and 4.7 per the CI
   compatibility matrix. Editor UI behaviors that depend on the

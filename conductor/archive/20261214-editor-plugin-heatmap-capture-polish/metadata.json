@@ -1,0 +1,33 @@
+{
+  "id": "20261214-editor-plugin-heatmap-capture-polish",
+  "title": "Fix editor plugin coverage heatmap, output capture, and dock polish",
+  "type": "bug",
+  "status": "complete",
+  "priority": "high",
+  "depends_on": [
+    "20261214-coverage-accuracy-report-fixes"
+  ],
+  "created_at": "2026-12-14T05:38:36Z",
+  "updated_at": "2026-12-14T09:26:00Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "fix/20261214-editor-plugin-heatmap-capture-polish",
+  "base_branch": "main",
+  "base_sha": "a2e95349ca14aa3d83cbabe38771fb2893daf4e5",
+  "progress": {
+    "phases_total": 3,
+    "phases_verified": 3,
+    "tasks_total": 20,
+    "tasks_done": 20
+  },
+  "last_checkpoint": "0550d878",
+  "review_verdict": "PASS",
+  "review_rounds": 3,
+  "doc_sync": "none",
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/64",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-14T09:26:00Z",
+  "archive_path": "conductor/archive/20261214-editor-plugin-heatmap-capture-polish"
+}

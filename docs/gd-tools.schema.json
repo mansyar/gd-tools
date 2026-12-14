@@ -44,7 +44,7 @@
     },
     "FormatConfig": {
       "additionalProperties": false,
-      "description": "Configuration for formatting.\n\nAttributes:\n    exclude: List of directories excluded from formatting.\n    max_line_length: Maximum line length for formatted output.",
+      "description": "Configuration for formatting.\n\nAttributes:\n    exclude: List of directories excluded from formatting.\n    max_line_length: Maximum line length for formatted output.\n    jobs: Optional persistent worker count (at least 1), or None.\n        Validated by the config schema; an invocation sets its worker\n        count with ``--jobs`` / ``-j``.\n    cache: Optional cache toggle. Validated by the config schema; an\n        invocation currently disables format caching with ``--no-cache``.",
       "properties": {
         "exclude": {
           "items": {
@@ -57,6 +57,24 @@
           "default": 100,
           "title": "Max Line Length",
           "type": "integer"
+        },
+        "jobs": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Jobs"
+        },
+        "cache": {
+          "default": true,
+          "title": "Cache",
+          "type": "boolean"
         }
       },
       "title": "FormatConfig",
@@ -84,7 +102,7 @@
     },
     "LintConfig": {
       "additionalProperties": false,
-      "description": "Configuration for linting.\n\nAttributes:\n    exclude: List of directories excluded from linting.",
+      "description": "Configuration for linting.\n\nAttributes:\n    exclude: List of directories excluded from linting.\n    jobs: Optional persistent worker count (at least 1), or None.\n        Validated by the config schema; an invocation sets its worker\n        count with ``--jobs`` / ``-j``.\n    cache: Optional cache toggle. Validated by the config schema; an\n        invocation currently disables lint caching with ``--no-cache``.",
       "properties": {
         "exclude": {
           "items": {
@@ -92,6 +110,24 @@
           },
           "title": "Exclude",
           "type": "array"
+        },
+        "jobs": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Jobs"
+        },
+        "cache": {
+          "default": true,
+          "title": "Cache",
+          "type": "boolean"
         }
       },
       "title": "LintConfig",

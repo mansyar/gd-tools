@@ -1478,7 +1478,7 @@ what's safe to delete.
   - `--coverage` -- Remove `.gd-tools/coverage/` (plan cache, data, reports, baseline)
   - `--artifacts` -- Remove `.gd-tools/artifacts/` (added during delivery: per-run native artifacts)
   - `--baselines` -- Remove only `.gd-tools/coverage/baseline.json` (added during delivery)
-  - `--cache` -- Remove `.gd-tools/native/` (the native worker scratch directory; the plan cache lives inside the coverage output, so no separate `.gd-tools/cache/` exists)
+  - `--cache` -- Remove `.gd-tools/native/` (the native worker scratch directory) **and** `.gd-tools/cache/` (the lint/format tool caches); the coverage plan cache lives inside the coverage output and is removed by `--coverage`
   - `--all` -- Remove every target directory under `.gd-tools/` (the `.gd-tools/` directory itself is kept)
   - No flags -- print an inventory of targets with sizes plus a hint; nothing is deleted (safer than the originally planned interactive prompt or coverage-by-default)
 - `--dry-run` flag to show what would be deleted without deleting

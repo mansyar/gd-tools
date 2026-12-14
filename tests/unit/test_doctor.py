@@ -29,7 +29,11 @@ from gd_tools.doctor import (
 )
 from gd_tools.errors import GodotNotFoundError
 from gd_tools.godot import GodotInfo
-from gd_tools.init import NATIVE_TEST_ADDON_FILES
+from gd_tools.init import (
+    EDITOR_PLUGIN_FILES,
+    NATIVE_TEST_ADDON_FILES,
+    install_editor_plugin,
+)
 
 # --- CheckResult dataclass ---
 
@@ -952,3 +956,55 @@ def test_run_doctor_includes_editor_plugin_check(_mock_doctor_deps):
     _mock_doctor_deps["editor_addon"].assert_called_once_with(
         Path("/fake/project")
     )
+
+
+@pytest.mark.unit
+def test_check_editor_plugin_after_init_reports_current(tmp_path: Path):
+    """Doctor accepts a project right after init deployed the plugin."""
+    from gd_tools import __version__
+
+    install_editor_plugin(tmp_path)
+
+    result = check_editor_plugin(tmp_path)
+
+    assert result.name == "Editor Plugin"
+    assert result.passed is True
+    assert result.severity == "critical"
+    assert f"v{__version__}" in result.message
+    assert __version__ == "0.10.0"
+
+
+@pytest.mark.unit
+def test_check_editor_plugin_version_parity_with_plugin_cfg(tmp_path: Path):
+    """Doctor's version check uses the same stamp init writes from plugin.cfg."""
+    install_editor_plugin(tmp_path)
+    addon_dir = tmp_path / "addons" / "gd-tools-editor"
+    cfg = (addon_dir / "plugin.cfg").read_text(encoding="utf-8")
+    stamp = (addon_dir / "_version.txt").read_text(encoding="utf-8").strip()
+
+    assert f'version="{stamp}"' in cfg
+    assert check_editor_plugin(tmp_path).passed is True
+
+    # A stamp behind the bundled plugin.cfg version reads as outdated.
+    (addon_dir / "_version.txt").write_text("0.0.1\n", encoding="utf-8")
+    stale = check_editor_plugin(tmp_path)
+    assert stale.passed is True
+    assert stale.severity == "warning"
+    assert "outdated" in stale.message.lower()
+
+
+@pytest.mark.unit
+def test_check_editor_plugin_managed_files_match_init(tmp_path: Path):
+    """Doctor checks exactly the file set that init deploys."""
+    addon_dir = tmp_path / "addons" / "gd-tools-editor"
+    addon_dir.mkdir(parents=True)
+    for name in EDITOR_PLUGIN_FILES:
+        (addon_dir / name).write_text("# stub\n", encoding="utf-8")
+    (addon_dir / "_version.txt").write_text("0.10.0\n", encoding="utf-8")
+
+    assert check_editor_plugin(tmp_path).passed is True
+
+    (addon_dir / EDITOR_PLUGIN_FILES[-1]).unlink()
+    missing = check_editor_plugin(tmp_path)
+    assert missing.passed is False
+    assert EDITOR_PLUGIN_FILES[-1] in missing.message
