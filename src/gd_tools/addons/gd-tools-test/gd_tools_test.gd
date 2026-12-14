@@ -2441,6 +2441,20 @@ func assert_snapshot(value, name: String = "") -> void:
 		return
 	var read_error := str(existing.get("error", "io"))
 	if read_error == "not_found":
+		# CI check mode: a missing baseline is a failure, never an implicit
+		# write. Update mode still wins so --snapshot-update can bootstrap.
+		if _gd_tools_snapshot_check_mode() and not _gd_tools_snapshot_update_mode():
+			_gd_tools_record_failure(
+				"assert_snapshot",
+				(
+					"Expected snapshot %s to exist, but it is missing in check mode.\n"
+					+ "Run gd-tools test to create it, or set "
+					+ "GD_TOOLS_SNAPSHOT_UPDATE=1."
+				) % snapshot_name,
+				rendered,
+				""
+			)
+			return
 		pass
 	elif _gd_tools_snapshot_update_mode() and read_error == "malformed":
 		# A broken stored snapshot cannot be trusted as a baseline, so
@@ -2481,6 +2495,13 @@ func get_snapshots_updated() -> Array[String]:
 
 func _gd_tools_snapshot_update_mode() -> bool:
 	return OS.get_environment("GD_TOOLS_SNAPSHOT_UPDATE") == "1"
+
+
+## When GD_TOOLS_SNAPSHOT_CHECK=1 a missing snapshot fails instead of being
+## written on first use. This is the GDScript half of FR-5; the Python CLI/config
+## propagation is handled separately.
+func _gd_tools_snapshot_check_mode() -> bool:
+	return OS.get_environment("GD_TOOLS_SNAPSHOT_CHECK") == "1"
 
 
 func _gd_tools_rewrite_snapshot(
