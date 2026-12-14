@@ -1581,6 +1581,34 @@ def test_stale_plan_bogus_skipped_entry_alone_forces_rebuild(
     assert calls
 
 
+def test_deleted_plan_entry_without_plan_write_forces_rebuild(
+    tmp_path, monkeypatch
+):
+    """A sidecar-only deletion invalidates a stale plan.json (F3)."""
+    cache_path, plan = _prime_cache(
+        tmp_path, {"a.gd": _SIMPLE_SRC, "b.gd": _OTHER_SRC}
+    )
+    assert len(plan.files) == 2
+    (tmp_path / "b.gd").unlink()
+
+    # Simulate a caller refreshing the sidecar but not writing plan.json.
+    _fresh, first_status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+    assert first_status.hit is False
+    assert "res://b.gd" not in _load_meta(tmp_path)["files"]
+    assert len(read_plan_json(str(cache_path)).files) == 2
+
+    calls = _count_parses(monkeypatch)
+    again, status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+
+    assert status.hit is False
+    assert [fp.path for fp in again.files] == ["res://a.gd"]
+    assert calls == []  # the surviving file is still served from cache
+
+
 def test_write_plan_json_failure_keeps_previous_file(tmp_path, monkeypatch):
     """A failed cache write must not truncate the previous plan."""
     path = tmp_path / "plan.json"

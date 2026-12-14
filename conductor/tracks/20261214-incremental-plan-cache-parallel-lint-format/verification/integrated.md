@@ -49,7 +49,7 @@ state-only commits (`4c44c412`), so the Phase 4 primary layers are reused under
   status classification, coverage reload). The failures reproduce standalone and
   are in native-runtime modules that `git diff a2e95349..HEAD` shows are untouched
   by this track. Phase 4's own diff contains no native-test, coverage, or e2e
-  source change. All 2076 unit/integration tests pass and coverage is 95.62%.
+  source change. All 2088 unit/integration tests pass and coverage is 95.62%.
 - **Recorded by:** primary verification, 2026-12-14; final acceptance carried to
   `review.md` for the reviewer to confirm or reject.
 
@@ -61,3 +61,18 @@ state-only commits (`4c44c412`), so the Phase 4 primary layers are reused under
   satisfies the gate at 95.62%.
 - The load-sensitive `test_ordering_is_fast_for_a_large_suite_set` failure seen in
   one full run passes standalone and is a documented pre-existing flake.
+
+## Post-review re-verification (F3 fix)
+
+After the round-2 review finding F3 was fixed, the affected layers were re-run
+on the final code tree (evidence: `verification/phase-R2.md`):
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `python -m ruff check src/ tests/` | 0 | All checks passed |
+| `python -m black --check src/ tests/` | 0 | 204 files unchanged |
+| `$env:CI='true'; python -m pytest tests/unit tests/integration --no-cov -q` | 0 | 2088 passed, 3 skipped in 63.08s |
+| `$env:GD_TOOLS_RUN_BENCHMARK='1'; python -m pytest tests/performance -q --no-cov` | 0 | 7 passed in 90.74s |
+
+The pre-existing Godot 4.7.2 e2e override above is unchanged: no native-runtime
+or e2e source was touched by the F3 fix.

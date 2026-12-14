@@ -1596,7 +1596,10 @@ def generate_plan_cached(
             changed += 1
             process(res_path, gd_file)
 
-    for res_path in meta_files:
+    # Check the union: a stale cached plan may still name a file that the
+    # sidecar already dropped (for example when a caller refreshed the
+    # sidecar but did not write plan.json).
+    for res_path in set(meta_files) | set(cached_by_path):
         if res_path not in current_paths:
             deleted += 1
             if res_path in cached_by_path:

@@ -5,37 +5,40 @@
 - **Branch:** `t3/incremental-plan-cache-parallel-lint-format`
 - **Range:** `a2e95349ca14aa3d83cbabe38771fb2893daf4e5..0fbe7655539006408f0c1db61bd794f74aa2e644`
 - **Date:** `2026-12-14T06:42:00Z`
-- **Verdict:** `BLOCK`
+- **Verdict:** `PASS` (round 2 `PASS WITH FINDINGS`; F3 resolved by the round-2 fix)
 
 ## Summary
 
-All 13 planned tasks across 4 phases are implemented with evidence, and the static checks, 2076 unit/integration tests, 95.62% coverage, and opt-in benchmarks pass. The read-only review found one High defect that breaks cross-process lint cache reuse (F1), four Medium defects affecting incremental plan-cache persistence, plan/meta consistency, warm-cache performance, and issue-path parity (F2–F5), and three Low documentation/perf nits (F6–F8). These are fixable within the track; a review-fix phase is appended before PR creation.
+All 13 planned tasks across 4 phases are implemented with evidence, and the static checks, 2088 unit/integration tests, 95.62% coverage, and opt-in benchmarks pass. The round-1 read-only review found one High defect that breaks cross-process lint cache reuse (F1), four Medium defects affecting incremental plan-cache persistence, plan/meta consistency, warm-cache performance, and issue-path parity (F2–F5), and three Low documentation/perf nits (F6–F8). Phase R1 fixed F1–F8; the round-2 delta re-review confirmed seven fixed and found one remaining Medium edge case in F3 (a sidecar-only deletion leaving a stale `plan.json`). The round-2 trivial fix resolved F3 at root cause with a regression test; all findings are now closed and the verdict is `PASS`.
 
 ## Verification
 
 | Layer | Command | Result | Evidence |
 | --- | --- | --- | --- |
-| test | `pytest tests/unit tests/integration --no-cov` (reused from integrated verification at `f928115d`) | pass (2076 passed, 3 skipped) | `verification/integrated.md` |
+| test | `pytest tests/unit tests/integration --no-cov` (final tree re-run after R2) | pass (2088 passed, 3 skipped) | `verification/integrated.md`, `verification/phase-R2.md` |
 | coverage | `CI=true pytest` (full suite; reused) | pass at 95.62% for unit+integration; full suite exit 1 on 5 pre-existing Godot e2e failures | `verification/integrated.md` |
 | lint | `ruff check src/ tests/` (reused) | pass | `verification/integrated.md` |
 | format | `black --check src/ tests/` (reused) | pass | `verification/integrated.md` |
 | typecheck | none configured | n/a | — |
 | build | none configured | n/a | — |
-| benchmark | opt-in `tests/performance/test_warm_cache_benchmark.py` | pass (3 passed; lint warm/cold ratio 1.56 — see F4) | `verification/phase-4.md` |
+| benchmark | opt-in `tests/performance` with `GD_TOOLS_RUN_BENCHMARK=1` | pass (7 passed; lint warm/cold now faster — see F4) | `verification/phase-R1.md`, `verification/phase-R2.md` |
 
-Freshness: `git diff --name-only f928115d..HEAD -- . ':!conductor'` is empty, so the integrated check results are reused rather than re-run per the review skill's freshness rule.
+Freshness: the round-1 review reused the integrated checks because the tree had
+not changed after `f928115d`; the R1 and R2 fix commits changed `src/`, `docs/`,
+and `tests/`, so the final tree was re-verified independently (see the table and
+`verification/phase-R1.md` / `verification/phase-R2.md`).
 
 ## Requirements
 
 | ID | Implemented by | Verified by | Status |
 | --- | --- | --- | --- |
-| FR-1 | P1.T1, P1.T2 | `tests/unit/test_plan_generator.py`, `verification/phase-1.md` | partial (F2, F3) |
-| FR-2 | P2.T1, P2.T2 | `tests/unit/test_lint_runner.py`, `tests/integration/test_lint_integration.py`, `verification/phase-2.md` | partial (F1, F4, F5) |
-| FR-3 | P3.T1, P3.T2 | `tests/unit/test_format_runner.py`, `tests/integration/test_format_integration.py`, `verification/phase-3.md` | covered |
-| FR-4 | P4.T1, P4.T2 | `tests/unit/test_schema.py`, `tests/unit/test_clean.py`, `verification/phase-4.md` | covered |
-| NFR-1 | P1–P3 parity tests | phase-1/2/3 evidence | partial (F3, F5) |
+| FR-1 | P1.T1, P1.T2, R1.T2, R2 fix | `tests/unit/test_plan_generator.py`, `verification/phase-R1.md`, `verification/phase-R2.md` | covered |
+| FR-2 | P2.T1, P2.T2, R1.T1 | `tests/unit/test_lint_runner.py`, `tests/integration/test_lint_integration.py`, `verification/phase-R1.md` | covered |
+| FR-3 | P3.T1, P3.T2, R1.T3 | `tests/unit/test_format_runner.py`, `tests/integration/test_format_integration.py`, `verification/phase-R1.md` | covered |
+| FR-4 | P4.T1, P4.T2, R1.T4 | `tests/unit/test_schema.py`, `tests/unit/test_clean.py`, `verification/phase-4.md`, `verification/phase-R1.md` | covered |
+| NFR-1 | P1–P3 parity tests, R1.T1/R1.T2, R2 fix | phase-1/2/3/R1/R2 evidence | covered |
 | NFR-2 | atomic writes, locks, fail-open tests | phase-1/2/3 evidence | covered |
-| NFR-3 | 100-file benchmarks | `tests/performance/test_warm_cache_benchmark.py` | partial (F4) |
+| NFR-3 | 100-file benchmarks, R1.T1 | `tests/performance/test_warm_cache_benchmark.py`, `verification/phase-R1.md` | covered |
 | AC-1 | P1.T3 | `tests/unit/test_plan_generator.py` | covered |
 | AC-2 | P2.T3 | lint unit/integration tests | covered |
 | AC-3 | P3.T3 | format unit/integration tests | covered |
@@ -74,6 +77,11 @@ Freshness: `git diff --name-only f928115d..HEAD -- . ':!conductor'` is empty, so
   - **Fix:** On fast-path and SHA-256-hit branches, validate `cached_by_path` against the sidecar entry: tracked entries must exist with `source_hash == entry.sha256`, skipped entries must be absent; otherwise treat the file as changed/rebuilt.
   - **Requirement:** NFR-1
   - **Test gap:** No test simulates a failed/absent `write_plan_json()` between two cache reads.
+  - **Round-2 status:** resolved by the R1 sidecar validation plus the R2 fix.
+    The R2 fix checks the union of sidecar and cached-plan paths, so a file
+    absent from the current tree but still named by a stale `plan.json` forces
+    a rebuild. `test_deleted_plan_entry_without_plan_write_forces_rebuild`
+    covers the omitted-write scenario and failed before the fix.
 
 - **F4 — Warm lint runs rewrite every cache entry and are slower than cold**
   - **File:** `src/gd_tools/lint_runner.py:325-382`
@@ -123,7 +131,7 @@ Freshness: `git diff --name-only f928115d..HEAD -- . ':!conductor'` is empty, so
 
 ## Plan compliance
 
-All 4 phases and 13 tasks are implemented in order with commits and per-phase evidence. Regression fix `767ebf33` is recorded. All four documented deviations are accurate. Phase R1 has been appended for the review findings.
+All 4 phases and 13 tasks are implemented in order with commits and per-phase evidence. Regression fix `767ebf33` is recorded. All four documented deviations are accurate. Phase R1 resolved F1–F8; the round-2 trivial fix resolved the one residual F3 edge case and is recorded in `verification/phase-R2.md`. Plan progress is 5 phases / 18 tasks verified (R1 tasks counted; the R2 fast-path fix is recorded here and in its evidence file).
 
 ## Out of scope
 
@@ -131,7 +139,7 @@ Pre-existing Godot e2e failures and the load-sensitive `test_ordering_is_fast_fo
 
 ## Debt
 
-- <none — all findings assigned to Phase R1 or recorded as overrides above>
+- <none — all findings fixed in R1/R2; only the pre-existing Godot e2e failures are recorded as overrides above>
 
 ## Doc sync
 
@@ -142,3 +150,8 @@ Pre-existing Godot e2e failures and the load-sensitive `test_ordering_is_fast_fo
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | BLOCK | 0 | 1 | 4 | 3 | 0 |
+| R1 fix | phase verified | 0 | 1 | 4 | 3 | 8 |
+| 2 | PASS WITH FINDINGS | 0 | 0 | 1 | 0 | 7 (F3 unresolved) |
+| R2 fix (final) | PASS | 0 | 0 | 0 | 0 | 1 (F3) |
+
+Round 2 was a delta re-review of `79c4dbd22e05bbd62e9266382720c5e03f854e94..a487e176b4f72408e44873242de0ba5b692f8f2c`. The two allowed fix rounds are R1 and R2; no review was blocked after the cap.
