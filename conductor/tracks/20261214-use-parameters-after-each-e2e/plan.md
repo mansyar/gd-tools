@@ -14,13 +14,13 @@
 - **Covers:** FR-1, NFR-1, AC-1, AC-2
 - **Touches:** `src/gd_tools/addons/gd-tools-test/gd_tools_test_preflight.gd`, `src/gd_tools/addons/gd-tools-test/gd_tools_test_runner.gd`, `src/gd_tools/native_test/**`, `tests/e2e/test_native_cli.py`, `tests/unit/**`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/e2e/test_native_cli.py -k test_native_cli_selects_use_parameters_case_by_original_index`
-- **Status:** pending
-- **Result:** none
-- **Checkpoint:** none
-- **Evidence:** none
+- **Status:** verified
+- **Result:** Root cause was not in the product code: the E2E harness preferred a globally installed `gd-tools.exe` (released `0.10.0`, 150 commits behind this checkout) over the tree under test, contradicting `pyproject.toml`'s `pythonpath = ["src"]` intent, so `use_parameters` selectors were resolved by a stale addon copy. The harness now runs `python -m gd_tools` with the checkout's `src` prepended to the subprocess `PYTHONPATH`; a unit test pins that resolution. AC-1 passes (only `test_item[beta]` fails, exit 1) and both AC-2 negatives still produce `is not parameterized` / `has no case`.
+- **Checkpoint:** `851170a0` (phase 1 primary verification; implementation `5f32d6a3`, `9214efcf`, `7f3c66f3`)
+- **Evidence:** [verification/phase-1.md](./verification/phase-1.md)
 
-- [ ] **P1.T1: Diagnose and fix `use_parameters` case-selector resolution across discovery/preflight/runner** — covers: FR-1, NFR-1
-- [ ] **P1.T2: Verify `test_native_cli_selects_use_parameters_case_by_original_index` and add unit/preflight regression tests (including negative non-parameterized / missing-case checks)** — covers: AC-1, AC-2
+- [x] **P1.T1: Diagnose and fix `use_parameters` case-selector resolution across discovery/preflight/runner** — covers: FR-1, NFR-1
+- [x] **P1.T2: Verify `test_native_cli_selects_use_parameters_case_by_original_index` and add unit/preflight regression tests (including negative non-parameterized / missing-case checks)** — covers: AC-1, AC-2
 
 ## Phase 2: Fix `after_each` Error-Status Classification & Full Verification
 
