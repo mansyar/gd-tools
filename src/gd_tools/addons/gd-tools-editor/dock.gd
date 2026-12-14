@@ -17,6 +17,7 @@ const MISSING_CLI_MESSAGE := (
 	+ "then restart the Godot editor."
 )
 const COVERAGE_DIR := "res://.gd-tools/coverage"
+const CONFIG_PATH := "res://gd-tools.toml"
 const ARTIFACTS_DIR := "res://.gd-tools/artifacts"
 
 ## Emitted after a coverage run finishes and the artifacts were read —
@@ -128,9 +129,14 @@ func _read_test_summary() -> Dictionary:
 	}
 
 
+## Matches ``reporter.compute_file_summary`` under schema v10: several plan
+## points (statement/branch/site) can share one source line, so lines are
+## deduplicated with max hits, excluded lines are ignored, and only points
+## whose ``type`` is exactly ``branch`` count toward the branch total.
 func _read_coverage_summary() -> Dictionary:
-	var plan := _load_json(COVERAGE_DIR + "/plan.json")
-	var data := _load_json(COVERAGE_DIR + "/coverage.json")
+	var coverage_dir := _coverage_dir()
+	var plan := _load_json(coverage_dir + "/plan.json")
+	var data := _load_json(coverage_dir + "/coverage.json")
 	if plan.is_empty() or data.is_empty():
 		return {}
 	var hits_by_id := {}
@@ -146,16 +152,28 @@ func _read_coverage_summary() -> Dictionary:
 		var hits: Dictionary = hits_by_id.get(
 			_json_id_key(file_plan.get("file_id")), {}
 		)
+		var excluded := {}
+		for line_no: Variant in file_plan.get("excluded_lines", []):
+			excluded[int(line_no)] = true
+		var max_hits_by_line := {}
 		for line_plan: Dictionary in file_plan.get("lines", []):
-			total_lines += 1
+			var line_no := int(line_plan.get("line", 0))
+			if excluded.has(line_no):
+				continue
 			var key := _json_id_key(line_plan.get("id", ""))
-			var hit := int(hits.get(key, 0)) > 0
-			if hit:
-				covered_lines += 1
-			if str(line_plan.get("branch_type", "")) != "":
+			var hit := int(hits.get(key, 0))
+			max_hits_by_line[line_no] = max(
+				int(max_hits_by_line.get(line_no, 0)), hit
+			)
+			# v10: ``site`` points measure operand outcomes, not branches.
+			if str(line_plan.get("type", "")) == "branch":
 				total_branches += 1
-				if hit:
+				if hit > 0:
 					covered_branches += 1
+		for line_no: int in max_hits_by_line:
+			total_lines += 1
+			if int(max_hits_by_line[line_no]) > 0:
+				covered_lines += 1
 	if total_lines == 0:
 		return {}
 	return {
@@ -248,6 +266,28 @@ func _latest_artifact_index() -> String:
 ## stable key on both sides of the lookup.
 func _json_id_key(value: Variant) -> String:
 	return str(int(value))
+
+
+## Resolves the coverage artifact directory: ``[coverage] output_dir`` from
+## ``res://gd-tools.toml`` when set, otherwise the zero-config default.
+## Malformed config falls back safely to the default location.
+func _coverage_dir() -> String:
+	if not FileAccess.file_exists(CONFIG_PATH):
+		return COVERAGE_DIR
+	var config := ConfigFile.new()
+	if config.load(CONFIG_PATH) != OK:
+		return COVERAGE_DIR
+	var configured: Variant = config.get_value(
+		"coverage", "output_dir", ""
+	)
+	if typeof(configured) != TYPE_STRING:
+		return COVERAGE_DIR
+	var dir := str(configured).strip_edges().trim_suffix("/")
+	if dir.is_empty():
+		return COVERAGE_DIR
+	if dir.begins_with("res://") or dir.begins_with("user://"):
+		return dir
+	return "res://" + dir.trim_prefix("./")
 
 
 func _load_json(path: String) -> Dictionary:
