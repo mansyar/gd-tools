@@ -12,6 +12,7 @@ instrumentation.
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
 import json
 import re
 import sys
@@ -24,6 +25,7 @@ from lark.exceptions import LarkError
 from lark.visitors import Visitor
 from rich.console import Console
 
+from gd_tools import __version__
 from gd_tools.atomic_io import atomic_write_text
 from gd_tools.errors import CoveragePlanError
 from gd_tools.file_discovery import discover_gd_files
@@ -1149,7 +1151,59 @@ def generate_plan(
     )
 
 
-# --- Plan Caching (Track 37) ---
+# --- Plan Caching (Track 37 / FR-1) ---
+
+PLAN_META_VERSION = 1
+"""Schema version of the ``plan.meta.json`` sidecar."""
+
+_FILE_TRACKED = "tracked"
+_FILE_SYNTAX_SKIP = "syntax_skip"
+_FILE_EMPTY_SKIP = "empty_skip"
+_FILE_SKIPPED = "skipped"
+
+
+@dataclass
+class _FileMetaEntry:
+    """Cached verification state for one discovered ``.gd`` file.
+
+    ``(mtime_ns, size)`` is the fast check; ``sha256`` is the
+    authoritative verification used when the fast check differs (for
+    example after ``touch`` or ``git checkout``). ``status`` records
+    whether the file produced a tracked :class:`FilePlan` or was
+    skipped, so skipped files are not re-parsed on later cache hits.
+    """
+
+    mtime_ns: int
+    size: int
+    sha256: str
+    status: str
+
+    def to_json(self) -> dict[str, object]:
+        """Return the JSON-serializable representation of this entry."""
+        return {
+            "mtime_ns": self.mtime_ns,
+            "size": self.size,
+            "sha256": self.sha256,
+            "status": self.status,
+        }
+
+    @classmethod
+    def from_json(cls, data: object) -> _FileMetaEntry | None:
+        """Parse a metadata entry, returning ``None`` when malformed."""
+        if not isinstance(data, dict):
+            return None
+        mtime_ns = data.get("mtime_ns")
+        size = data.get("size")
+        sha256 = data.get("sha256")
+        status = data.get("status")
+        if (
+            not isinstance(mtime_ns, int)
+            or not isinstance(size, int)
+            or not isinstance(sha256, str)
+            or not isinstance(status, str)
+        ):
+            return None
+        return cls(mtime_ns, size, sha256, status)
 
 
 def _cached_plan_version(path: str) -> int | None:
@@ -1171,6 +1225,177 @@ def _cached_plan_version(path: str) -> int | None:
     return None
 
 
+def _tool_versions() -> tuple[str, str]:
+    """Return the ``gd-tools`` and ``gdtoolkit`` versions for invalidation.
+
+    Returns:
+        A ``(gd_tools_version, gdtoolkit_version)`` pair. The gdtoolkit
+        version is ``"unknown"`` when the distribution metadata is
+        unavailable, so the value is still a stable cache key.
+    """
+    try:
+        gdtoolkit_version = importlib.metadata.version("gdtoolkit")
+    except importlib.metadata.PackageNotFoundError:
+        gdtoolkit_version = "unknown"
+    return __version__, gdtoolkit_version
+
+
+def _discover_files(
+    project_root: str,
+    exclude_dirs: list[str],
+    test_dirs: list[str],
+) -> list[str]:
+    """Discover candidate ``.gd`` files, dropping test-directory files."""
+    gd_files = discover_gd_files(project_root, excludes=exclude_dirs)
+    return [
+        f
+        for f in gd_files
+        if not any(td in PurePath(f).parts for td in test_dirs)
+    ]
+
+
+def _res_path(gd_file: str, project_root: str) -> str:
+    """Return the ``res://`` path of ``gd_file`` relative to the project."""
+    rel = Path(gd_file).relative_to(project_root)
+    return "res://" + str(rel).replace("\\", "/")
+
+
+def _source_hash(source: str) -> str:
+    """Return the ``sha256:``-prefixed hash of GDScript ``source``."""
+    return "sha256:" + hashlib.sha256(source.encode("utf-8")).hexdigest()
+
+
+def _file_state(path: str) -> tuple[int, int] | None:
+    """Return ``(st_mtime_ns, st_size)`` for ``path``, or ``None`` on error."""
+    try:
+        stat = Path(path).stat()
+    except OSError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
+
+
+def _meta_path_for(cache_path: str) -> Path:
+    """Return the ``plan.meta.json`` sidecar path for ``cache_path``."""
+    return Path(cache_path).with_name("plan.meta.json")
+
+
+def _build_meta(
+    exclude_dirs: list[str],
+    test_dirs: list[str],
+    files: dict[str, dict[str, object]],
+) -> dict[str, object]:
+    """Assemble the sidecar payload with current tool/config identity."""
+    gd_version, gdtoolkit_version = _tool_versions()
+    return {
+        "meta_version": PLAN_META_VERSION,
+        "plan_version": PLAN_VERSION,
+        "gd_tools_version": gd_version,
+        "gdtoolkit_version": gdtoolkit_version,
+        "exclude_dirs": list(exclude_dirs),
+        "test_dirs": list(test_dirs),
+        "files": files,
+    }
+
+
+def _read_meta(path: Path | None) -> dict[str, object] | None:
+    """Read the sidecar, returning ``None`` when missing or corrupt."""
+    if path is None:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if (
+        not isinstance(data, dict)
+        or data.get("meta_version") != PLAN_META_VERSION
+        or not isinstance(data.get("files"), dict)
+    ):
+        return None
+    return data
+
+
+def _write_meta(path: Path | None, meta: dict[str, object]) -> None:
+    """Atomically write the sidecar, failing open on write errors."""
+    if path is None:
+        return
+    try:
+        atomic_write_text(path, json.dumps(meta, indent=2, sort_keys=True))
+    except OSError:
+        pass
+
+
+def _meta_is_valid(
+    meta: dict[str, object],
+    exclude_dirs: list[str],
+    test_dirs: list[str],
+) -> bool:
+    """Check that the sidecar's tool/config identity still applies."""
+    gd_version, gdtoolkit_version = _tool_versions()
+    return (
+        meta.get("plan_version") == PLAN_VERSION
+        and meta.get("gd_tools_version") == gd_version
+        and meta.get("gdtoolkit_version") == gdtoolkit_version
+        and meta.get("exclude_dirs") == list(exclude_dirs)
+        and meta.get("test_dirs") == list(test_dirs)
+    )
+
+
+def _process_file(
+    gd_file: str,
+    project_root: str,
+    console: Console,
+    stderr_console: Console,
+) -> tuple[FilePlan | None, _FileMetaEntry]:
+    """Parse one file into a :class:`FilePlan` and its metadata entry.
+
+    Mirrors :func:`generate_plan` per-file semantics, including skipping
+    files with syntax errors or no trackable points. The returned
+    :class:`FilePlan` has ``file_id=0``; the caller assigns the real
+    sequential id from discovery order.
+    """
+    source = Path(gd_file).read_text(encoding="utf-8")
+    sha256 = _source_hash(source)
+    state = _file_state(gd_file)
+    if state is None:
+        mtime_ns, size = 0, len(source.encode("utf-8"))
+    else:
+        mtime_ns, size = state
+
+    try:
+        tree = parse_gdscript(source)
+        excluded, warnings = find_excluded_lines(source)
+        visitor = CoverageVisitor(excluded_lines=set(excluded), source=source)
+        visitor.visit(tree)
+    except LarkError:
+        console.print(
+            f"[yellow]Warning: Skipping '{gd_file}' — "
+            "syntax error prevents coverage parsing.[/yellow]"
+        )
+        return None, _FileMetaEntry(mtime_ns, size, sha256, _FILE_SYNTAX_SKIP)
+
+    for warning in warnings:
+        stderr_console.print(f"[yellow]Warning: '{gd_file}' {warning}[/yellow]")
+
+    if not visitor.points:
+        console.print(
+            f"[yellow]Warning: Skipping '{gd_file}' — "
+            "no trackable coverage points.[/yellow]"
+        )
+        return None, _FileMetaEntry(mtime_ns, size, sha256, _FILE_EMPTY_SKIP)
+
+    return (
+        FilePlan(
+            file_id=0,
+            path=_res_path(gd_file, project_root),
+            source_hash=sha256,
+            lines=visitor.points,
+            excluded_lines=excluded,
+            warning_ignores=visitor.warning_ignores,
+        ),
+        _FileMetaEntry(mtime_ns, size, sha256, _FILE_TRACKED),
+    )
+
+
 def generate_plan_cached(
     project_root: str,
     exclude_dirs: list[str] | None = None,
@@ -1178,14 +1403,18 @@ def generate_plan_cached(
     cache_path: str | None = None,
     use_cache: bool = True,
 ) -> tuple[CoveragePlan, CacheStatus]:
-    """Generate a coverage plan, reusing a cached plan when possible.
+    """Generate a coverage plan, reusing a hash-verified cached plan.
 
-    When ``use_cache`` is ``True`` and a valid ``plan.json`` exists at
-    ``cache_path``, the cached plan's file set and source hashes are
-    compared against the currently discovered ``.gd`` files.  If every
-    file path and hash matches, the cached plan is reused without AST
-    parsing.  Otherwise — or when the cache is disabled, missing, or
-    corrupt — a fresh plan is generated via :func:`generate_plan`.
+    A ``plan.meta.json`` sidecar co-located with ``plan.json`` holds the
+    tool/config identity and, for every discovered file, its
+    ``(mtime_ns, size)`` fast key, SHA-256 hash and tracked/skipped
+    status. On a warm run no file is parsed: matching fast keys are
+    trusted, and a changed fast key is verified by hash so a ``touch``
+    with unchanged content still hits. On a partial miss only changed
+    or newly added files are parsed; unchanged :class:`FilePlan` values
+    are reused with sequential ``file_id`` values reassigned from
+    discovery order. Missing, corrupt or invalidated sidecars trigger
+    one full rebuild that repopulates the sidecar.
 
     Args:
         project_root: Root directory of the Godot project.
@@ -1203,7 +1432,6 @@ def generate_plan_cached(
         is ``True`` when the cached plan was reused; ``reason`` explains
         the outcome (e.g. ``"3 files unchanged"`` or ``"1 changed"``).
     """
-    # Resolve defaults the same way generate_plan does.
     if exclude_dirs is None:
         from gd_tools.config import DEFAULT_EXCLUDES
 
@@ -1212,111 +1440,157 @@ def generate_plan_cached(
     if test_dirs is None:
         test_dirs = ["test", "tests"]
 
-    # --- Attempt cache hit ---
-    if use_cache and cache_path is not None and Path(cache_path).exists():
-        cached_version = _cached_plan_version(cache_path)
-        if cached_version is not None and cached_version != PLAN_VERSION:
-            fresh_plan = generate_plan(project_root, exclude_dirs, test_dirs)
-            return fresh_plan, CacheStatus(
-                hit=False,
-                reason=(
-                    f"cache plan version outdated "
-                    f"(found {cached_version}, expected {PLAN_VERSION})"
-                ),
+    gd_files = _discover_files(project_root, exclude_dirs, test_dirs)
+    meta_path = _meta_path_for(cache_path) if cache_path is not None else None
+
+    def rebuild(reason: str) -> tuple[CoveragePlan, CacheStatus]:
+        """Regenerate the plan fully and repopulate the sidecar."""
+        plan = generate_plan(project_root, exclude_dirs, test_dirs)
+        tracked_paths = {fp.path for fp in plan.files}
+        entries: dict[str, dict[str, object]] = {}
+        for gd_file in gd_files:
+            res_path = _res_path(gd_file, project_root)
+            state = _file_state(gd_file)
+            mtime_ns, size = state if state is not None else (0, 0)
+            try:
+                sha256 = _source_hash(Path(gd_file).read_text(encoding="utf-8"))
+            except OSError:
+                sha256 = ""
+            status = (
+                _FILE_TRACKED if res_path in tracked_paths else _FILE_SKIPPED
             )
-        try:
-            cached_plan = read_plan_json(cache_path)
-        except CoveragePlanError:
-            cached_plan = None
-        else:
-            # Discover current files + compute hashes (no AST parsing).
-            gd_files = discover_gd_files(project_root, excludes=exclude_dirs)
-            gd_files = [
-                f
-                for f in gd_files
-                if not any(td in PurePath(f).parts for td in test_dirs)
-            ]
+            entries[res_path] = _FileMetaEntry(
+                mtime_ns, size, sha256, status
+            ).to_json()
+        _write_meta(meta_path, _build_meta(exclude_dirs, test_dirs, entries))
+        return plan, CacheStatus(hit=False, reason=reason)
 
-            current_hashes: dict[str, str] = {}
-            current_sources: dict[str, str] = {}
-            current_trees: dict[str, Tree] = {}
-            for gd_file in gd_files:
-                source = Path(gd_file).read_text(encoding="utf-8")
-                # Skip files that generate_plan() would skip (syntax
-                # errors) to avoid false cache misses.
-                try:
-                    tree = parse_gdscript(source)
-                except LarkError:
-                    continue
-                res_path = "res://" + str(
-                    Path(gd_file).relative_to(project_root)
-                ).replace("\\", "/")
-                current_hashes[res_path] = (
-                    "sha256:"
-                    + hashlib.sha256(source.encode("utf-8")).hexdigest()
-                )
-                current_sources[res_path] = source
-                current_trees[res_path] = tree
-
-            cached_hashes = {
-                fp.path: fp.source_hash for fp in cached_plan.files
-            }
-
-            # Files absent from the cached plan may be zero-point files
-            # that generate_plan() excludes (data-only or
-            # declaration-only modules). Visit them before counting
-            # them as added, so adding such a module does not force a
-            # pointless regeneration on every subsequent run.
-            for res_path in sorted(set(current_hashes) - set(cached_hashes)):
-                excluded, _warnings = find_excluded_lines(
-                    current_sources[res_path]
-                )
-                visitor = CoverageVisitor(
-                    excluded_lines=set(excluded),
-                    source=current_sources[res_path],
-                )
-                visitor.visit(current_trees[res_path])
-                if not visitor.points:
-                    del current_hashes[res_path]
-
-            if current_hashes == cached_hashes:
-                return cached_plan, CacheStatus(
-                    hit=True,
-                    reason=f"{len(cached_plan.files)} files unchanged",
-                )
-
-            # Determine the reason for the miss.
-            current_paths = set(current_hashes)
-            cached_paths = set(cached_hashes)
-            added = len(current_paths - cached_paths)
-            deleted = len(cached_paths - current_paths)
-            changed = sum(
-                1
-                for p in current_paths & cached_paths
-                if current_hashes[p] != cached_hashes[p]
-            )
-
-            parts: list[str] = []
-            if added:
-                parts.append(f"{added} added")
-            if deleted:
-                parts.append(f"{deleted} deleted")
-            if changed:
-                parts.append(f"{changed} changed")
-            reason = ", ".join(parts) if parts else "file set changed"
-
-            fresh_plan = generate_plan(project_root, exclude_dirs, test_dirs)
-            return fresh_plan, CacheStatus(hit=False, reason=reason)
-
-    # --- Cache miss: disabled, no path, missing, or corrupt ---
     if not use_cache:
-        reason = "cache disabled"
-    elif cache_path is None:
-        reason = "no cache path provided"
-    elif not Path(cache_path).exists():
-        reason = "cache file missing"
-    else:
-        reason = "cache file corrupt or invalid"
+        return rebuild("cache disabled")
+    if cache_path is None:
+        return rebuild("no cache path provided")
+    if not Path(cache_path).exists():
+        return rebuild("cache file missing")
 
-    fresh_plan = generate_plan(project_root, exclude_dirs, test_dirs)
-    return fresh_plan, CacheStatus(hit=False, reason=reason)
+    cached_version = _cached_plan_version(cache_path)
+    if cached_version is not None and cached_version != PLAN_VERSION:
+        return rebuild(
+            "cache plan version outdated "
+            f"(found {cached_version}, expected {PLAN_VERSION})"
+        )
+
+    try:
+        cached_plan = read_plan_json(cache_path)
+    except CoveragePlanError:
+        return rebuild("cache file corrupt or invalid")
+
+    meta = _read_meta(meta_path)
+    if meta is None:
+        return rebuild("cache sidecar missing or invalid")
+    if not _meta_is_valid(meta, exclude_dirs, test_dirs):
+        return rebuild("cache metadata invalidated by version or config change")
+
+    meta_files = meta.get("files")
+    if not isinstance(meta_files, dict):
+        return rebuild("cache sidecar missing or invalid")
+
+    cached_by_path = {fp.path: fp for fp in cached_plan.files}
+    console = Console()
+    stderr_console = Console(file=sys.stderr, soft_wrap=True)
+
+    new_entries: dict[str, dict[str, object]] = {}
+    reusable: dict[str, FilePlan] = {}
+    plan_changed = False
+    touched = False
+    added = 0
+    deleted = 0
+    changed = 0
+
+    def process(res_path: str, gd_file: str) -> None:
+        """Parse a changed/added file and record its new metadata."""
+        nonlocal plan_changed
+        file_plan, entry = _process_file(
+            gd_file, project_root, console, stderr_console
+        )
+        new_entries[res_path] = entry.to_json()
+        if file_plan is not None:
+            plan_changed = True
+            reusable[res_path] = file_plan
+        elif res_path in cached_by_path:
+            plan_changed = True
+
+    current_paths: set[str] = set()
+    for gd_file in gd_files:
+        res_path = _res_path(gd_file, project_root)
+        current_paths.add(res_path)
+        state = _file_state(gd_file)
+        entry = _FileMetaEntry.from_json(meta_files.get(res_path))
+
+        if entry is None or state is None:
+            if entry is None:
+                added += 1
+            process(res_path, gd_file)
+            continue
+
+        mtime_ns, size = state
+        if (mtime_ns, size) == (entry.mtime_ns, entry.size):
+            # Fast path: no hash, no parse.
+            new_entries[res_path] = entry.to_json()
+            if res_path in cached_by_path:
+                reusable[res_path] = cached_by_path[res_path]
+            continue
+
+        try:
+            source = Path(gd_file).read_text(encoding="utf-8")
+        except OSError:
+            process(res_path, gd_file)
+            continue
+        if _source_hash(source) == entry.sha256:
+            # Touch / checkout: content matches, only stat data changed.
+            touched = True
+            new_entries[res_path] = _FileMetaEntry(
+                mtime_ns, size, entry.sha256, entry.status
+            ).to_json()
+            if res_path in cached_by_path:
+                reusable[res_path] = cached_by_path[res_path]
+        else:
+            changed += 1
+            process(res_path, gd_file)
+
+    for res_path in meta_files:
+        if res_path not in current_paths:
+            deleted += 1
+            if res_path in cached_by_path:
+                plan_changed = True
+
+    if not plan_changed:
+        if touched or set(new_entries) != set(meta_files):
+            _write_meta(
+                meta_path, _build_meta(exclude_dirs, test_dirs, new_entries)
+            )
+        return cached_plan, CacheStatus(
+            hit=True, reason=f"{len(cached_plan.files)} files unchanged"
+        )
+
+    plan_files: list[FilePlan] = []
+    for file_id, gd_file in enumerate(gd_files):
+        file_plan = reusable.get(_res_path(gd_file, project_root))
+        if file_plan is not None:
+            file_plan.file_id = file_id
+            plan_files.append(file_plan)
+
+    _write_meta(meta_path, _build_meta(exclude_dirs, test_dirs, new_entries))
+    parts: list[str] = []
+    if added:
+        parts.append(f"{added} added")
+    if deleted:
+        parts.append(f"{deleted} deleted")
+    if changed:
+        parts.append(f"{changed} changed")
+    reason = ", ".join(parts) if parts else "file set changed"
+    return (
+        CoveragePlan(
+            version=PLAN_VERSION, generated_by="gd-tools", files=plan_files
+        ),
+        CacheStatus(hit=False, reason=reason),
+    )
