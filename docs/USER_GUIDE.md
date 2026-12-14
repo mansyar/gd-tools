@@ -102,26 +102,29 @@ environment variable to `1`:
 export GD_TOOLS_NO_UPDATE_CHECK=1
 ```
 
-In addition to the PyPI version check, `gd-tools` checks whether the
-deployed coverage addon files are up-to-date with the installed package
-version. If the addon is outdated (or the version file is missing), a
-warning is printed to stderr:
+In addition to the PyPI version check, `gd-tools` checks **both**
+deployed addons -- `gd-tools-coverage` (Coverage) and `gd-tools-test`
+(Native test) -- whether their deployed files are up-to-date with the
+installed package version. Each addon that is outdated (or whose
+version file is missing) prints its own warning to stderr:
 
 ```
 WARNING: Coverage addon is outdated (v0.2.0 deployed, v0.3.0 available).
 Run `gd-tools init` to update.
+WARNING: Native test addon version file not found (...).
+Run `gd-tools init` to deploy the addon.
 ```
 
 This check is also suppressed by `GD_TOOLS_NO_UPDATE_CHECK=1`. The
 `gd-tools doctor` command reports addon staleness as part of the
 Coverage Addon check.
 
-For `gd-tools test --coverage`, the check is a hard gate rather than a
-warning: if the deployed coverage addon or the native test addon is
-outdated (or its version file is missing or unparseable), the command
-aborts before running any tests with exit code 2 and an error naming
-both versions. Re-run `gd-tools init` to update the deployed addons.
-A deployed addon newer than the installed CLI is allowed.
+For `gd-tools test --coverage` and `gd-tools coverage run`, the
+check is a hard gate rather than a warning: if either deployed addon
+is outdated (or its version file is missing or unparseable), the
+command aborts before running anything with exit code 2 and an error
+naming both versions. Re-run `gd-tools init` to update the deployed
+addons. A deployed addon newer than the installed CLI is allowed.
 
 
 ## 2. Configuration
@@ -1616,8 +1619,8 @@ gd-tools coverage run [OPTIONS]
 |---|---|---|---|
 | `--scene` | string | Project's `run/main_scene` from `project.godot` | Scene to launch for the playtest session. |
 | `--timeout` | int | None (wait for manual close) | Automatically close the game after N seconds. Useful for scripted/automated playtest sessions. |
-| `--min` | int | None | Exit 1 when line coverage falls below this percentage. |
-| `--min-branch` | int | None | Exit 1 when branch coverage falls below this percentage. Projects with zero branch points are exempt (pass with a note). |
+| `--min` | int | None | Exit 1 when line coverage falls below this percentage. Exit 2 (before any threshold verdict) when the measurement is partial -- see below. |
+| `--min-branch` | int | None | Exit 1 when branch coverage falls below this percentage. Projects with zero branch points are exempt (pass with a note). Exit 2 on a partial measurement, as with `--min`. |
 | `--report-format` | string | Config `[coverage].format` | Report format (`text`, `html`, `lcov`, `cobertura`, `json`, `github-actions`). |
 
 **Examples:**
@@ -1644,6 +1647,11 @@ gd-tools coverage run --report-format html
 
 **How it works:**
 
+- Before anything launches, the deployed-addons gate runs: if either
+  the coverage or the native test addon is missing/stale, the run
+  refuses with exit code 2. The `_GDTCoverage` autoload is also
+  verified in `project.godot` (exit 2 if absent), and a Godot older
+  than 4.5.0 prints a warning but the session still proceeds.
 - A full-project coverage plan is generated (same plan as test
   coverage, honoring `# gd-tools: no cover` annotations and the
   `[coverage]` includes/excludes in `gd-tools.toml`).
@@ -1657,16 +1665,27 @@ gd-tools coverage run --report-format html
   the report is written to `[coverage].output_dir` -- reuse
   `coverage show`, `coverage report`, `coverage save-baseline`, and
   `coverage diff` on the result as usual.
+- If some plan targets could not be instrumented (for example a
+  script Godot cannot reload), the run warns that coverage is
+  partial, names each omitted target with its cause and fix, and
+  additionally prints the percentages of the instrumented set
+  (`X% lines, Y% branches (of N/M instrumented; Z% lines of the whole
+  plan)`) so a partial measurement is never read as a whole-project
+  figure. With `--min` or `--min-branch` set, a partial measurement
+  is refused with exit code 2 -- a threshold verdict over incomplete
+  data is not a verdict on the project -- after the (partial) report
+  has still been written. Without a gate, a partial session exits 0
+  with the warnings above.
 
 **Exit Codes:**
 
 | Code | Condition |
 |---|---|
-| 0 | Session completed and the report was generated. |
-| 1 | `--min` threshold not met. |
-| 2 | Configuration error, invalid scene, missing project, launch failure, stale coverage/test addon on a `--coverage` run, or no coverage data produced. |
+| 0 | Session completed and the report was generated. Targets that could not be instrumented are reported as warnings (coverage is partial) but do not fail an ungated run. |
+| 1 | `--min`/`--min-branch` threshold not met on a complete measurement. |
+| 2 | Configuration error, invalid scene, missing project, launch failure, missing/stale coverage or native test addon (the `coverage run` gate), missing `_GDTCoverage` autoload, no coverage data produced, or a `--min`/`--min-branch` gate set on a partial measurement (some plan targets uninstrumented) -- refused before any threshold verdict. |
 
-**Requires:** the coverage addon installed (`gd-tools init`) with the
+**Requires:** both addons installed (`gd-tools init`) with the
 `_GDTCoverage` autoload registered, at the same version as the installed CLI (see the update check above). If the game crashes, a warning
 notes that partial data from the last periodic snapshot was reported.
 
