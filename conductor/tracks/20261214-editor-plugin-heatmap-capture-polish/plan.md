@@ -14,15 +14,18 @@
 - **Covers:** FR-1, FR-2, NFR-1, NFR-4, AC-1, AC-2
 - **Touches:** `src/gd_tools/addons/gd-tools-editor/coverage_overlay.gd`, `src/gd_tools/addons/gd-tools-editor/dock.gd`, `tests/**`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest -m "unit or integration"`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** c801ac2b
+- **Evidence:** conductor/tracks/20261214-editor-plugin-heatmap-capture-polish/verification/phase-1.md
 
-- [ ] **P1.T1: Fix per-line heatmap aggregation and overlay guards in `coverage_overlay.gd`** — covers: FR-1
-  - [ ] **P1.T1.1: Implement `html_reporter.py`-parity `_statuses_for_file` aggregation across `"statement"`, `"branch"`, `"site"`, and `excluded_lines`**
-  - [ ] **P1.T1.2: Fix `%` precedence bug in `MAX_OVERLAY_LINES` warning, add line-count bounds checks to `clear()`, and preserve `_painted_signature` cache behavior**
-- [ ] **P1.T2: Fix `_read_coverage_summary` math and `coverage.output_dir` lookup in `dock.gd`** — covers: FR-2
-  - [ ] **P1.T2.1: Deduplicate planned lines, honor `excluded_lines`, and filter branches strictly by `type == "branch"`**
-  - [ ] **P1.T2.2: Read `[coverage].output_dir` from `res://gd-tools.toml` cleanly in both `dock.gd` and `coverage_overlay.gd` with default fallback**
-- [ ] **P1.T3: Add automated regression tests for overlay status math, bounds safety, and summary parity** — covers: AC-1, AC-2
+- [x] **P1.T1: Fix per-line heatmap aggregation and overlay guards in `coverage_overlay.gd`** — covers: FR-1
+  - [x] **P1.T1.1: Implement `html_reporter.py`-parity `_statuses_for_file` aggregation across `"statement"`, `"branch"`, `"site"`, and `excluded_lines`**
+  - [x] **P1.T1.2: Fix `%` precedence bug in `MAX_OVERLAY_LINES` warning, add line-count bounds checks to `clear()`, and preserve `_painted_signature` cache behavior**
+- [x] **P1.T2: Fix `_read_coverage_summary` math and `coverage.output_dir` lookup in `dock.gd`** — covers: FR-2
+  - [x] **P1.T2.1: Deduplicate planned lines, honor `excluded_lines`, and filter branches strictly by `type == "branch"`**
+  - [x] **P1.T2.2: Read `[coverage].output_dir` from `res://gd-tools.toml` cleanly in both `dock.gd` and `coverage_overlay.gd` with default fallback**
+- [x] **P1.T3: Add automated regression tests for overlay status math, bounds safety, and summary parity** — covers: AC-1, AC-2
 
 ## Phase 2: Pipe Output Capture, CLI Resolution & Dock Polish
 
