@@ -45,8 +45,11 @@
 - **Covers:** F1, F2, F3
 - **Touches:** `tests/unit/test_native_cli_harness.py`, `tests/e2e/test_native_integration.py`, `src/gd_tools/addons/gd-tools-test/gd_tools_test_runner.gd`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest`
-- **Status:** pending
+- **Status:** verified
+- **Result:** F1 now pins checkout-first resolution against a competing console script beside `sys.executable` and covers the installed-script fallback; F2 covers the `after_each()` timeout path; F3 captures the `after_each` error trap so a hook script error marks that test `"error"` (body diagnostics preserved) instead of only escalating the suite.
+- **Checkpoint:** 82bdeae4
+- **Evidence:** [verification/phase-R1.md](./verification/phase-R1.md)
 
-- [ ] **R1.T1: Resolve F1 — pin checkout-first resolution against a competing console script and cover the installed-CLI fallback** - covers: F1
-- [ ] **R1.T2: Resolve F2 — cover `after_each()` timeout classification after a failing body** - covers: F2
-- [ ] **R1.T3: Resolve F3 — classify `after_each()` script errors as the test's own `"error"` status** - covers: F3
+- [x] **R1.T1: Resolve F1 - pin checkout-first resolution against a competing console script and cover the installed-CLI fallback** - covers: F1
+- [x] **R1.T2: Resolve F2 - cover `after_each()` timeout classification after a failing body** - covers: F2
+- [x] **R1.T3: Resolve F3 - classify `after_each()` script errors as the test's own `"error"` status** - covers: F3
