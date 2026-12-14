@@ -442,8 +442,9 @@ static func _detect_body_indent(source_lines: PackedStringArray, pattern_index: 
 static func _find_header_end(source_lines: PackedStringArray, start_index: int) -> int:
 	## Scan forward from a branch header start line to its terminating colon.
 	##
-	## Returns the 0-based line index holding the first `:` at bracket-depth 0
-	## outside strings and comments, or -1 when it cannot be resolved. The
+	## Returns the 0-based line index holding the trailing `:` at
+	## bracket-depth 0 outside strings and comments, or -1 when it cannot
+	## be resolved. The
 	## caller fails open on -1 by keeping the historical insertion position
 	## rather than corrupting the source. Port of the native collector's
 	## `_find_header_end` in `gd_tools_native_coverage.gd`.
@@ -517,7 +518,14 @@ static func _find_header_end(source_lines: PackedStringArray, start_index: int) 
 				continue
 			if ch == ":":
 				if depth == 0:
-					return i
+					# MED-1: only a trailing header colon terminates the
+					# header. A colon with more code after it on the line
+					# is a type annotation (`for x: int in [...]`) or an
+					# inline block; keep scanning and fail open to -1 for
+					# single-line inline statements.
+					var rest := line.substr(j + 1).strip_edges()
+					if rest.is_empty() or rest.begins_with("#"):
+						return i
 				last_code = ch
 				j += 1
 				continue

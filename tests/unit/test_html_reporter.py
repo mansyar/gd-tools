@@ -331,6 +331,37 @@ def test_statement_lines_have_no_branches():
     assert statements[0]["branches"] == []
 
 
+def test_line_hits_are_max_across_multiple_statement_points():
+    """MED-3: line hits aggregate every point on the line, not just the first."""
+    from gd_tools.coverage.html_reporter import build_line_views
+
+    plan = CoveragePlan(
+        version=10,
+        generated_by="gd-tools",
+        files=[
+            FilePlan(
+                file_id=0,
+                path="res://multi.gd",
+                source_hash="sha256:ccc",
+                lines=[
+                    LinePlan(line=5, id=0, type="statement"),
+                    LinePlan(line=5, id=1, type="statement"),
+                    LinePlan(line=5, id=2, type="site"),
+                ],
+            )
+        ],
+    )
+    data = _view_model_data({"0": 0, "1": 3, "2": 1})
+
+    lines = {
+        entry["number"]: entry
+        for entry in build_line_views(plan.files[0], data)
+    }
+
+    assert lines[5]["hits"] == 3
+    assert lines[5]["css_class"] == "covered"
+
+
 def test_excluded_lines_flagged_with_annotation():
     """Excluded lines carry the excluded flag and annotation context."""
     from gd_tools.coverage.html_reporter import build_line_views

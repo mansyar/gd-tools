@@ -195,8 +195,8 @@ def build_line_views(
 
     Produces one entry per source line that hosts a plan point or an
     exclusion annotation, sorted by line number. Statement and branch
-    points sharing a line are merged: the statement (or first) point
-    supplies the line-level hit count, and branch points are exposed as
+    points sharing a line are merged: the line-level hit count is the
+    max across all points on the line, and branch points are exposed as
     per-arm entries with terminal-parity labels and covered state.
     Excluded lines (``# gd-tools: no cover``) carry the ``excluded``
     flag and the annotation context; they stay out of coverage totals.
@@ -214,8 +214,10 @@ def build_line_views(
         ``label``, ``hits``, and ``covered``.
     """
     branch_points: dict[int, list[LinePlan]] = {}
+    all_points_by_line: dict[int, list[LinePlan]] = {}
     primary: dict[int, LinePlan] = {}
     for lp in file_plan.lines:
+        all_points_by_line.setdefault(lp.line, []).append(lp)
         if lp.type == "branch":
             branch_points.setdefault(lp.line, []).append(lp)
         else:
@@ -229,7 +231,6 @@ def build_line_views(
 
     views: dict[int, dict] = {}
     for line, lp in primary.items():
-        hits = file_data.hits.get(str(lp.id), 0)
         arms = []
         for bp in branch_points.get(line, []):
             arm_hits = file_data.hits.get(str(bp.id), 0)
@@ -244,16 +245,14 @@ def build_line_views(
             )
         # Line hits = max across all points on the line (statement,
         # branch, site), matching compute_file_summary deduplication.
-        all_points = [lp] + branch_points.get(line, [])
-        # lp may duplicate first branch point when no statement point.
-        seen_ids: set[int] = set()
-        uniq_points = []
-        for _p in all_points:
-            if _p.id not in seen_ids:
-                seen_ids.add(_p.id)
-                uniq_points.append(_p)
+        # MED-3: aggregate every point on the line; keeping only the
+        # first non-branch point marked multi-statement lines uncovered
+        # even when a sibling point on the line was hit.
         hits = max(
-            (file_data.hits.get(str(p.id), 0) for p in uniq_points),
+            (
+                file_data.hits.get(str(p.id), 0)
+                for p in all_points_by_line[line]
+            ),
             default=0,
         )
         is_excluded = line in excluded

@@ -100,6 +100,14 @@ SUBJECT_SOURCE = (
             "\t):",
             "\t\tremaining = remaining - 1",
             "\treturn remaining",
+            "",
+            "",
+            "func empty_for_typed_multiline() -> int:",
+            "\tvar total: int = 0",
+            "\tfor x: int in [",
+            "\t]:",
+            "\t\ttotal = total + x",
+            "\treturn total",
         ]
     )
     + "\n"
@@ -441,6 +449,17 @@ _UNENTERED_CASES = [
         ],
         {0: 1, 1: 0, 2: 0, 3: 1},
         id="while_zero_iterations_multiline_header",
+    ),
+    pytest.param(
+        "empty_for_typed_multiline",
+        [
+            _statement_point(60, 0),
+            _branch_point(61, 1, "loop_body"),
+            _statement_point(63, 2),
+            _statement_point(64, 3),
+        ],
+        {0: 1, 1: 0, 2: 0, 3: 1},
+        id="for_zero_iterations_typed_multiline_header",
     ),
 ]
 

@@ -201,6 +201,39 @@ CASES = {
         [5, 5],
         None,
     ),
+    # MED-1: the type-annotation colon in ``for x: int in [...]`` sits at
+    # bracket depth 0 on the header's first line. The header scan must not
+    # mistake it for the terminating colon; the loop_body tracker belongs
+    # after the trailing ``]:`` line, inside the body.
+    "for_stmt_typed_ml": (
+        "extends Node\n\n\nfunc f() -> int:\n"
+        "\tvar total: int = 0\n"
+        "\tfor x: int in [\n"
+        "\t\t1,\n"
+        "\t\t2,\n"
+        "\t]:\n"
+        "\t\ttotal = total + x\n"
+        "\treturn total\n",
+        [],
+        [5, 10, 11],
+    ),
+    # MED-2: a blank line immediately after the header colon must not
+    # send the body tracker to the header indent; it takes the first
+    # non-empty body line's indent (port of ``_detect_body_indent``).
+    "blank_line_after_colon": (
+        "extends Node\n\n\nfunc f(a: int) -> void:\n"
+        "\tif a > 0:\n"
+        "\n"
+        "\t\tprint(a)\n"
+        "\tfor i in range(2):\n"
+        "\n"
+        "\t\tprint(i)\n"
+        "\twhile a > 0:\n"
+        "\n"
+        "\t\tprint(a)\n",
+        [],
+        [7, 10, 13],
+    ),
     "while_header": (
         "extends Node\n\n\nfunc f(a: int) -> void:\n"
         "\twhile (a if a > 0 else 0) > 1:\n\t\tprint(a)\n",
@@ -384,6 +417,20 @@ def _indent_of(line: str) -> str:
     return out
 
 
+def _detect_body_indent(src_lines, pattern_index: int) -> str:
+    """Port of the collector's ``_detect_body_indent``.
+
+    Scan lines after ``pattern_index`` for the next non-empty line and
+    use its indentation as the body indent. MED-2: a blank line right
+    after the header colon must not fall back to the header indent,
+    which would dedent the tracker out of the block.
+    """
+    for line in src_lines[pattern_index + 1 :]:
+        if line.strip():
+            return _indent_of(line)
+    return _indent_of(src_lines[pattern_index]) + "\t"
+
+
 def _find_header_end(src_lines, start_index: int) -> int:
     """Scan forward to the header-terminating colon.
 
@@ -462,7 +509,14 @@ def _find_header_end(src_lines, start_index: int) -> int:
                 continue
             if ch == ":":
                 if depth == 0:
-                    return i
+                    # MED-1: only a trailing header colon terminates the
+                    # header. A colon with more code after it on the line
+                    # is a type annotation (``for x: int in [...]``) or an
+                    # inline block; keep scanning and fail open to -1 for
+                    # single-line inline statements.
+                    rest = line[j + 1 :].lstrip()
+                    if not rest or rest.startswith("#"):
+                        return i
                 last_code = ch
                 j += 1
                 continue
@@ -515,19 +569,21 @@ def _inject(source: str, lines, warning_ignores=()) -> str:
         target = entry.line - 1
         if target < 0 or target >= len(src_lines):
             continue
+        pattern_index = None
         if entry.branch_type in _AFTER_LINE_BRANCH_TYPES:
             header_end = _find_header_end(src_lines, target)
-            if header_end >= 0:
-                target = header_end + 1
-            else:
-                target += 1
+            pattern_index = header_end if header_end >= 0 else target
+            target = pattern_index + 1
         if target < 0 or target > len(src_lines):
             continue
-        indent = (
-            _indent_of(src_lines[target]) if target < len(src_lines) else ""
-        )
-        if not indent:
-            indent = _indent_of(src_lines[entry.line - 1])
+        if pattern_index is not None:
+            indent = _detect_body_indent(src_lines, pattern_index)
+        else:
+            indent = (
+                _indent_of(src_lines[target]) if target < len(src_lines) else ""
+            )
+            if not indent:
+                indent = _indent_of(src_lines[entry.line - 1])
         src_lines.insert(
             target, f"{indent}GdToolsNativeCoverage.hit(0, {entry.id})"
         )
@@ -760,6 +816,18 @@ def test_injection_port_tracks_the_collector():
         "insertion; _inject's header-end rule is now wrong."
     )
 
+    body_indent = re.search(r"func _detect_body_indent\(", source)
+    assert body_indent, (
+        "Collector no longer defines _detect_body_indent; the port's "
+        "blank-line body-indent scan has no collector counterpart."
+    )
+
+    body_indent_use = re.search(r"_detect_body_indent\(source_lines", source)
+    assert body_indent_use, (
+        "Collector no longer uses _detect_body_indent for after-line "
+        "insertion; _inject's indent rule is now wrong."
+    )
+
     short_skip = re.search(r'ends_with\("_short"\)', source)
     assert short_skip, (
         "Collector no longer skips derived _short arms during line "
@@ -776,6 +844,14 @@ def test_injection_port_tracks_the_collector():
     assert "_find_header_end" in inject_section, (
         "Port's _inject no longer calls _find_header_end for after-line "
         "branch types; it has diverged from the collector."
+    )
+    assert "def _detect_body_indent(" in port_text, (
+        "Port no longer defines _detect_body_indent; it cannot mirror "
+        "the collector's body-indent scan."
+    )
+    assert "_detect_body_indent" in inject_section, (
+        "Port's _inject no longer calls _detect_body_indent for "
+        "after-line branch types; it has diverged from the collector."
     )
     assert 'endswith("_short")' in inject_section, (
         "Port's _inject no longer skips derived _short arms; it has "
@@ -1048,6 +1124,83 @@ def test_find_header_end_resolves_terminator_on_last_line():
     src_lines = ["\telif (", "\t\ta == 1", "\t):"]
 
     assert _find_header_end(src_lines, 0) == 2
+
+
+def test_find_header_end_skips_typed_for_annotation_colon():
+    """MED-1: ``for x: int in [...]`` must not stop on the type colon."""
+    src_lines = [
+        "\tfor x: int in [",
+        "\t\t1,",
+        "\t]:",
+        "\t\tpass",
+    ]
+
+    assert _find_header_end(src_lines, 0) == 2
+
+
+def test_find_header_end_fails_open_for_inline_single_line_block():
+    """MED-1: ``if cond: return 1`` has no trailing header colon."""
+    src_lines = ["\tif cond: return 1", "\tprint(cond)"]
+
+    assert _find_header_end(src_lines, 0) == -1
+
+
+def test_multiline_typed_for_tracker_lands_after_terminator(tmp_path):
+    """MED-1: loop_body tracker clears the whole typed-for header."""
+    source = (
+        "extends Node\n\n\nfunc f() -> int:\n"
+        "\tvar total: int = 0\n"
+        "\tfor x: int in [\n"
+        "\t\t1,\n"
+        "\t\t2,\n"
+        "\t]:\n"
+        "\t\ttotal = total + x\n"
+        "\treturn total\n"
+    )
+    lines = _plan_lines(tmp_path, source)
+    loop_id = _branch_id(lines, "loop_body", 6)
+
+    out = _inject(source, lines)
+
+    out_lines = out.split("\n")
+    term = out_lines.index("\t]:")
+    assert _tracker_index(out, loop_id) == term + 1, out
+    head = out_lines.index("\tfor x: int in [")
+    segment = "\n".join(out_lines[head : term + 1])
+    assert "GdToolsNativeCoverage.hit(" not in segment, (
+        "tracker leaked into the typed-for iterable:\n" f"{out}"
+    )
+
+
+BLANK_AFTER_COLON = (
+    "extends Node\n\n\nfunc f(a: int) -> void:\n"
+    "\tif a > 0:\n"
+    "\n"
+    "\t\tprint(a)\n"
+    "\tfor i in range(2):\n"
+    "\n"
+    "\t\tprint(i)\n"
+    "\twhile a > 0:\n"
+    "\n"
+    "\t\tprint(a)\n"
+)
+
+
+def test_blank_line_after_colon_tracker_takes_body_indent(tmp_path):
+    """MED-2: trackers skip blank lines to the body's indent."""
+    lines = _plan_lines(tmp_path, BLANK_AFTER_COLON)
+
+    out = _inject(BLANK_AFTER_COLON, lines)
+
+    for branch_type, header_line in (
+        ("if_true", 5),
+        ("loop_body", 8),
+    ):
+        branch_id = _branch_id(lines, branch_type, header_line)
+        tracker = f"\t\tGdToolsNativeCoverage.hit(0, {branch_id})"
+        assert tracker in out.split(
+            "\n"
+        ), f"{branch_type} tracker at body indent missing:\n{out}"
 
 
 def test_ternary_entry_without_span_falls_back_to_line_tracker(tmp_path):

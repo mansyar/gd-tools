@@ -50,9 +50,12 @@ def generate_terminal_report(
     Args:
         plan: The instrumentation plan.
         data: The runtime coverage data.
+        color: Whether to emit ANSI color codes (default ``True``);
+            when ``False`` the report is plain text with no ANSI codes.
 
     Returns:
-        A formatted Rich table string with ANSI color codes.
+        A formatted Rich table string, containing ANSI color codes
+        only when ``color`` is enabled.
     """
     buf = io.StringIO()
     if color:

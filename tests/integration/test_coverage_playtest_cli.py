@@ -270,7 +270,7 @@ EXPECTED_EXPRESSION_TYPES = {
 
 
 def test_coverage_run_measures_expression_arms(imported_base_project, tmp_path):
-    """Playtest coverage measures and/or/assert arms with v7 plans."""
+    """Playtest coverage measures and/or/assert arms with v10 plans."""
     project = _prepare_cli_project(
         imported_base_project,
         tmp_path,
