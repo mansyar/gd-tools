@@ -391,4 +391,4 @@ _Archived tracks live in `./archive/`._
 
 - [x] **Track: Add orphan node/leak detection, autofree helpers, and expect_push_error** — [20261214-orphan-leak-detection-expect-push-error](./archive/20261214-orphan-leak-detection-expect-push-error/index.md) — feature — high
 
-- [~] **Track: Upgrade assertions, Doubler, and snapshot serializer for Godot types & CI check mode** — [20261214-assertions-doubler-snapshots-godot-types](./tracks/20261214-assertions-doubler-snapshots-godot-types/index.md) — feature — high
+- [x] **Track: Upgrade assertions, Doubler, and snapshot serializer for Godot types & CI check mode** — [20261214-assertions-doubler-snapshots-godot-types](./archive/20261214-assertions-doubler-snapshots-godot-types/index.md) — feature — high
