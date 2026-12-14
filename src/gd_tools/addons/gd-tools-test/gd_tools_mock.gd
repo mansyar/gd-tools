@@ -15,6 +15,8 @@ var _is_partial := false
 var _suite: Variant = null
 var _script_path := ""
 var _target_id := 0
+var _forward_target: Variant = null
+var _method_names: Array[String] = []
 
 ## Every call made on the owning double, in call order.
 ##
@@ -31,6 +33,11 @@ func _init(target: Object, values: Dictionary) -> void:
 	var suite_id := int(values.get("suite_id", 0))
 	if suite_id != 0:
 		_suite = instance_from_id(suite_id)
+	var forward_id := int(values.get("forward_id", 0))
+	if forward_id != 0:
+		_forward_target = instance_from_id(forward_id)
+	for name in values.get("method_names", []):
+		_method_names.append(str(name))
 
 
 ## Record one call made on the owning double.
@@ -38,7 +45,9 @@ func _init(target: Object, values: Dictionary) -> void:
 ## Generated overrides call this as their first statement so that even
 ## stubbed and super-forwarded calls are counted.
 func record(method: String, args: Array) -> void:
-	calls.append({"method": method, "args": args.duplicate()})
+	# Deep-copy so later mutation of a caller-owned Array/Dictionary cannot
+	# rewrite what the recorder captured at call time.
+	calls.append({"method": method, "args": args.duplicate(true)})
 
 
 ## Evaluate a doubled method's parameter default.
@@ -72,34 +81,62 @@ func calls_super(method: String, args: Array) -> bool:
 ## Unstubbed doubles answer null (GUT semantics); the [method coerce] layer
 ## adapts that to typed returns. A matched stub registered with
 ## `to_return()` supplies its value here; `to_return_seq()` answers with its
-## values in order and repeats the final one once exhausted; `to_fail()`
-## records a failure through the suite's normal failure path at call time
-## and answers null, which [method coerce] adapts to the return type's zero
-## value so the script under test keeps executing.
+## values in order and repeats the final one once exhausted; `to_call()`
+## invokes the supplied Callable with the call arguments; `to_do_nothing()`
+## and `to_fail()` answer null, which [method coerce] adapts to the return
+## type's zero value so the script under test keeps executing.
 func respond(method: String, args: Array) -> Variant:
-	if _suite != null:
-		var entry: Dictionary = _suite._gd_tools_stub_find(
-				_target_id, method, args
+	var entry := _find_stub(method, args)
+	if entry.is_empty():
+		return null
+	return _apply_stub(method, args, entry)
+
+
+## Answer a call on a proxy double: a matched stub wins; otherwise forward to
+## the wrapped real instance (partial doubles and spies) when it is still
+## alive. A freed or missing target answers null so assertions fail cleanly
+## instead of raising a script error.
+func respond_or_forward(method: String, args: Array) -> Variant:
+	var entry := _find_stub(method, args)
+	if not entry.is_empty():
+		return _apply_stub(method, args, entry)
+	if _forward_target != null and is_instance_valid(_forward_target):
+		return _forward_target.callv(method, args)
+	return null
+
+
+func _find_stub(method: String, args: Array) -> Dictionary:
+	if _suite == null:
+		return {}
+	return _suite._gd_tools_stub_find(_target_id, method, args)
+
+
+func _apply_stub(method: String, args: Array, entry: Dictionary) -> Variant:
+	var action := str(entry.get("action", ""))
+	if action == "return":
+		return entry["value"]
+	if action == "return_seq":
+		var values: Array = entry["value"]
+		if values.is_empty():
+			return null
+		var position := int(entry.get("position", 0))
+		var answer: Variant = (
+			values[position] if position < values.size() else values.back()
 		)
-		if not entry.is_empty():
-			if entry["action"] == "return":
-				return entry["value"]
-			if entry["action"] == "return_seq":
-				var values: Array = entry["value"]
-				if values.is_empty():
-					return null
-				var position := int(entry.get("position", 0))
-				var answer: Variant = (
-					values[position] if position < values.size() else values.back()
-				)
-				entry["position"] = position + 1
-				return answer
-			if entry["action"] == "fail":
-				_suite._gd_tools_record_failure(
-						"stub",
-						'Stub for "%s" recorded a failure: %s' % [method, entry["value"]]
-				)
-				return null
+		entry["position"] = position + 1
+		return answer
+	if action == "call":
+		var callback: Callable = entry["value"]
+		if callback.is_valid():
+			return callback.callv(args)
+		return null
+	if action == "fail" and _suite != null:
+		_suite._gd_tools_record_failure(
+				"stub",
+				'Stub for "%s" recorded a failure: %s' % [method, entry["value"]]
+		)
+	# "do_nothing", "call_super" (handled by calls_super) and unknown actions
+	# all answer null; coerce() adapts that to the declared return type.
 	return null
 
 
@@ -120,6 +157,16 @@ func coerce(method: String, value: Variant) -> Variant:
 	)
 	if return_meta.is_empty():
 		return null
+	var type_id := int(return_meta.get("type", TYPE_NIL))
+	if (
+			type_id == TYPE_ARRAY
+			and int(return_meta.get("hint", 0)) == PROPERTY_HINT_ARRAY_TYPE
+			and str(return_meta.get("hint_string", "")) != ""
+			and _suite != null
+	):
+		return _suite._gd_tools_typed_array_zero(
+				str(return_meta["hint_string"])
+		)
 	return _default_for_return(return_meta)
 
 
@@ -128,6 +175,8 @@ static func _default_for_return(return_meta: Dictionary) -> Variant:
 	match type_id:
 		TYPE_OBJECT, TYPE_NIL:
 			return null
+		TYPE_SIGNAL:
+			return Signal()
 		TYPE_BOOL:
 			return false
 		TYPE_INT:
@@ -261,6 +310,27 @@ class StubBuilder:
 		)
 		return self
 
+	## Invoke the given Callable with the call arguments and answer its result.
+	## Useful for replacing a method with an inline test implementation.
+	func to_call(callback: Callable) -> StubBuilder:
+		if _disabled:
+			return self
+		_suite._gd_tools_stub_register(
+				_double_id, _method, _args, "call", callback
+		)
+		return self
+
+	## Answer matching calls with nothing, never forwarding to super().
+	## On a partial double this suppresses the real implementation for just
+	## the stubbed method.
+	func to_do_nothing() -> StubBuilder:
+		if _disabled:
+			return self
+		_suite._gd_tools_stub_register(
+				_double_id, _method, _args, "do_nothing", null
+		)
+		return self
+
 	## Forward every matching call to the real implementation.
 	func to_call_super() -> StubBuilder:
 		if _disabled:
@@ -282,11 +352,26 @@ class Doubler:
 	## methods cannot be redeclared with a fixed signature, so both are
 	## excluded from doubling.
 	static func collect_methods(target_script: Script) -> Array:
+		return collect_methods_from_list(target_script.get_script_method_list())
+
+
+	## Same filtering for metadata obtained from a source other than a Script,
+	## notably ClassDB.class_get_method_list() for native engine classes.
+	static func collect_methods_from_list(entries: Array) -> Array:
 		var methods: Array = []
-		for meta in target_script.get_script_method_list():
+		var seen := {}
+		for meta in entries:
 			var flags := int(meta.get("flags", 0))
 			if flags & METHOD_FLAG_VARARG or flags & METHOD_FLAG_STATIC:
 				continue
+			var name := str(meta.get("name", ""))
+			# The editor and GDScript synthesize `@...` helper methods (e.g.
+			# "@warning_ignore" and lambda wrappers). They are not callable
+			# overrides, and redeclaring them in a generated script is a
+			# parse error. Deduplicate overrides reported more than once.
+			if name.is_empty() or name.begins_with("@") or seen.has(name):
+				continue
+			seen[name] = true
 			methods.append(meta)
 		return methods
 
@@ -323,6 +408,85 @@ class Doubler:
 			lines.append(_method_text(meta))
 		return "\n".join(lines)
 
+	## Generate a proxy double for a script without a resource path (inner
+	## classes, in-memory scripts, native ClassDB classes). The proxy extends
+	## the target's base type and forwards calls to a real instance when one
+	## is supplied (partial doubles and spies); `metadata_path` is a synthetic
+	## key used only to look up cached method metadata on the suite.
+	static func generate_proxy(
+			base_type: String,
+			metadata_path: String,
+			suite_id: int,
+			is_partial: bool,
+			methods: Array,
+			forward_id: int
+	) -> String:
+		var lines: Array[String] = []
+		lines.append("extends %s" % base_type)
+		lines.append("")
+		lines.append("var __gd_tools_values = {")
+		lines.append('\t"suite_id": %d,' % suite_id)
+		lines.append(
+				'\t"is_partial": %s,' % ("true" if is_partial else "false")
+		)
+		lines.append('\t"path": "%s",' % metadata_path)
+		lines.append('\t"forward_id": %d,' % forward_id)
+		lines.append('\t"method_names": %s,' % _string_array_literal(methods))
+		lines.append("}")
+		lines.append(
+				'var __gd_tools = load("%s").new(self, __gd_tools_values)'
+						% MOCK_SCRIPT_PATH
+		)
+		for meta in methods:
+			lines.append("")
+			lines.append(_proxy_method_text(meta))
+		return "\n".join(lines)
+
+
+	static func _string_array_literal(methods: Array) -> String:
+		var names: Array[String] = []
+		for meta in methods:
+			names.append('"%s"' % str(meta.get("name", "")))
+		return "[%s]" % ", ".join(names)
+
+
+	static func _proxy_method_text(meta: Dictionary) -> String:
+		var method_name := str(meta["name"])
+		if method_name == "_init":
+			return _proxy_init_text()
+		var params := _params_text(meta)
+		var args := _args_text(meta)
+		if _is_void_return(meta):
+			return "\n".join([
+					"func %s(%s):" % [method_name, params],
+					'\t__gd_tools.record("%s", [%s])' % [method_name, args],
+					'\tawait __gd_tools.respond_or_forward("%s", [%s])'
+							% [method_name, args],
+			])
+		if _is_nullable_return(meta):
+			return "\n".join([
+					"func %s(%s):" % [method_name, params],
+					'\t__gd_tools.record("%s", [%s])' % [method_name, args],
+					'\treturn __gd_tools.respond_or_forward("%s", [%s])'
+							% [method_name, args],
+			])
+		return "\n".join([
+				"func %s(%s):" % [method_name, params],
+				'\t__gd_tools.record("%s", [%s])' % [method_name, args],
+				'\treturn __gd_tools.coerce("%s", __gd_tools.respond_or_forward("%s", [%s]))'
+						% [method_name, method_name, args],
+		])
+
+
+	static func _proxy_init_text() -> String:
+		# The proxy itself has no constructor contract to honour; the real
+		# instance behind it, if any, was constructed with init_args already.
+		return "\n".join([
+				"func _init():",
+				'\t__gd_tools.record("_init", [])',
+		])
+
+
 	static func _method_text(meta: Dictionary) -> String:
 		var method_name := str(meta["name"])
 		if method_name == "_init":
@@ -331,13 +495,16 @@ class Doubler:
 		var args := _args_text(meta)
 		if _is_void_return(meta):
 			# An override of a void method is itself void: it may not return
-			# a value at all, so both branches run as plain statements.
+			# a value at all. `await super()` also covers void coroutines,
+			# whose real implementation must be waited for before the test
+			# continues. Awaiting a plain (non-coroutine) super call is legal
+			# and simply resumes immediately.
 			return "\n".join([
 					"func %s(%s):" % [method_name, params],
 					'\t__gd_tools.record("%s", [%s])' % [method_name, args],
 					'\tif __gd_tools.calls_super("%s", [%s]):'
 							% [method_name, args],
-					"\t\tsuper(%s)" % args,
+					"\t\tawait super(%s)" % args,
 					"\telse:",
 					'\t\t__gd_tools.respond("%s", [%s])' % [method_name, args],
 			])
