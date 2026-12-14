@@ -1,0 +1,552 @@
+"""Headless Godot E2E tests for the bundled gd-tools editor plugin.
+
+Drives the real ``coverage_overlay.gd`` and ``dock.gd`` scripts under a
+headless Godot 4.5+ runtime via a ``SceneTree`` probe. The probe loads the
+deployed addon scripts and invokes their pure helpers, writing results to
+JSON that these tests assert against. This complements the Python port
+unit tests by exercising the actual GDScript the editor runs.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+pytestmark = [
+    pytest.mark.e2e,
+    pytest.mark.usefixtures("godot_bin"),
+]
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ADDON_SOURCE = REPO_ROOT / "src" / "gd_tools" / "addons" / "gd-tools-editor"
+
+# A schema-v10 artifact set: statement/branch/site points share lines,
+# one branch is uncovered, one line is excluded, and one line is untouched.
+PLAN = {
+    "version": 10,
+    "files": [
+        {
+            "file_id": 1,
+            "path": "res://subject.gd",
+            "excluded_lines": [9],
+            "lines": [
+                {"line": 2, "id": 100, "type": "statement"},
+                {"line": 3, "id": 101, "type": "branch"},
+                {"line": 3, "id": 102, "type": "branch"},
+                {"line": 4, "id": 103, "type": "site"},
+                {"line": 6, "id": 104, "type": "statement"},
+            ],
+        }
+    ],
+}
+COVERAGE = {
+    "version": 10,
+    "files": [
+        {
+            "file_id": 1,
+            "hits": {"100": 2, "101": 3, "102": 0, "103": 5, "104": 0},
+        }
+    ],
+}
+ARTIFACTS_INDEX = {
+    "status": "ok",
+    "suites": [
+        {"result": "res://.gd-tools/artifacts/run-1/suite.json"},
+    ],
+}
+SUITE_RESULT = {
+    "tests": [
+        {
+            "suite": "S",
+            "name": "a",
+            "status": "passed",
+            "duration_seconds": 0.1,
+        },
+        {
+            "suite": "S",
+            "name": "b",
+            "status": "failed",
+            "message": "boom",
+            "duration_seconds": 0.2,
+        },
+        {
+            "suite": "S",
+            "name": "c",
+            "status": "skipped",
+            "duration_seconds": 0.0,
+        },
+    ]
+}
+
+PROBE_GDSCRIPT = """extends SceneTree
+## Headless probe for the bundled gd-tools editor plugin.
+## Loads the deployed addon scripts and exercises their pure helpers.
+## Results are written to res://editor_plugin_probe_out.json.
+
+const ADDON := "res://addons/gd-tools-editor/"
+const COVERAGE_DIR := "res://.gd-tools/coverage"
+
+var _out: Dictionary = {}
+
+
+func _initialize() -> void:
+\tvar overlay_script = load(ADDON + "coverage_overlay.gd")
+\tvar dock_script = load(ADDON + "dock.gd")
+\tvar overlay = overlay_script.new()
+\tvar dock = dock_script.new()
+
+\t# AC-1: heatmap status aggregation and reporter-parity summary.
+\tvar plan: Dictionary = _read_json(COVERAGE_DIR + "/plan.json")
+\tvar data: Dictionary = _read_json(COVERAGE_DIR + "/coverage.json")
+\tvar file_plan: Dictionary = (plan.get("files", []) as Array)[0]
+\tvar hits: Dictionary = (data.get("files", []) as Array)[0].get("hits", {})
+\t_out["statuses"] = overlay._statuses_for_file(file_plan, hits)
+\t_out["json_id_keys"] = [
+\t\toverlay._json_id_key(0.0),
+\t\toverlay._json_id_key("5"),
+\t\toverlay._json_id_key(7),
+\t]
+\tvar covered: Color = overlay._color_for("covered", false)
+\tvar stale: Color = overlay._color_for("covered", true)
+\t_out["covered_alpha"] = covered.a
+\t_out["stale_alpha"] = stale.a
+\t_out["excluded_alpha"] = overlay._color_for("excluded", false).a
+\t_out["loaded_paths"] = (overlay.load_coverage() as Dictionary).keys()
+\t_out["overlay_coverage_dir"] = overlay._coverage_dir()
+
+\t# AC-2: bounded pipe drainage, diagnostics, and BBCode escaping.
+\tvar lines_file = FileAccess.open("res://pipe_lines.txt", FileAccess.READ)
+\toverlay.clear()  # Bounds-safe with no painted lines.
+\tdock._append_available_lines(lines_file, "stdout")
+\t_out["first_drain_lines"] = _line_count(str(dock._captured_output))
+\tdock._append_available_lines(lines_file, "stdout")
+\t_out["second_drain_lines"] = _line_count(str(dock._captured_output))
+\t# At EOF get_error() is non-OK, so an unbounded final drain adds nothing.
+\tdock._append_available_lines(lines_file, "stdout", -1)
+\t_out["third_drain_lines"] = _line_count(str(dock._captured_output))
+\tlines_file.close()
+\t# Blank lines are legitimate output: only get_error() ends a drain (F1).
+\tvar blank_file = FileAccess.open("res://pipe_blank.txt", FileAccess.READ)
+\tvar saved_output := str(dock._captured_output)
+\tdock._captured_output = ""
+\tdock._append_available_lines(blank_file, "stdout", -1)
+\t_out["blank_lines"] = str(dock._captured_output)
+\tdock._captured_output = saved_output
+\tblank_file.close()
+\t# N1: a final line with no trailing newline is kept and flushed.
+\tvar tail_file = FileAccess.open("res://pipe_tail.txt", FileAccess.READ)
+\tdock._captured_output = ""
+\tdock._stream_partials = {"stdout": "", "stderr": ""}
+\tdock._append_available_lines(tail_file, "stdout", -1)
+\t_out["tail_pending"] = str(dock._stream_partials["stdout"])
+\tdock._flush_stream_partials()
+\t_out["tail_flushed"] = str(dock._captured_output)
+\ttail_file.close()
+\tdock._captured_output = saved_output
+\tdock._stream_partials = {"stdout": "", "stderr": ""}
+\t_out["diagnostics"] = dock._format_diagnostics(
+\t\t{
+\t\t\t"status": "error",
+\t\t\t"preflight": {"result": "res://preflight.json"},
+\t\t\t"omitted": [1, 2],
+\t\t\t"suites": [{"fail_fast": "skipped"}],
+\t\t},
+\t\t3,
+\t)
+\t# [lb] is RichTextLabel's literal bracket escape and round-trips through
+\t# get_parsed_text(); a backslash escape does not (F2).
+\tvar escaped: String = dock._escape_bbcode("Array[int] [b]x[/b]")
+\t_out["bbcode"] = escaped
+\tvar rtl := RichTextLabel.new()
+\trtl.bbcode_enabled = true
+\trtl.text = escaped
+\t_out["bbcode_parsed"] = rtl.get_parsed_text()
+\trtl.text = dock._escape_bbcode("[color=red]red[/color]")
+\t_out["bbcode_color_parsed"] = rtl.get_parsed_text()
+\trtl.free()
+
+\t# AC-3: CLI resolution helpers.
+\t_out["found_cli"] = dock._find_on_path()
+\t_out["dock_coverage_dir"] = dock._coverage_dir()
+
+\t# AC-4: staleness, artifact freshness, and Stop/stale indicators.
+\toverlay._data_modified_time = 1
+\t_out["stale_path"] = overlay.is_stale("res://subject.gd")
+\tvar resource = load("res://subject.gd")
+\t_out["stale_for_resource"] = overlay.is_stale_for_resource(resource)
+\tvar label = Label.new()
+\tdock._stale_label = label
+\tdock.set_stale_indicator(true)
+\t_out["stale_banner_visible"] = label.visible
+\t_out["stale_banner_text"] = label.text
+\tdock.set_stale_indicator(false)
+\t_out["stale_banner_cleared"] = not label.visible
+\tdock.terminate_running_process()
+\t_out["run_cancelled"] = dock._run_cancelled
+\tvar index_path := "res://.gd-tools/artifacts/run-1/artifacts.json"
+\tvar index: Dictionary = _read_json(index_path)
+\t_out["test_summary"] = dock._read_test_summary(index, index_path)
+\tdock._launch_index_path = ""
+\t_out["artifacts_fresh_new"] = dock._artifacts_are_fresh()
+\tdock._launch_index_path = index_path
+\tdock._launch_index_mtime = 9999999999
+\t_out["artifacts_fresh_old"] = dock._artifacts_are_fresh()
+\tdock._launch_coverage_mtime = 0
+\t_out["coverage_fresh_new"] = dock._coverage_is_fresh()
+\tdock._launch_coverage_mtime = 9999999999
+\t_out["coverage_fresh_old"] = dock._coverage_is_fresh()
+
+\t# R1 F3/F6: a fresh "failed" run must render results despite exit 1.
+\tvar run_button := Button.new()
+\tvar coverage_button := Button.new()
+\tvar stop_button := Button.new()
+\tvar status_label := Label.new()
+\tvar results_label := RichTextLabel.new()
+\tdock._run_button = run_button
+\tdock._coverage_button = coverage_button
+\tdock._stop_button = stop_button
+\tdock._status_label = status_label
+\tdock._results_label = results_label
+\tvar failed_index_path := "res://.gd-tools/artifacts/run-1/artifacts.json"
+\tvar failed_index: Dictionary = _read_json(failed_index_path)
+\tfailed_index["status"] = "failed"
+\t_write_json_gd(failed_index_path, failed_index)
+\tdock._launch_index_path = failed_index_path
+\tdock._launch_index_mtime = 0
+\tdock._launch_coverage_mtime = 0
+\tdock._run_cancelled = false
+\tdock._pending_coverage = false
+\tdock._on_run_finished(1)
+\t_out["failed_run_status"] = status_label.text
+\t_out["failed_run_results"] = results_label.text
+\t_out["failed_run_has_results"] = (
+\t\t"S.b" in str(results_label.text)
+\t\tand "CLI exited with code 1." in str(results_label.text)
+\t)
+\t_out["failed_run_no_success"] = (
+\t\t"All tests passed." not in str(results_label.text)
+\t)
+\tvar ok_summary := {
+\t\t"failed": 0,
+\t\t"passed": 1,
+\t\t"skipped": 0,
+\t\t"duration": 0.1,
+\t\t"failures": [],
+\t\t"artifact_path": "res://.gd-tools/artifacts/run-1",
+\t}
+\tvar no_diagnostics: Array[String] = []
+\tdock._render_results(ok_summary, {}, 1, no_diagnostics)
+\t_out["success_gated_off"] = (
+\t\t"All tests passed." not in str(results_label.text)
+\t)
+\tdock._render_results(ok_summary, {}, 0, no_diagnostics)
+\t_out["success_gated_on"] = (
+\t\t"All tests passed." in str(results_label.text)
+\t)
+
+\t# R1 F4: TOML with comments, $schema and single quotes resolves correctly.
+\tvar cfg_path := "res://gd-tools.toml"
+\tvar cfg_read = FileAccess.open(cfg_path, FileAccess.READ)
+\tvar original_cfg: String = cfg_read.get_as_text()
+\tcfg_read.close()
+\tvar alt_cfg := (
+\t\t'$schema = "https://json.schemastore.org/gd-tools.json"\\n'
+\t\t+ "# output_dir = 'res://ignored'\\n\\n"
+\t\t+ "[coverage]\\n"
+\t\t+ "output_dir = 'res://custom/coverage/' # inline\\n"
+\t)
+\tvar cfg_write = FileAccess.open(cfg_path, FileAccess.WRITE)
+\tcfg_write.store_string(alt_cfg)
+\tcfg_write.close()
+\t_out["alt_coverage_dir"] = dock._coverage_dir()
+\t_out["alt_overlay_coverage_dir"] = overlay._coverage_dir()
+\tcfg_write = FileAccess.open(cfg_path, FileAccess.WRITE)
+\tcfg_write.store_string(original_cfg)
+\tcfg_write.close()
+
+\trun_button.free()
+\tcoverage_button.free()
+\tstop_button.free()
+\tstatus_label.free()
+\tresults_label.free()
+\toverlay.free()
+\tdock.free()
+\tlabel.free()
+\t_write_output()
+\tquit()
+
+
+func _read_json(path: String) -> Dictionary:
+\tvar file = FileAccess.open(path, FileAccess.READ)
+\tif file == null:
+\t\treturn {}
+\tvar parsed = JSON.parse_string(file.get_as_text())
+\tfile.close()
+\tif typeof(parsed) != TYPE_DICTIONARY:
+\t\treturn {}
+\treturn parsed
+
+
+func _line_count(text: String) -> int:
+\tif text.is_empty():
+\t\treturn 0
+\tvar parts := text.split("\\n")
+\treturn parts.size() - 1 if text.ends_with("\\n") else parts.size()
+
+
+func _write_json_gd(path: String, payload: Dictionary) -> void:
+\tvar file = FileAccess.open(path, FileAccess.WRITE)
+\tif file == null:
+\t\treturn
+\tfile.store_string(JSON.stringify(payload, "\\t"))
+\tfile.close()
+
+
+func _write_output() -> void:
+\tvar file = FileAccess.open(
+\t\t"res://editor_plugin_probe_out.json", FileAccess.WRITE
+\t)
+\tif file == null:
+\t\tpush_error("editor plugin probe: cannot write output file")
+\t\treturn
+\tfile.store_string(JSON.stringify(_out, "\\t"))
+\tfile.close()
+"""
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    """Write a JSON payload with stable UTF-8/newline encoding."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(payload, indent=2), encoding="utf-8", newline="\n"
+    )
+
+
+def _write_project(project: Path) -> Path:
+    """Create a minimal project with the deployed addon and probe artifacts."""
+    project.mkdir(parents=True, exist_ok=True)
+    (project / "project.godot").write_text(
+        'config_version=5\n\n[application]\nrun/main_scene=""\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    (project / "gd-tools.toml").write_text(
+        '$schema = "https://json.schemastore.org/gd-tools.json"\n'
+        "# generated by gd-tools init\n\n"
+        '[coverage]\noutput_dir = ".gd-tools/coverage"\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    (project / "subject.gd").write_text(
+        "extends Node\n\nfunc value() -> int:\n\treturn 1\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    addon_dir = project / "addons" / "gd-tools-editor"
+    addon_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("plugin.cfg", "plugin.gd", "dock.gd", "coverage_overlay.gd"):
+        shutil.copy2(ADDON_SOURCE / name, addon_dir / name)
+    coverage_dir = project / ".gd-tools" / "coverage"
+    _write_json(coverage_dir / "plan.json", PLAN)
+    _write_json(coverage_dir / "coverage.json", COVERAGE)
+    _write_json(
+        project / ".gd-tools" / "artifacts" / "run-1" / "artifacts.json",
+        ARTIFACTS_INDEX,
+    )
+    _write_json(
+        project / ".gd-tools" / "artifacts" / "run-1" / "suite.json",
+        SUITE_RESULT,
+    )
+    (project / "pipe_lines.txt").write_text(
+        "".join(f"L{i}\n" for i in range(300)),
+        encoding="utf-8",
+        newline="\n",
+    )
+    (project / "pipe_blank.txt").write_text(
+        "first\n\nthird\n", encoding="utf-8", newline="\n"
+    )
+    (project / "pipe_tail.txt").write_text(
+        "no-trailing-newline", encoding="utf-8", newline="\n"
+    )
+    (project / "editor_plugin_probe.gd").write_text(
+        PROBE_GDSCRIPT, encoding="utf-8", newline="\n"
+    )
+    return project
+
+
+def _run_probe(project: Path, godot_bin: str, fake_cli_dir: Path) -> dict:
+    """Run the headless probe and return its JSON results."""
+    env = os.environ.copy()
+    env["PATH"] = os.pathsep.join([str(fake_cli_dir), env.get("PATH", "")])
+    env["PYTHONIOENCODING"] = "utf-8"
+    completed = subprocess.run(
+        [
+            godot_bin,
+            "--headless",
+            "--path",
+            str(project),
+            "--script",
+            "res://editor_plugin_probe.gd",
+        ],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    output_path = project / "editor_plugin_probe_out.json"
+    assert output_path.is_file(), completed.stdout + completed.stderr
+    return json.loads(output_path.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def probe_output(tmp_path_factory, godot_bin) -> tuple[dict, Path]:
+    """Build the project once for the module and run the real GDScript probe."""
+    project = tmp_path_factory.mktemp("editor_plugin_e2e")
+    _write_project(project)
+    fake_cli_dir = project / "fake_bin"
+    fake_cli_dir.mkdir()
+    for name in ("gd-tools", "gd-tools.exe"):
+        (fake_cli_dir / name).write_text("", encoding="utf-8")
+    return _run_probe(project, godot_bin, fake_cli_dir), project
+
+
+@pytest.mark.slow
+def test_heatmap_statuses_match_v10_reporter_semantics(probe_output):
+    """Overlay aggregation matches the HTML reporter under schema v10."""
+    out, _ = probe_output
+    assert out["statuses"] == {
+        "2": "covered",
+        "3": "partial",
+        "4": "covered",
+        "6": "uncovered",
+        "9": "excluded",
+    }
+
+
+@pytest.mark.slow
+def test_heatmap_color_and_id_normalization(probe_output):
+    """JSON id keys normalize floats and stale colors are dimmed."""
+    out, _ = probe_output
+    assert out["json_id_keys"] == ["0", "5", "7"]
+    assert out["covered_alpha"] == pytest.approx(0.18)
+    assert out["stale_alpha"] == pytest.approx(0.18 * 0.4)
+    assert out["excluded_alpha"] == pytest.approx(0.12)
+
+
+@pytest.mark.slow
+def test_overlay_loads_coverage_from_configured_dir(probe_output):
+    """The overlay resolves [coverage].output_dir and loads its statuses."""
+    out, _ = probe_output
+    assert out["overlay_coverage_dir"] == "res://.gd-tools/coverage"
+    assert out["loaded_paths"] == ["res://subject.gd"]
+
+
+@pytest.mark.slow
+def test_pipe_output_is_drained_in_bounded_frames(probe_output):
+    """captured output drains at most MAX_LINES_PER_FRAME lines per frame."""
+    out, _ = probe_output
+    assert out["first_drain_lines"] == 256
+    assert out["second_drain_lines"] == 300
+    assert out["third_drain_lines"] == 300
+    # A blank line is preserved; only get_error() ends a drain (F1).
+    assert out["blank_lines"] == "first\n\nthird\n"
+    # N1: a tail with no trailing newline is buffered, then flushed as a line.
+    assert out["tail_pending"] == "no-trailing-newline"
+    assert out["tail_flushed"] == "no-trailing-newline\n"
+
+
+@pytest.mark.slow
+def test_diagnostics_and_bbcode_escaping(probe_output):
+    """Diagnostics are additive and literal BBCode brackets are escaped."""
+    out, _ = probe_output
+    assert out["diagnostics"] == [
+        "CLI exited with code 3.",
+        "Run status: error",
+        "Preflight result: res://preflight.json",
+        "Omitted coverage targets: 2",
+        "Skipped suites (fail-fast): 1",
+    ]
+    assert out["bbcode"] == "Array[lb]int] [lb]b]x[lb]/b]"
+    # RichTextLabel round-trips [lb] to a literal bracket, not a tag (F2).
+    assert out["bbcode_parsed"] == "Array[int] [b]x[/b]"
+    assert out["bbcode_color_parsed"] == "[color=red]red[/color]"
+
+
+@pytest.mark.slow
+def test_cli_resolution_finds_executable_on_path(probe_output, tmp_path):
+    """The dock resolves a CLI executable via the PATH scan fallback."""
+    out, _ = probe_output
+    resolved = out["found_cli"]
+    assert resolved
+    assert Path(resolved).name in ("gd-tools.exe", "gd-tools")
+    assert Path(resolved).parent.name == "fake_bin"
+    assert out["dock_coverage_dir"] == "res://.gd-tools/coverage"
+
+
+@pytest.mark.slow
+def test_stale_and_freshness_detection(probe_output):
+    """Stale detection and launch-relative freshness guards behave as designed."""
+    out, _ = probe_output
+    assert out["stale_path"] is True
+    assert out["stale_for_resource"] is True
+    assert out["artifacts_fresh_new"] is True
+    assert out["artifacts_fresh_old"] is False
+    assert out["coverage_fresh_new"] is True
+    assert out["coverage_fresh_old"] is False
+
+
+@pytest.mark.slow
+def test_stop_and_stale_indicators(probe_output):
+    """Stop resets run state and the stale banner toggles visibility."""
+    out, _ = probe_output
+    assert out["run_cancelled"] is True
+    assert out["stale_banner_visible"] is True
+    assert "stale" in out["stale_banner_text"].lower()
+    assert out["stale_banner_cleared"] is True
+
+
+@pytest.mark.slow
+def test_test_summary_aggregation(probe_output):
+    """The dock aggregates suite results including failure messages."""
+    out, _ = probe_output
+    summary = out["test_summary"]
+    assert summary["passed"] == 1
+    assert summary["failed"] == 1
+    assert summary["skipped"] == 1
+    assert summary["duration"] == pytest.approx(0.3)
+    assert summary["failures"] == [{"name": "S.b", "message": "boom"}]
+    assert summary["artifact_path"] == "res://.gd-tools/artifacts/run-1"
+
+
+@pytest.mark.slow
+def test_fresh_failed_run_renders_results(probe_output):
+    """A fresh "failed" run renders its results despite exit code 1 (F3)."""
+    out, _ = probe_output
+    assert out["failed_run_has_results"] is True
+    assert out["failed_run_no_success"] is True
+    assert "failed" in out["failed_run_status"].lower()
+
+
+@pytest.mark.slow
+def test_success_header_needs_zero_failures_and_exit_zero(probe_output):
+    """An empty diagnostics list cannot declare success (F6)."""
+    out, _ = probe_output
+    assert out["success_gated_off"] is True
+    assert out["success_gated_on"] is True
+
+
+@pytest.mark.slow
+def test_toml_comments_schema_and_single_quotes(probe_output):
+    """Both scripts parse TOML comments and quoted output_dir values (F4)."""
+    out, _ = probe_output
+    assert out["overlay_coverage_dir"] == "res://.gd-tools/coverage"
+    assert out["dock_coverage_dir"] == "res://.gd-tools/coverage"
+    assert out["alt_coverage_dir"] == "res://custom/coverage"
+    assert out["alt_overlay_coverage_dir"] == "res://custom/coverage"

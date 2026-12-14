@@ -1056,3 +1056,59 @@ def test_stale_hook_cleanup_is_a_noop_when_files_are_absent(tmp_path: Path):
         str(call.args[0]) for call in mock_print.call_args_list if call.args
     )
     assert "Removed" not in printed
+
+
+def test_bundled_plugin_cfg_declares_current_version_and_script():
+    """plugin.cfg matches the package version and needs no [editor] keys."""
+    from gd_tools import __version__
+
+    assert __version__ == "0.10.0"
+    cfg = (
+        Path(__file__).parent.parent.parent
+        / "src"
+        / "gd_tools"
+        / "addons"
+        / "gd-tools-editor"
+        / "plugin.cfg"
+    ).read_text(encoding="utf-8")
+    assert "[plugin]" in cfg
+    assert 'name="gd-tools"' in cfg
+    assert f'version="{__version__}"' in cfg
+    assert 'script="plugin.gd"' in cfg
+    assert "[editor]" not in cfg
+
+
+def test_install_editor_plugin_deploys_byte_identical_files(tmp_path: Path):
+    """init deploys every managed addon file without changing its bytes."""
+    install_editor_plugin(tmp_path)
+
+    source_dir = Path(__file__).parent.parent.parent.joinpath(
+        "src", "gd_tools", "addons", "gd-tools-editor"
+    )
+    target_dir = tmp_path / "addons" / "gd-tools-editor"
+    for name in EDITOR_PLUGIN_FILES:
+        assert (target_dir / name).read_bytes() == (
+            source_dir / name
+        ).read_bytes(), name
+    assert (target_dir / "_version.txt").read_text(
+        encoding="utf-8"
+    ) == "0.10.0\n"
+
+
+def test_pyproject_package_data_includes_plugin_cfg():
+    """The wheel ships plugin.cfg alongside the bundled GDScript files."""
+    import sys
+
+    if sys.version_info >= (3, 11):
+        import tomllib
+    else:  # pragma: no cover
+        import tomli as tomllib
+
+    pyproject = Path(__file__).parent.parent.parent / "pyproject.toml"
+    with open(pyproject, "rb") as f:
+        data = tomllib.load(f)
+
+    package_data = data["tool"]["setuptools"]["package-data"]
+    patterns = package_data["gd_tools.addons"]
+    assert "gd-tools-editor/plugin.cfg" in patterns
+    assert "gd-tools-editor/*.gd" in patterns
