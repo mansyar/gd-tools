@@ -143,7 +143,9 @@ Pre-existing Godot e2e failures and the load-sensitive `test_ordering_is_fast_fo
 
 ## Doc sync
 
-`pending` — no product/guideline docs changed in the review itself.
+`none` — the R1/R2 fixes corrected implementation defects and aligned docs that
+were already in scope; no spec, tech-stack, product, or product-guideline
+contract changed, so no further documentation update is needed.
 
 ## History
 
