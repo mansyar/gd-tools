@@ -60,3 +60,12 @@ Note on probe exit noise: Godot prints leaked-instance warnings on exit because 
 - `PLAN_VERSION` / `NATIVE_PROTOCOL_VERSION` unchanged; payload JSON schema unchanged (`version: 1`, additive `omitted`).
 - Playtest `_write_json` keeps its original directory-creation error message; the file-write failure message is now logged generically when the core atomic write returns false.
 - No duplicate `coverage_core.gd` copy exists under `gd-tools-test/` (per spec decision); the native collector preloads the single canonical file deployed by the coverage addon.
+
+## Primary verification
+
+- `ruff check src/ tests/` -> exit 0 (`All checks passed!`)
+- `black --check src/ tests/` -> exit 0 (`201 files would be left unchanged.`)
+- `$env:CI="true"; pytest tests/unit -q` -> exit 0 (`1868 passed, 3 skipped in 29.29s`, total coverage `94.98%`)
+- `$env:CI="true"; pytest tests/integration -q --no-cov` -> exit 0 (`117 passed in 42.72s`)
+- Code inspection verified `coverage_core.gd` (531 lines), `coverage.gd` (`class_name GdToolsCoverage`, static `_hits`/`_derived`/`_active`, `warning_ignores`, `write_json_atomic`), `gd_tools_native_coverage.gd` (shared core preload & `_detect_body_indent`), and `init.py` (`COVERAGE_ADDON_FILES` includes `coverage_core.gd`).
+- Result: verified (checkpoint `24cc2c39`).

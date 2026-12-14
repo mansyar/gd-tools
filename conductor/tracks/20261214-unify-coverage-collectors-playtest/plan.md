@@ -14,12 +14,15 @@
 - **Covers:** FR-1, FR-2, FR-3, NFR-1, NFR-2, AC-1, AC-2, AC-3
 - **Touches:** `src/gd_tools/addons/gd-tools-coverage/coverage_core.gd`, `src/gd_tools/addons/gd-tools-coverage/coverage.gd`, `src/gd_tools/addons/gd-tools-test/gd_tools_native_coverage.gd`, `src/gd_tools/init.py`, `tests/unit/test_init.py`, `tests/unit/test_doctor.py`, `tests/unit/test_package.py`, `tests/fixtures/gdscript/test_coverage_instrumentation.gd`, `tests/integration/test_coverage_instrumentation_parses.py`, `tests/e2e/test_native_runtime.py`, `tests/e2e/test_native_preflight.py`, `tests/e2e/test_native_integration.py`, `tests/e2e/test_native_exitfirst_e2e.py`, `tests/e2e/test_native_snapshot.py`
 - **Verification:** `pwsh -c "ruff check src/ tests/ && black --check src/ tests/ && $env:CI='true'; pytest tests/unit -q"`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 24cc2c39
+- **Evidence:** conductor/tracks/20261214-unify-coverage-collectors-playtest/verification/phase-1.md
 
-- [ ] **P1.T1: Extract unified coverage constants, branch validation, operand wrapping, _find_header_end, _detect_body_indent, _inject_trackers, _derive_short_arms/hits, and atomic JSON write into coverage_core.gd** — covers: FR-1
-- [ ] **P1.T2: Delegate gd_tools_native_coverage.gd and coverage.gd to coverage_core.gd and add class_name GdToolsCoverage static hit entrypoints, warning_ignores, and atomic writes in coverage.gd** — covers: FR-2
-- [ ] **P1.T3: Add coverage_core.gd to COVERAGE_ADDON_FILES in init.py and provision it in standalone NATIVE_ADDON E2E/integration helpers** — covers: FR-3
-- [ ] **P1.T4: Update init/doctor/package unit tests and GDScript instrumentation fixtures for unified core and GdToolsCoverage static tracking** — covers: FR-1, FR-2, FR-3
+- [x] **P1.T1: Extract unified coverage constants, branch validation, operand wrapping, _find_header_end, _detect_body_indent, _inject_trackers, _derive_short_arms/hits, and atomic JSON write into coverage_core.gd** — covers: FR-1
+- [x] **P1.T2: Delegate gd_tools_native_coverage.gd and coverage.gd to coverage_core.gd and add class_name GdToolsCoverage static hit entrypoints, warning_ignores, and atomic writes in coverage.gd** — covers: FR-2
+- [x] **P1.T3: Add coverage_core.gd to COVERAGE_ADDON_FILES in init.py and provision it in standalone NATIVE_ADDON E2E/integration helpers** — covers: FR-3
+- [x] **P1.T4: Update init/doctor/package unit tests and GDScript instrumentation fixtures for unified core and GdToolsCoverage static tracking** — covers: FR-1, FR-2, FR-3
 
 <!--
 The primary appends after acceptance:
