@@ -228,6 +228,211 @@ def gd_format_diagnostics(index: dict, exit_code: int) -> list[str]:
     return lines
 
 
+# --- Phase 1: Suite > Test tree model and click-to-jump target resolution ---
+
+
+def gd_status_bucket(status: str) -> str:
+    """Port of ``dock.gd::_status_bucket``."""
+    if status == "passed":
+        return "passed"
+    if status in ("failed", "error", "timeout", "crashed"):
+        return "failed"
+    if status in ("skipped", "pending"):
+        return "skipped"
+    return ""
+
+
+def gd_build_test_tree_model(index: dict, suite_results: dict) -> list[dict]:
+    """Port of ``dock.gd::_build_test_tree_model`` (FR-1, AC-1)."""
+    model: list[dict] = []
+    for entry in index.get("suites", []):
+        result = suite_results.get(str(entry.get("result", "")), {})
+        if not result:
+            continue
+        counts = {"passed": 0, "failed": 0, "skipped": 0}
+        duration = 0.0
+        tests = []
+        for test in result.get("tests", []):
+            status = str(test.get("status", ""))
+            bucket = gd_status_bucket(status)
+            if bucket in counts:
+                counts[bucket] += 1
+            test_duration = float(test.get("duration_seconds", 0.0))
+            duration += test_duration
+            tests.append(
+                {
+                    "name": str(test.get("name", "?")),
+                    "suite": str(test.get("suite", entry.get("suite", "?"))),
+                    "status": status,
+                    "duration": test_duration,
+                    "message": str(test.get("message", "")),
+                    "first_failure_message": str(
+                        test.get("first_failure_message", "")
+                    ),
+                    "diagnostics": test.get("diagnostics", {}),
+                }
+            )
+        if counts["failed"] > 0:
+            suite_status = "failed"
+        elif counts["passed"] > 0:
+            suite_status = "passed"
+        elif counts["skipped"] > 0:
+            suite_status = "skipped"
+        else:
+            suite_status = "empty"
+        model.append(
+            {
+                "name": str(entry.get("suite", result.get("suite", "?"))),
+                "script": str(entry.get("script", result.get("path", ""))),
+                "status": suite_status,
+                "passed": counts["passed"],
+                "failed": counts["failed"],
+                "skipped": counts["skipped"],
+                "duration": duration,
+                "tests": tests,
+            }
+        )
+    return model
+
+
+def gd_is_path_char(character: str) -> bool:
+    """Port of the explicit path-character test in dock.gd."""
+    if "a" <= character <= "z" or "A" <= character <= "Z":
+        return True
+    if "0" <= character <= "9":
+        return True
+    return character in ("/", "\\", ":", ".", "-", "_", "~")
+
+
+def gd_is_digit_char(character: str) -> bool:
+    """Port of ``dock.gd::_is_digit_char``."""
+    return "0" <= character <= "9"
+
+
+def gd_extract_location(text: str) -> dict:
+    """Port of ``dock.gd::_extract_location``: find ``<path>.gd:<line>``."""
+    search_from = 0
+    while search_from < len(text):
+        marker = text.find(".gd", search_from)
+        if marker < 0:
+            break
+        colon = marker + 3
+        if colon < len(text) and text[colon] == ":":
+            digit_start = colon + 1
+            cursor = digit_start
+            while cursor < len(text) and gd_is_digit_char(text[cursor]):
+                cursor += 1
+            if cursor > digit_start:
+                line = int(text[digit_start:cursor])
+                start = marker
+                while start > 0 and gd_is_path_char(text[start - 1]):
+                    start -= 1
+                path = text[start : marker + 3]
+                if path:
+                    return {"path": path, "line": line}
+                search_from = cursor
+            else:
+                search_from = marker + 3
+        else:
+            search_from = marker + 3
+    return {"path": "", "line": 0}
+
+
+def gd_location_from_diagnostics(value) -> dict:
+    """Port of ``dock.gd::_location_from_diagnostics``."""
+    if isinstance(value, dict):
+        path = ""
+        line = 0
+        for key in ("file", "source", "path", "script"):
+            if key in value:
+                path = str(value[key])
+                break
+        for key in ("line", "line_number", "source_line"):
+            if key in value:
+                line = int(value[key])
+                break
+        if path and line > 0:
+            return {"path": path, "line": line}
+        for item in value.values():
+            found = gd_location_from_diagnostics(item)
+            if found:
+                return found
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            found = gd_location_from_diagnostics(item)
+            if found:
+                return found
+    return {}
+
+
+def gd_normalize_script_path(raw: str, project_root: str) -> str:
+    """Port of ``dock.gd::_normalize_script_path`` (Windows/POSIX paths)."""
+    path = raw.strip().replace("\\", "/")
+    if not path:
+        return ""
+    if path.startswith("res://"):
+        return path
+    if path.startswith("user://"):
+        return ""
+    if path.startswith("./"):
+        path = path[2:]
+    if not path.endswith(".gd"):
+        return ""
+    root = project_root.replace("\\", "/").rstrip("/")
+    if path.startswith(root + "/"):
+        path = path[len(root) + 1 :]
+    elif path.startswith(root):
+        path = path[len(root) :].lstrip("/")
+    elif path.startswith("/") or (len(path) >= 3 and path[1] == ":"):
+        return ""
+    return "res://" + path.removeprefix("./")
+
+
+def gd_method_line(source: str, method_name: str) -> int:
+    """Port of ``dock.gd::_method_line`` (parameterized names stripped)."""
+    name = method_name.strip()
+    bracket = name.find("[")
+    if bracket > 0:
+        name = name[:bracket]
+    if not name:
+        return 0
+    needle = f"func {name}("
+    for index, line in enumerate(source.split("\n"), start=1):
+        if line.strip().startswith(needle):
+            return index
+    return 0
+
+
+def gd_parse_jump_target(
+    failure: dict,
+    fallback_script: str = "",
+    script_source: str = "",
+    project_root: str = "",
+) -> dict:
+    """Port of ``dock.gd::_parse_jump_target`` (FR-2, AC-2)."""
+    found = gd_location_from_diagnostics(failure.get("diagnostics", {}))
+    if not found:
+        text = (
+            str(failure.get("message", ""))
+            + "\n"
+            + str(failure.get("first_failure_message", ""))
+        )
+        found = gd_extract_location(text)
+    if found:
+        script = gd_normalize_script_path(
+            str(found.get("path", "")), project_root
+        )
+        line = int(found.get("line", 0))
+        if script and line > 0:
+            return {"script": script, "line": line, "source": "diagnostic"}
+    if not fallback_script:
+        return {"script": "", "line": 0, "source": "none"}
+    line = gd_method_line(script_source, str(failure.get("name", "")))
+    if line <= 0:
+        line = 1
+    return {"script": fallback_script, "line": line, "source": "fallback"}
+
+
 # ---------------------------------------------------------------------------
 # FR-3 / AC-3: pipe capture, Stop, and unload cleanup
 # ---------------------------------------------------------------------------
@@ -612,3 +817,221 @@ def test_dock_source_gates_success_header_on_result():
     assert "All tests passed." in render_fn
     assert "failed == 0 and exit_code == 0" in render_fn
     assert "diagnostics.is_empty()" not in render_fn
+
+
+# ---------------------------------------------------------------------------
+# Phase 1 / AC-1, AC-2: Suite > Test tree and click-to-jump
+# ---------------------------------------------------------------------------
+
+_TREE_INDEX = {
+    "status": "failed",
+    "suites": [
+        {
+            "suite": "MathSuite",
+            "script": "res://test/test_math.gd",
+            "result": "res://tree-fixtures/math.json",
+        },
+        {
+            "suite": "StringSuite",
+            "script": "res://test/test_string.gd",
+            "result": "res://tree-fixtures/string.json",
+        },
+    ],
+}
+_TREE_RESULTS = {
+    "res://tree-fixtures/math.json": {
+        "suite": "MathSuite",
+        "path": "res://test/test_math.gd",
+        "tests": [
+            {
+                "suite": "MathSuite",
+                "name": "test_add",
+                "status": "passed",
+                "duration_seconds": 0.1,
+            },
+            {
+                "suite": "MathSuite",
+                "name": "test_divide",
+                "status": "failed",
+                "duration_seconds": 0.25,
+                "message": "res://test/test_math.gd:42 - expected 2 but got 3",
+            },
+            {
+                "suite": "MathSuite",
+                "name": "test_item[beta]",
+                "status": "error",
+                "duration_seconds": 0.05,
+                "message": "assertion failed",
+                "diagnostics": {"file": "res://test/test_math.gd", "line": 17},
+            },
+        ],
+    },
+    "res://tree-fixtures/string.json": {
+        "suite": "StringSuite",
+        "path": "res://test/test_string.gd",
+        "tests": [
+            {
+                "suite": "StringSuite",
+                "name": "test_trim",
+                "status": "skipped",
+                "duration_seconds": 0.0,
+            },
+        ],
+    },
+}
+_MATH_SOURCE = (
+    "extends Node\n\n"
+    "func test_add():\n\tpass\n\n"
+    "func test_divide():\n\tassert(true)\n\n"
+    "func test_item(param):\n\tassert(true)\n"
+)
+
+
+def test_tree_model_populates_rollups_statuses_and_durations():
+    """AC-1: suite rollups, per-test statuses, durations and messages."""
+    model = gd_build_test_tree_model(_TREE_INDEX, _TREE_RESULTS)
+    assert len(model) == 2
+    math, string = model
+    assert math["name"] == "MathSuite"
+    assert math["script"] == "res://test/test_math.gd"
+    assert math["status"] == "failed"
+    assert (math["passed"], math["failed"], math["skipped"]) == (1, 2, 0)
+    assert math["duration"] == pytest.approx(0.4)
+    assert [(t["name"], t["status"]) for t in math["tests"]] == [
+        ("test_add", "passed"),
+        ("test_divide", "failed"),
+        ("test_item[beta]", "error"),
+    ]
+    assert math["tests"][1]["message"] == (
+        "res://test/test_math.gd:42 - expected 2 but got 3"
+    )
+    assert math["tests"][2]["diagnostics"] == {
+        "file": "res://test/test_math.gd",
+        "line": 17,
+    }
+    assert string["status"] == "skipped"
+    assert (string["passed"], string["failed"], string["skipped"]) == (0, 0, 1)
+    assert string["duration"] == 0.0
+
+
+def test_tree_model_skips_missing_results():
+    """A suite whose result JSON is absent yields no stale tree node."""
+    index = {"suites": [{"suite": "X", "result": "res://missing.json"}]}
+    assert gd_build_test_tree_model(index, {}) == []
+
+
+def test_jump_target_resolves_inline_line_and_structured_diagnostics():
+    """AC-2: res:// path + line from messages and structured diagnostics."""
+    assert gd_parse_jump_target(
+        {
+            "name": "test_divide",
+            "message": "res://test/test_math.gd:42 - expected 2 but got 3",
+        }
+    ) == {
+        "script": "res://test/test_math.gd",
+        "line": 42,
+        "source": "diagnostic",
+    }
+    assert gd_parse_jump_target(
+        {
+            "name": "test_item[beta]",
+            "message": "assertion failed",
+            "diagnostics": {"file": "res://test/test_math.gd", "line": 17},
+        }
+    ) == {
+        "script": "res://test/test_math.gd",
+        "line": 17,
+        "source": "diagnostic",
+    }
+    # Nested diagnostics arrays are searched as well.
+    assert gd_location_from_diagnostics(
+        {"frames": [{"source": "res://a.gd", "line_number": 8}]}
+    ) == {"path": "res://a.gd", "line": 8}
+
+
+@pytest.mark.parametrize(
+    "raw, project_root, expected",
+    [
+        ("res://test/test_math.gd", "C:/proj", "res://test/test_math.gd"),
+        ("test/test_math.gd", "C:/proj", "res://test/test_math.gd"),
+        ("./test/test_math.gd", "C:/proj", "res://test/test_math.gd"),
+        ("C:/proj/test/test_math.gd", "C:/proj", "res://test/test_math.gd"),
+        ("C:\\proj\\test\\test_math.gd", "C:/proj", "res://test/test_math.gd"),
+        ("/proj/test/test_math.gd", "/proj", "res://test/test_math.gd"),
+        ("user://cache.gd", "C:/proj", ""),
+        ("C:/elsewhere/test.gd", "C:/proj", ""),
+    ],
+)
+def test_jump_path_normalization(raw, project_root, expected):
+    """AC-2 edge: Windows/POSIX absolute paths and relative paths normalize."""
+    assert gd_normalize_script_path(raw, project_root) == expected
+
+
+def test_jump_fallback_strips_parameterized_suffix():
+    """AC-2 edge: test_item[beta] falls back to func test_item line 9."""
+    assert gd_method_line(_MATH_SOURCE, "test_item[beta]") == 9
+    assert gd_method_line(_MATH_SOURCE, "test_missing") == 0
+    assert gd_parse_jump_target(
+        {"name": "test_item[beta]", "message": "no explicit location"},
+        "res://test/test_math.gd",
+        _MATH_SOURCE,
+    ) == {
+        "script": "res://test/test_math.gd",
+        "line": 9,
+        "source": "fallback",
+    }
+    assert (
+        gd_parse_jump_target(
+            {"name": "test_missing"}, "res://test/test_math.gd", _MATH_SOURCE
+        )["line"]
+        == 1
+    )
+    assert gd_parse_jump_target({}) == {
+        "script": "",
+        "line": 0,
+        "source": "none",
+    }
+
+
+def test_extract_location_handles_text_without_digits():
+    """A '.gd:' without a line number cannot stall the scanner."""
+    assert gd_extract_location("see foo.gd: later") == {"path": "", "line": 0}
+    assert gd_extract_location("no path here") == {"path": "", "line": 0}
+
+
+def test_dock_source_renders_tree_and_wires_click_to_jump():
+    """FR-1/FR-2: interactive Tree, status styling, jump handler wiring."""
+    source = DOCK.read_text(encoding="utf-8")
+    for token in (
+        "func _build_test_tree_model(",
+        "func _parse_jump_target(",
+        "func _normalize_script_path(",
+        "func _extract_location(",
+        "func _method_line(",
+        "func _populate_tree_from_index(",
+        "func _populate_tree(",
+        "func _on_tree_item_activated(",
+        "item_activated.connect(_on_tree_item_activated)",
+        "EditorInterface.edit_script(",
+        "TREE_STATUS_COLORS",
+        "set_metadata(0,",
+    ):
+        assert token in source
+    jump_fn = source.split("func _resolve_and_jump(")[1].split("\n\nfunc ")[0]
+    assert "perform_navigation" in jump_fn
+    assert "not perform_navigation" in jump_fn  # headless-safe resolution
+
+
+def test_dock_source_clears_tree_on_launch_failure_and_empty_results():
+    """Stale/failed clearing: no prior run's tree survives a bad launch."""
+    source = DOCK.read_text(encoding="utf-8")
+    assert "func _clear_tree()" in source
+    for function_name in (
+        "func _snapshot_launch()",
+        "func _render_failure(",
+        "func _render_results(",
+    ):
+        body = source.split(function_name)[1].split("\n\nfunc ")[0]
+        assert "_clear_tree()" in body
+    finished = source.split("func _on_run_finished(")[1].split("\n\nfunc ")[0]
+    assert "_populate_tree_from_index(index)" in finished

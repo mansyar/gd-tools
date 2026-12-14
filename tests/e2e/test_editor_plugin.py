@@ -81,6 +81,72 @@ SUITE_RESULT = {
     ]
 }
 
+# Phase 1 fixtures: a multi-suite artifact set kept outside .gd-tools/artifacts
+# so it cannot become the "latest" index for the earlier stale/fresh checks.
+TREE_ARTIFACTS_INDEX = {
+    "status": "failed",
+    "suites": [
+        {
+            "suite": "MathSuite",
+            "script": "res://test/test_math.gd",
+            "result": "res://tree-fixtures/math.json",
+        },
+        {
+            "suite": "StringSuite",
+            "script": "res://test/test_string.gd",
+            "result": "res://tree-fixtures/string.json",
+        },
+    ],
+}
+TREE_MATH_RESULT = {
+    "suite": "MathSuite",
+    "path": "res://test/test_math.gd",
+    "tests": [
+        {
+            "suite": "MathSuite",
+            "name": "test_add",
+            "status": "passed",
+            "duration_seconds": 0.1,
+        },
+        {
+            "suite": "MathSuite",
+            "name": "test_divide",
+            "status": "failed",
+            "message": "res://test/test_math.gd:42 - expected 2 but got 3",
+            "duration_seconds": 0.25,
+        },
+        {
+            "suite": "MathSuite",
+            "name": "test_item[beta]",
+            "status": "error",
+            "message": "assertion failed",
+            "diagnostics": {
+                "file": "res://test/test_math.gd",
+                "line": 17,
+            },
+            "duration_seconds": 0.05,
+        },
+    ],
+}
+TREE_STRING_RESULT = {
+    "suite": "StringSuite",
+    "path": "res://test/test_string.gd",
+    "tests": [
+        {
+            "suite": "StringSuite",
+            "name": "test_trim",
+            "status": "skipped",
+            "duration_seconds": 0.0,
+        },
+    ],
+}
+MATH_SCRIPT = (
+    "extends Node\n\n"
+    "func test_add():\n\tpass\n\n"
+    "func test_divide():\n\tassert(true)\n\n"
+    "func test_item(param):\n\tassert(true)\n"
+)
+
 PROBE_GDSCRIPT = """extends SceneTree
 ## Headless probe for the bundled gd-tools editor plugin.
 ## Loads the deployed addon scripts and exercises their pure helpers.
@@ -267,6 +333,100 @@ func _initialize() -> void:
 \tcfg_write.store_string(original_cfg)
 \tcfg_write.close()
 
+\t# Phase 1 AC-1: build the Suite > Test model from artifacts.json + suite
+\t# JSONs and render it into a real Tree control.
+\tvar tree_index := _read_json("res://tree-fixtures/artifacts.json")
+\tvar tree_results := {
+\t\t"res://tree-fixtures/math.json": _read_json(
+\t\t\t"res://tree-fixtures/math.json"
+\t\t),
+\t\t"res://tree-fixtures/string.json": _read_json(
+\t\t\t"res://tree-fixtures/string.json"
+\t\t),
+\t}
+\tvar model: Array = dock._build_test_tree_model(tree_index, tree_results)
+\t_out["tree_model"] = model
+\tvar tree := Tree.new()
+\tdock._tree = tree
+\tdock._populate_tree(model)
+\tvar suite_nodes: Array = tree.get_root().get_children()
+\t_out["tree_suite_names"] = []
+\t_out["tree_test_names"] = []
+\t_out["tree_suite_statuses"] = []
+\t_out["tree_test_statuses"] = []
+\t_out["tree_meta_kinds"] = []
+\tfor suite_item in suite_nodes:
+\t\tvar suite_meta: Dictionary = suite_item.get_metadata(0)
+\t\t_out["tree_suite_names"].append(str(suite_item.get_text(0)))
+\t\t_out["tree_suite_statuses"].append(str(suite_meta.get("status", "")))
+\t\tfor test_item in suite_item.get_children():
+\t\t\tvar test_meta: Dictionary = test_item.get_metadata(0)
+\t\t\t_out["tree_test_names"].append(str(test_item.get_text(0)))
+\t\t\t_out["tree_test_statuses"].append(str(test_meta.get("status", "")))
+\t\t\t_out["tree_meta_kinds"].append(str(test_meta.get("kind", "")))
+\t_out["tree_selected_text"] = (
+\t\tstr(tree.get_selected().get_text(0))
+\t\tif tree.get_selected() != null
+\t\telse ""
+\t)
+\t_out["tree_failure_colored"] = (
+\t\tdock._first_failure_item != null
+\t\tand dock._first_failure_item.get_custom_color(0) != Color(1, 1, 1)
+\t)
+\t# Stale/failed clearing: the tree is emptied cleanly on clear.
+\tdock._clear_tree()
+\t_out["tree_cleared_children"] = (
+\t\t0 if tree.get_root() == null else tree.get_root().get_child_count()
+\t)
+\t_out["tree_cleared_first"] = dock._first_failure_item == null
+\ttree.free()
+\tdock._tree = null
+
+\t# Phase 1 AC-2: jump-target resolution without live EditorInterface.
+\tvar math_source := _read_text("res://test/test_math.gd")
+\t_out["jump_message_line"] = dock._parse_jump_target(
+\t\t{
+\t\t\t"name": "test_divide",
+\t\t\t"message": "res://test/test_math.gd:42 - expected 2 but got 3",
+\t\t}
+\t)
+\t_out["jump_diagnostic"] = dock._parse_jump_target(
+\t\t{
+\t\t\t"name": "test_item[beta]",
+\t\t\t"message": "assertion failed",
+\t\t\t"diagnostics": {"file": "res://test/test_math.gd", "line": 17},
+\t\t}
+\t)
+\t_out["jump_fallback_parameterized"] = dock._parse_jump_target(
+\t\t{"name": "test_item[beta]", "message": "no explicit location"},
+\t\t"res://test/test_math.gd",
+\t\tmath_source,
+\t)
+\t# An absolute filesystem path inside the project root normalizes to res://
+\t# on both Windows and POSIX (the probe's project root is the temp dir).
+\tvar absolute := ProjectSettings.globalize_path(
+\t\t"res://test/test_math.gd"
+\t).replace("\\\\", "/")
+\t_out["jump_absolute_path"] = dock._normalize_script_path(absolute)
+\t_out["jump_absolute_message"] = dock._parse_jump_target(
+\t\t{"name": "test_x", "message": absolute + ":9 - failed"}
+\t)
+\t_out["jump_relative_path"] = dock._normalize_script_path(
+\t\t"test/test_math.gd"
+\t)
+\t_out["method_line_parameterized"] = dock._method_line(
+\t\tmath_source, "test_item[beta]"
+\t)
+\t_out["method_line_missing"] = dock._method_line(math_source, "test_missing")
+\t# A real tree item's metadata resolves through _resolve_and_jump(false).
+\tvar first_suite: Dictionary = model[0]
+\tvar failed_test: Dictionary = first_suite["tests"][1]
+\tvar jump_data: Dictionary = failed_test.duplicate()
+\tjump_data["kind"] = "test"
+\tjump_data["script"] = "res://test/test_math.gd"
+\t_out["item_jump"] = dock._resolve_and_jump(jump_data, false)
+\t_out["jump_none"] = dock._parse_jump_target({})
+
 \trun_button.free()
 \tcoverage_button.free()
 \tstop_button.free()
@@ -288,6 +448,15 @@ func _read_json(path: String) -> Dictionary:
 \tif typeof(parsed) != TYPE_DICTIONARY:
 \t\treturn {}
 \treturn parsed
+
+
+func _read_text(path: String) -> String:
+\tvar file = FileAccess.open(path, FileAccess.READ)
+\tif file == null:
+\t\treturn ""
+\tvar text := file.get_as_text()
+\tfile.close()
+\treturn text
 
 
 func _line_count(text: String) -> int:
@@ -370,6 +539,19 @@ def _write_project(project: Path) -> Path:
     )
     (project / "pipe_tail.txt").write_text(
         "no-trailing-newline", encoding="utf-8", newline="\n"
+    )
+    tree_dir = project / "tree-fixtures"
+    tree_dir.mkdir(parents=True, exist_ok=True)
+    _write_json(tree_dir / "artifacts.json", TREE_ARTIFACTS_INDEX)
+    _write_json(tree_dir / "math.json", TREE_MATH_RESULT)
+    _write_json(tree_dir / "string.json", TREE_STRING_RESULT)
+    test_dir = project / "test"
+    test_dir.mkdir(parents=True, exist_ok=True)
+    (test_dir / "test_math.gd").write_text(
+        MATH_SCRIPT, encoding="utf-8", newline="\n"
+    )
+    (test_dir / "test_string.gd").write_text(
+        "extends Node\n", encoding="utf-8", newline="\n"
     )
     (project / "editor_plugin_probe.gd").write_text(
         PROBE_GDSCRIPT, encoding="utf-8", newline="\n"
@@ -550,3 +732,101 @@ def test_toml_comments_schema_and_single_quotes(probe_output):
     assert out["dock_coverage_dir"] == "res://.gd-tools/coverage"
     assert out["alt_coverage_dir"] == "res://custom/coverage"
     assert out["alt_overlay_coverage_dir"] == "res://custom/coverage"
+
+
+@pytest.mark.slow
+def test_tree_populates_suite_rollups_statuses_and_durations(probe_output):
+    """AC-1: the pure model carries accurate suite/test rollups (FR-1)."""
+    out, _ = probe_output
+    model = out["tree_model"]
+    assert len(model) == 2
+    math, string = model
+    assert math["name"] == "MathSuite"
+    assert math["script"] == "res://test/test_math.gd"
+    assert math["status"] == "failed"
+    assert (math["passed"], math["failed"], math["skipped"]) == (1, 2, 0)
+    assert math["duration"] == pytest.approx(0.4)
+    assert [(t["name"], t["status"]) for t in math["tests"]] == [
+        ("test_add", "passed"),
+        ("test_divide", "failed"),
+        ("test_item[beta]", "error"),
+    ]
+    assert math["tests"][2]["diagnostics"] == {
+        "file": "res://test/test_math.gd",
+        "line": 17,
+    }
+    assert string["name"] == "StringSuite"
+    assert string["status"] == "skipped"
+    assert (string["passed"], string["failed"], string["skipped"]) == (
+        0,
+        0,
+        1,
+    )
+    assert string["tests"][0]["name"] == "test_trim"
+
+
+@pytest.mark.slow
+def test_tree_renders_items_styles_and_preselects_first_failure(probe_output):
+    """AC-1/FR-1: Tree items carry status metadata and the failure is selected."""
+    out, _ = probe_output
+    assert len(out["tree_suite_names"]) == 2
+    assert len(out["tree_test_names"]) == 4
+    assert all(
+        "[fail]" in name
+        or "[pass]" in name
+        or "[err]" in name
+        or "[skip]" in name
+        for name in out["tree_test_names"]
+    )
+    assert out["tree_suite_statuses"] == ["failed", "skipped"]
+    assert out["tree_test_statuses"] == [
+        "passed",
+        "failed",
+        "error",
+        "skipped",
+    ]
+    assert out["tree_meta_kinds"] == ["test"] * 4
+    assert "test_divide" in out["tree_selected_text"]
+    assert out["tree_failure_colored"] is True
+    # Stale/failed clearing: populated items are removed cleanly.
+    assert out["tree_cleared_children"] == 0
+    assert out["tree_cleared_first"] is True
+
+
+@pytest.mark.slow
+def test_jump_targets_resolve_message_diagnostic_and_fallback(probe_output):
+    """AC-2: inline `:line`, structured diagnostics and method fallback."""
+    out, _ = probe_output
+    assert out["jump_message_line"] == {
+        "script": "res://test/test_math.gd",
+        "line": 42,
+        "source": "diagnostic",
+    }
+    assert out["jump_diagnostic"] == {
+        "script": "res://test/test_math.gd",
+        "line": 17,
+        "source": "diagnostic",
+    }
+    assert out["jump_fallback_parameterized"] == {
+        "script": "res://test/test_math.gd",
+        "line": 9,
+        "source": "fallback",
+    }
+    assert out["method_line_parameterized"] == 9
+    assert out["method_line_missing"] == 0
+    assert out["jump_none"] == {"script": "", "line": 0, "source": "none"}
+
+
+@pytest.mark.slow
+def test_jump_normalizes_paths_and_resolves_tree_item(probe_output):
+    """AC-2: absolute/relative paths normalize and metadata resolves a jump."""
+    out, _ = probe_output
+    assert out["jump_absolute_path"] == "res://test/test_math.gd"
+    assert out["jump_relative_path"] == "res://test/test_math.gd"
+    assert out["jump_absolute_message"]["script"] == "res://test/test_math.gd"
+    assert out["jump_absolute_message"]["line"] == 9
+    assert out["item_jump"] == {
+        "script": "res://test/test_math.gd",
+        "line": 42,
+        "source": "diagnostic",
+    }
