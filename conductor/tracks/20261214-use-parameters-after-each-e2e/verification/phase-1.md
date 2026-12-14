@@ -155,3 +155,26 @@ None.
   "notes": "Confirmed root cause by PYTHONPATH proof: same test passes with checkout src on the subprocess path. Product code already resolves use_parameters case selectors; the defect was the E2E harness importing a stale global gd_tools."
 }
 ```
+
+## Primary verification
+
+Verified independently by the primary on the clean tree at `7f3c66f3` (no
+uncommitted changes; `git status --porcelain` empty).
+
+| Check | Command | Exit | Result |
+| --- | --- | ---: | --- |
+| lint | `ruff check src/ tests/` | 0 | All checks passed |
+| format | `black --check src/ tests/` | 0 | 210 files would be left unchanged |
+| AC-1 E2E | `$env:CI="true"; python -m pytest tests/e2e/test_native_cli.py -k test_native_cli_selects_use_parameters_case_by_original_index` | 1 | `1 passed, 9 deselected`; exit 1 is only the scoped-run coverage gate (0.00% of the repo-wide 80% line gate), no assertion failure |
+| AC-2 preflight | `pytest tests/e2e/test_native_preflight.py -k "rejects_invalid_case_selectors or resolves_use_parameters_declarations or trims_use_parameters_case_selector or trims_use_parameters_selector_to_original_index" -o addopts=""` | 0 | `5 passed, 33 deselected`; both `"has no case '[nobody]'"` and `"is not parameterized"` variants green |
+| harness pin | `pytest tests/unit/test_native_cli_harness.py -o addopts=""` | 0 | `2 passed` |
+
+Independent root-cause check performed by the primary before the phase ran:
+with `PYTHONPATH=<checkout>/src`, `python -m gd_tools test --suite
+NativeUseParametersSuite --test 'test_item[beta]'` exits `1` and reports exactly
+`test_item[beta]` failed, while the stale global `gd-tools.exe` (released
+`0.10.0`) exits `2` with `is not parameterized`. `pyproject.toml` documents the
+intent the harness now follows (`pythonpath = ["src"]`).
+
+Acceptance: AC-1 met (only `test_item[beta]` failed, exit 1); AC-2 met
+(unparameterized selectors still rejected with `is not parameterized`).
