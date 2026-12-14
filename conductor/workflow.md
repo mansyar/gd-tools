@@ -64,13 +64,13 @@ pr:
   watch_timeout_minutes: 15
   merge_method: "merge"
 agents:
-  phase: "opencode:opencode-go/muse-ember-1.1-free"
+  phase: "opencode:opencode-go/deepseek-v4.1-flash"
   reviewer: "antigravity:gemini-4-hydrogen"
 tower:
   enabled: true
   max_parallel: 3
   report_mode: "queue"
-  impl_model: "opencode:opencode-go/muse-ember-1.1-free"
+  impl_model: "opencode:opencode-go/deepseek-v4.1-flash"
 ```
 
 ## Development Commands
