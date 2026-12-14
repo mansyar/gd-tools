@@ -2735,7 +2735,7 @@ heatmap, and `gd-tools report` never disagree:
 | Green | Covered — the line's points were executed |
 | Red | Uncovered — every point on the line has 0 hits |
 | Yellow | Partial — a branch point on the line was not taken |
-| Gray | Excluded line (listed in `exclude_lines`) |
+| Gray | Excluded line (marked with `# gd-tools: no cover`) |
 
 For each line the overlay aggregates all plan points (statements,
 branches, and sites) by taking the **maximum** hit count. A line is

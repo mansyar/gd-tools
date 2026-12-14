@@ -52,7 +52,7 @@ VENV_CANDIDATES = (
 
 def gd_escape_bbcode(text: str) -> str:
     """Port of ``dock.gd::_escape_bbcode``: escape literal ``[`` tags."""
-    return text.replace("[", "\\[")
+    return text.replace("[", "[lb]")
 
 
 def gd_resolve_cli(
@@ -68,18 +68,95 @@ def gd_resolve_cli(
 
 
 def gd_append_available_lines(
-    accumulated: str, lines: list[str], limit: int = 256
+    accumulated: str, reads: list[tuple[str, int]], limit: int = 256
 ) -> tuple[str, int]:
-    """Port of ``dock.gd::_append_available_lines`` for one drain frame."""
+    """Port of ``dock.gd::_append_available_lines`` for one drain frame.
+
+    Each read pairs a line with its ``FileAccess.get_error()`` code. Only a
+    non-OK code ends the frame: an empty line with error OK is a real blank
+    line and must be preserved (F1). A negative limit drains everything.
+    """
     consumed = 0
-    for line in lines:
-        if consumed >= limit:
+    for line, error in reads:
+        if limit >= 0 and consumed >= limit:
             break
-        if line == "":
+        if error != 0:
             break
         accumulated += line + "\n"
         consumed += 1
     return accumulated, consumed
+
+
+def gd_should_render_failure(
+    cancelled: bool, fresh: bool, index_status: str, exit_code: int
+) -> bool:
+    """Port of ``dock.gd::_on_run_finished``'s early-failure guard (F3).
+
+    ``exit_code`` is deliberately ignored: a fresh "failed" run must still
+    render its results even when the CLI exited nonzero.
+    """
+    return (
+        cancelled
+        or not fresh
+        or index_status in ("error", "incomplete", "cancelled")
+    )
+
+
+def gd_all_tests_passed(failed: int, exit_code: int) -> bool:
+    """Port of the ``dock.gd::_render_results`` success header gate (F6)."""
+    return failed == 0 and exit_code == 0
+
+
+def gd_stale_banner_forward(stale: bool) -> bool | None:
+    """Port of ``plugin.gd::_on_resource_saved``'s banner call (F5).
+
+    A non-stale save forwards nothing: it must never clear a banner that
+    another (covered) resource made stale.
+    """
+    return True if stale else None
+
+
+def gd_toml_scalar(raw: str) -> str:
+    """Port of ``dock.gd::_toml_scalar``: decode one TOML scalar (F4)."""
+    value = raw.strip()
+    if len(value) >= 2 and value[0] in ('"', "'"):
+        quote = value[0]
+        if value[-1] == quote:
+            return value[1:-1]
+        closing = value.find(quote, 1)
+        return value[1:closing] if closing > 0 else ""
+    comment = value.find("#")
+    if comment >= 0:
+        value = value[:comment].strip()
+    return value
+
+
+def gd_coverage_dir_from_toml(text: str, fallback: str) -> str:
+    """Port of ``dock.gd::_coverage_dir``'s minimal TOML line reader (F4)."""
+    section = ""
+    configured = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip()
+            continue
+        if section != "coverage":
+            continue
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if key.strip() != "output_dir":
+            continue
+        configured = gd_toml_scalar(value)
+        break
+    directory = configured.rstrip("/")
+    if not directory:
+        return fallback
+    if directory.startswith(("res://", "user://")):
+        return directory
+    return "res://" + directory.removeprefix("./")
 
 
 def gd_artifacts_fresh(
@@ -136,29 +213,51 @@ def gd_format_diagnostics(index: dict, exit_code: int) -> list[str]:
 
 
 def test_bbcode_brackets_render_literally():
-    """Dynamic text cannot inject RichTextLabel BBCode tags."""
-    assert gd_escape_bbcode("Array[int] failure") == "Array\\[int] failure"
-    assert gd_escape_bbcode("[[b]]") == "\\[\\[b]]"
+    """Dynamic text uses RichTextLabel's [lb] escape, not a backslash."""
+    assert gd_escape_bbcode("Array[int] failure") == "Array[lb]int] failure"
+    assert gd_escape_bbcode("[[b]]") == "[lb][lb]b]]"
     assert gd_escape_bbcode("no brackets") == "no brackets"
 
 
 def test_pipe_drain_is_bounded_and_accumulates():
-    """A burst is consumed across frames; empty reads end a frame."""
-    acc, consumed = gd_append_available_lines("", ["a", "b", "c", ""])
-    assert (acc, consumed) == ("a\nb\nc\n", 3)
+    """A burst is consumed across frames; blank lines survive, EOF ends it."""
+    acc, consumed = gd_append_available_lines(
+        "", [("a", 0), ("", 0), ("c", 0), ("", 18)]
+    )
+    assert (acc, consumed) == ("a\n\nc\n", 3)
 
-    acc, consumed = gd_append_available_lines(acc, ["", "ignored"])
-    assert (acc, consumed) == ("a\nb\nc\n", 0)
+    # ERR_BUSY (no data right now) ends the frame without losing later data.
+    acc, consumed = gd_append_available_lines(acc, [("", 14), ("later", 0)])
+    assert (acc, consumed) == ("a\n\nc\n", 0)
+    acc, consumed = gd_append_available_lines(acc, [("later", 0)], limit=-1)
+    assert (acc, consumed) == ("a\n\nc\nlater\n", 1)
 
-    burst = [f"line-{i}" for i in range(500)]
+    burst = [(f"line-{i}", 0) for i in range(500)] + [("", 18)]
     acc, consumed = gd_append_available_lines("", burst)
     assert consumed == 256
     assert acc.endswith("line-255\n")
 
-    # The remainder is drained on the next frame without loss.
-    acc, consumed = gd_append_available_lines(acc, burst[256:])
+    # The remainder is drained by the final unbounded pass without loss.
+    acc, consumed = gd_append_available_lines(acc, burst[256:], limit=-1)
     assert consumed == 244
     assert acc.count("line-") == 500
+
+
+def test_fresh_failed_run_renders_results_despite_nonzero_exit():
+    """A nonzero exit code alone must not suppress fresh results (F3)."""
+    assert gd_should_render_failure(False, True, "failed", 1) is False
+    assert gd_should_render_failure(False, True, "passed", 1) is False
+    assert gd_should_render_failure(True, True, "passed", 0) is True
+    assert gd_should_render_failure(False, False, "passed", 0) is True
+    for status in ("error", "incomplete", "cancelled"):
+        assert gd_should_render_failure(False, True, status, 0) is True
+
+
+def test_success_header_needs_zero_failures_and_zero_exit():
+    """An empty diagnostics list is not proof that tests passed (F6)."""
+    assert gd_all_tests_passed(0, 0) is True
+    assert gd_all_tests_passed(1, 0) is False
+    assert gd_all_tests_passed(0, 1) is False
 
 
 def test_dock_source_spawns_with_execute_with_pipe_and_drains_in_process():
@@ -166,15 +265,18 @@ def test_dock_source_spawns_with_execute_with_pipe_and_drains_in_process():
     source = DOCK.read_text(encoding="utf-8")
     assert "OS.execute_with_pipe(" in source
     assert "OS.create_process(" not in source
+    assert "OS.execute_with_pipe(executable, args, false)" in source
     assert '"stdio"' in source and '"stderr"' in source
     assert "func _process(" in source
     process_fn = source.split("func _process(")[1].split("\n\n##")[0]
     assert "_drain_pipes()" in process_fn
+    assert "_drain_pipes(-1)" in process_fn
     assert "OS.is_process_running(" in process_fn
     drain_fn = source.split("func _append_available_lines(")[1].split(
         "\n\nfunc "
     )[0]
     assert "get_line()" in drain_fn
+    assert "get_error() != OK" in drain_fn
     assert "MAX_LINES_PER_FRAME" in drain_fn
 
 
@@ -250,11 +352,16 @@ def test_dock_source_gates_stale_artifacts_before_rendering():
     ):
         assert token in source
     assert "var fresh := _artifacts_are_fresh()" in source
-    assert 'index_status == "error"' in source
     finished = source.split("func _on_run_finished(")[1].split("\n\nfunc ")[0]
     assert "not fresh" in finished
+    assert "index_status in" in finished
+    for status in ("error", "incomplete", "cancelled"):
+        assert f'"{status}"' in finished
+    assert "exit_code != 0" not in finished
+    assert "exit_code" in finished  # still surfaced in diagnostics
     assert "_coverage_is_fresh()" in finished
     assert "_read_coverage_summary()" in finished
+    assert "coverage_updated.emit()" in finished
     assert 'status == "error"' in source
 
 
@@ -318,7 +425,14 @@ def test_resource_saved_wires_plugin_to_overlay_and_dock():
     assert "resource_saved.connect(" in plugin
     assert "func _on_resource_saved(" in plugin
     assert "is_stale_for_resource" in plugin
-    assert "set_stale_indicator(" in plugin
+    saved = plugin.split("func _on_resource_saved(")[1].split("\n\nfunc ")[0]
+    assert "set_stale_indicator(true)" in saved
+    # An unrelated save must never forward "false" and clear the banner (F5).
+    assert "set_stale_indicator(false)" not in saved
+    assert "stale" in saved
+    # A covered save raises the banner; an unrelated save forwards nothing.
+    assert gd_stale_banner_forward(True) is True
+    assert gd_stale_banner_forward(False) is None
 
     overlay = OVERLAY.read_text(encoding="utf-8")
     assert "func on_resource_saved(" in overlay
@@ -335,9 +449,11 @@ def test_resource_saved_wires_plugin_to_overlay_and_dock():
     ],
 )
 def test_escaped_dynamic_text_is_inert_bbcode(text: str):
-    """No dynamic string can open a BBCode tag after escaping."""
+    """Only the [lb] escape remains; it cannot open a real BBCode tag."""
     escaped = gd_escape_bbcode(text)
-    assert re.search(r"(?<!\\)\[[A-Za-z]", escaped) is None
+    # "[lb]" is RichTextLabel's literal-bracket escape and round-trips
+    # through get_parsed_text(); any other "[word" would be an injected tag.
+    assert re.search(r"\[(?!lb\])[A-Za-z]", escaped) is None
 
 
 def test_plugin_cfg_version_matches_project_version():
@@ -350,3 +466,80 @@ def test_plugin_cfg_version_matches_project_version():
     with PYPROJECT.open("rb") as handle:
         project = tomllib.load(handle)
     assert project["project"]["version"] == plugin_version
+
+
+# ---------------------------------------------------------------------------
+# Phase R1: gd-tools.toml output_dir parsing, BBCode escape and result gates
+# ---------------------------------------------------------------------------
+
+
+def test_coverage_dir_toml_parser_handles_comments_and_quoting():
+    """Only [coverage] output_dir counts; comments and quotes are ignored."""
+    fallback = "res://.gd-tools/coverage"
+    toml = (
+        '"$schema" = "https://json.schemastore.org/gd-tools.json"\n'
+        "# output_dir = 'res://ignored/comment'\n"
+        "\n"
+        "[coverage]\n"
+        "output_dir = '.gd-tools/reports/coverage/'\n"
+    )
+    assert tomllib.loads(toml)["coverage"]["output_dir"].rstrip("/") == (
+        ".gd-tools/reports/coverage"
+    )
+    assert gd_coverage_dir_from_toml(toml, fallback) == (
+        "res://.gd-tools/reports/coverage"
+    )
+
+    # Double quotes, a res:// path and an inline comment all work too.
+    assert (
+        gd_coverage_dir_from_toml(
+            '[coverage]\noutput_dir = "res://coverage/data" # keep\n', fallback
+        )
+        == "res://coverage/data"
+    )
+    assert (
+        gd_coverage_dir_from_toml(
+            '[coverage]\noutput_dir = "user://coverage"\n', fallback
+        )
+        == "user://coverage"
+    )
+
+    # A key outside [coverage] and a malformed value both fall back.
+    assert (
+        gd_coverage_dir_from_toml(
+            'output_dir = "res://elsewhere"\n[other]\noutput_dir = "x"\n',
+            fallback,
+        )
+        == fallback
+    )
+    assert (
+        gd_coverage_dir_from_toml(
+            "[coverage]\noutput_dir = 'unterminated\n", fallback
+        )
+        == fallback
+    )
+
+
+def test_dock_uses_toml_line_reader_instead_of_configfile():
+    """Both coverage dir readers must parse TOML, not ConfigFile (F4)."""
+    for script in (DOCK, OVERLAY):
+        source = script.read_text(encoding="utf-8")
+        assert "ConfigFile.new()" not in source
+        assert "config.get_value(" not in source
+        assert "func _toml_scalar(" in source
+        coverage_fn = source.split("func _coverage_dir(")[1].split("\n\nfunc ")[
+            0
+        ]
+        assert "FileAccess.open(CONFIG_PATH" in coverage_fn
+        assert 'begins_with("#")' in coverage_fn
+        assert 'section != "coverage"' in coverage_fn
+        assert '"output_dir"' in coverage_fn
+
+
+def test_dock_source_gates_success_header_on_result():
+    """'All tests passed' requires zero failures and exit code zero (F6)."""
+    source = DOCK.read_text(encoding="utf-8")
+    render_fn = source.split("func _render_results(")[1].split("\n\nfunc ")[0]
+    assert "All tests passed." in render_fn
+    assert "failed == 0 and exit_code == 0" in render_fn
+    assert "diagnostics.is_empty()" not in render_fn

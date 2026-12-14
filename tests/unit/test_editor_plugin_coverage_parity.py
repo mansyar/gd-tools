@@ -357,10 +357,20 @@ def test_dock_source_has_v10_summary_without_branch_type_check():
 
 @pytest.mark.parametrize("script", [OVERLAY, DOCK])
 def test_both_scripts_read_coverage_output_dir_with_fallback(script):
-    """Both scripts read [coverage] output_dir and fall back safely."""
+    """Both scripts read [coverage] output_dir and fall back safely.
+
+    ConfigFile cannot parse TOML, so the value comes from a minimal line
+    reader that honours comments and quoting (F4).
+    """
     source = script.read_text(encoding="utf-8")
     assert 'const CONFIG_PATH := "res://gd-tools.toml"' in source
-    assert "ConfigFile.new()" in source
-    assert "config.get_value(" in source
-    assert '"coverage", "output_dir"' in source
-    assert "return COVERAGE_DIR" in source
+    assert "ConfigFile.new()" not in source
+    assert "config.get_value(" not in source
+    assert "func _toml_scalar(" in source
+    coverage_fn = source.split("func _coverage_dir(")[1].split("\n\nfunc ")[0]
+    assert "FileAccess.open(CONFIG_PATH" in coverage_fn
+    assert 'begins_with("#")' in coverage_fn
+    assert '"output_dir"' in coverage_fn
+    assert 'begins_with("res://")' in coverage_fn
+    assert 'begins_with("user://")' in coverage_fn
+    assert "return COVERAGE_DIR" in coverage_fn

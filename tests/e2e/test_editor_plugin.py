@@ -124,7 +124,18 @@ func _initialize() -> void:
 \t_out["first_drain_lines"] = _line_count(str(dock._captured_output))
 \tdock._append_available_lines(lines_file)
 \t_out["second_drain_lines"] = _line_count(str(dock._captured_output))
+\t# At EOF get_error() is non-OK, so an unbounded final drain adds nothing.
+\tdock._append_available_lines(lines_file, -1)
+\t_out["third_drain_lines"] = _line_count(str(dock._captured_output))
 \tlines_file.close()
+\t# Blank lines are legitimate output: only get_error() ends a drain (F1).
+\tvar blank_file = FileAccess.open("res://pipe_blank.txt", FileAccess.READ)
+\tvar saved_output := str(dock._captured_output)
+\tdock._captured_output = ""
+\tdock._append_available_lines(blank_file, -1)
+\t_out["blank_lines"] = str(dock._captured_output)
+\tdock._captured_output = saved_output
+\tblank_file.close()
 \t_out["diagnostics"] = dock._format_diagnostics(
 \t\t{
 \t\t\t"status": "error",
@@ -134,7 +145,17 @@ func _initialize() -> void:
 \t\t},
 \t\t3,
 \t)
-\t_out["bbcode"] = dock._escape_bbcode("Array[int] [b]x[/b]")
+\t# [lb] is RichTextLabel's literal bracket escape and round-trips through
+\t# get_parsed_text(); a backslash escape does not (F2).
+\tvar escaped: String = dock._escape_bbcode("Array[int] [b]x[/b]")
+\t_out["bbcode"] = escaped
+\tvar rtl := RichTextLabel.new()
+\trtl.bbcode_enabled = true
+\trtl.text = escaped
+\t_out["bbcode_parsed"] = rtl.get_parsed_text()
+\trtl.text = dock._escape_bbcode("[color=red]red[/color]")
+\t_out["bbcode_color_parsed"] = rtl.get_parsed_text()
+\trtl.free()
 
 \t# AC-3: CLI resolution helpers.
 \t_out["found_cli"] = dock._find_on_path()
@@ -167,6 +188,79 @@ func _initialize() -> void:
 \tdock._launch_coverage_mtime = 9999999999
 \t_out["coverage_fresh_old"] = dock._coverage_is_fresh()
 
+\t# R1 F3/F6: a fresh "failed" run must render results despite exit 1.
+\tvar run_button := Button.new()
+\tvar coverage_button := Button.new()
+\tvar stop_button := Button.new()
+\tvar status_label := Label.new()
+\tvar results_label := RichTextLabel.new()
+\tdock._run_button = run_button
+\tdock._coverage_button = coverage_button
+\tdock._stop_button = stop_button
+\tdock._status_label = status_label
+\tdock._results_label = results_label
+\tvar failed_index_path := "res://.gd-tools/artifacts/run-1/artifacts.json"
+\tvar failed_index: Dictionary = _read_json(failed_index_path)
+\tfailed_index["status"] = "failed"
+\t_write_json_gd(failed_index_path, failed_index)
+\tdock._launch_index_path = failed_index_path
+\tdock._launch_index_mtime = 0
+\tdock._launch_coverage_mtime = 0
+\tdock._run_cancelled = false
+\tdock._pending_coverage = false
+\tdock._on_run_finished(1)
+\t_out["failed_run_status"] = status_label.text
+\t_out["failed_run_results"] = results_label.text
+\t_out["failed_run_has_results"] = (
+\t\t"S.b" in str(results_label.text)
+\t\tand "CLI exited with code 1." in str(results_label.text)
+\t)
+\t_out["failed_run_no_success"] = (
+\t\t"All tests passed." not in str(results_label.text)
+\t)
+\tvar ok_summary := {
+\t\t"failed": 0,
+\t\t"passed": 1,
+\t\t"skipped": 0,
+\t\t"duration": 0.1,
+\t\t"failures": [],
+\t\t"artifact_path": "res://.gd-tools/artifacts/run-1",
+\t}
+\tvar no_diagnostics: Array[String] = []
+\tdock._render_results(ok_summary, {}, 1, no_diagnostics)
+\t_out["success_gated_off"] = (
+\t\t"All tests passed." not in str(results_label.text)
+\t)
+\tdock._render_results(ok_summary, {}, 0, no_diagnostics)
+\t_out["success_gated_on"] = (
+\t\t"All tests passed." in str(results_label.text)
+\t)
+
+\t# R1 F4: TOML with comments, $schema and single quotes resolves correctly.
+\tvar cfg_path := "res://gd-tools.toml"
+\tvar cfg_read = FileAccess.open(cfg_path, FileAccess.READ)
+\tvar original_cfg: String = cfg_read.get_as_text()
+\tcfg_read.close()
+\tvar alt_cfg := (
+\t\t'$schema = "https://json.schemastore.org/gd-tools.json"\\n'
+\t\t+ "# output_dir = 'res://ignored'\\n\\n"
+\t\t+ "[coverage]\\n"
+\t\t+ "output_dir = 'res://custom/coverage/' # inline\\n"
+\t)
+\tvar cfg_write = FileAccess.open(cfg_path, FileAccess.WRITE)
+\tcfg_write.store_string(alt_cfg)
+\tcfg_write.close()
+\t_out["alt_coverage_dir"] = dock._coverage_dir()
+\t_out["alt_overlay_coverage_dir"] = overlay._coverage_dir()
+\tcfg_write = FileAccess.open(cfg_path, FileAccess.WRITE)
+\tcfg_write.store_string(original_cfg)
+\tcfg_write.close()
+
+\trun_button.free()
+\tcoverage_button.free()
+\tstop_button.free()
+\tstatus_label.free()
+\tresults_label.free()
 \toverlay.free()
 \tdock.free()
 \tlabel.free()
@@ -190,6 +284,14 @@ func _line_count(text: String) -> int:
 \t\treturn 0
 \tvar parts := text.split("\\n")
 \treturn parts.size() - 1 if text.ends_with("\\n") else parts.size()
+
+
+func _write_json_gd(path: String, payload: Dictionary) -> void:
+\tvar file = FileAccess.open(path, FileAccess.WRITE)
+\tif file == null:
+\t\treturn
+\tfile.store_string(JSON.stringify(payload, "\\t"))
+\tfile.close()
 
 
 func _write_output() -> void:
@@ -221,6 +323,8 @@ def _write_project(project: Path) -> Path:
         newline="\n",
     )
     (project / "gd-tools.toml").write_text(
+        '$schema = "https://json.schemastore.org/gd-tools.json"\n'
+        "# generated by gd-tools init\n\n"
         '[coverage]\noutput_dir = ".gd-tools/coverage"\n',
         encoding="utf-8",
         newline="\n",
@@ -249,6 +353,9 @@ def _write_project(project: Path) -> Path:
         "".join(f"L{i}\n" for i in range(300)),
         encoding="utf-8",
         newline="\n",
+    )
+    (project / "pipe_blank.txt").write_text(
+        "first\n\nthird\n", encoding="utf-8", newline="\n"
     )
     (project / "editor_plugin_probe.gd").write_text(
         PROBE_GDSCRIPT, encoding="utf-8", newline="\n"
@@ -333,6 +440,9 @@ def test_pipe_output_is_drained_in_bounded_frames(probe_output):
     out, _ = probe_output
     assert out["first_drain_lines"] == 256
     assert out["second_drain_lines"] == 300
+    assert out["third_drain_lines"] == 300
+    # A blank line is preserved; only get_error() ends a drain (F1).
+    assert out["blank_lines"] == "first\n\nthird\n"
 
 
 @pytest.mark.slow
@@ -346,7 +456,10 @@ def test_diagnostics_and_bbcode_escaping(probe_output):
         "Omitted coverage targets: 2",
         "Skipped suites (fail-fast): 1",
     ]
-    assert out["bbcode"] == "Array\\[int] \\[b]x\\[/b]"
+    assert out["bbcode"] == "Array[lb]int] [lb]b]x[lb]/b]"
+    # RichTextLabel round-trips [lb] to a literal bracket, not a tag (F2).
+    assert out["bbcode_parsed"] == "Array[int] [b]x[/b]"
+    assert out["bbcode_color_parsed"] == "[color=red]red[/color]"
 
 
 @pytest.mark.slow
@@ -393,3 +506,30 @@ def test_test_summary_aggregation(probe_output):
     assert summary["duration"] == pytest.approx(0.3)
     assert summary["failures"] == [{"name": "S.b", "message": "boom"}]
     assert summary["artifact_path"] == "res://.gd-tools/artifacts/run-1"
+
+
+@pytest.mark.slow
+def test_fresh_failed_run_renders_results(probe_output):
+    """A fresh "failed" run renders its results despite exit code 1 (F3)."""
+    out, _ = probe_output
+    assert out["failed_run_has_results"] is True
+    assert out["failed_run_no_success"] is True
+    assert "failed" in out["failed_run_status"].lower()
+
+
+@pytest.mark.slow
+def test_success_header_needs_zero_failures_and_exit_zero(probe_output):
+    """An empty diagnostics list cannot declare success (F6)."""
+    out, _ = probe_output
+    assert out["success_gated_off"] is True
+    assert out["success_gated_on"] is True
+
+
+@pytest.mark.slow
+def test_toml_comments_schema_and_single_quotes(probe_output):
+    """Both scripts parse TOML comments and quoted output_dir values (F4)."""
+    out, _ = probe_output
+    assert out["overlay_coverage_dir"] == "res://.gd-tools/coverage"
+    assert out["dock_coverage_dir"] == "res://.gd-tools/coverage"
+    assert out["alt_coverage_dir"] == "res://custom/coverage"
+    assert out["alt_overlay_coverage_dir"] == "res://custom/coverage"

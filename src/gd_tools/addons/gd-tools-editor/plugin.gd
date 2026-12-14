@@ -57,5 +57,11 @@ func _on_resource_saved(resource: Resource) -> void:
 		stale = bool(_overlay.is_stale_for_resource(resource))
 	if _overlay and _overlay.has_method("on_resource_saved"):
 		_overlay.on_resource_saved(resource)
-	if _dock and _dock.has_method("set_stale_indicator"):
-		_dock.set_stale_indicator(stale)
+	# Only raise the banner for a genuinely stale save; forwarding "false"
+	# on every unrelated save would clear a banner raised by another edit (F5).
+	if (
+		stale
+		and _dock
+		and _dock.has_method("set_stale_indicator")
+	):
+		_dock.set_stale_indicator(true)

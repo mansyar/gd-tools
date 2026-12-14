@@ -70,30 +70,37 @@ func _process(_delta: float) -> void:
 	_drain_pipes()
 	if _process_id > 0 and not OS.is_process_running(_process_id):
 		var exit_code := OS.get_process_exit_code(_process_id)
-		# One final drain collects everything written just before the exit.
-		_drain_pipes()
+		# One final unbounded drain collects everything written just before
+		# the exit; only then is it safe to close the pipes (F1).
+		_drain_pipes(-1)
 		_process_id = -1
 		_close_pipes()
 		_on_run_finished(exit_code)
 
 
-## Drains both pipes without blocking: FileAccess.get_line() returns an empty
-## string when no more data is available, and MAX_LINES_PER_FRAME bounds a
-## large output burst to one frame's worth of work.
-func _drain_pipes() -> void:
-	_append_available_lines(_stdout_file)
-	_append_available_lines(_stderr_file)
+## Drains both pipes without blocking. A negative limit means "drain every
+## currently buffered line" and is used only by the final pre-close drain;
+## the per-frame limit keeps a large output burst from stalling the UI.
+func _drain_pipes(limit: int = MAX_LINES_PER_FRAME) -> void:
+	_append_available_lines(_stdout_file, limit)
+	_append_available_lines(_stderr_file, limit)
 	if _log_label != null and _log_label.text != _captured_output:
 		_log_label.text = _captured_output
 
 
-func _append_available_lines(file: FileAccess) -> void:
+## Reads from a non-blocking pipe. An empty string alone is NOT an EOF:
+## blank lines are legitimate output, while "no data right now" and a real
+## EOF are distinguished by get_error() (ERR_BUSY / ERR_FILE_EOF).
+func _append_available_lines(
+	file: FileAccess,
+	limit: int = MAX_LINES_PER_FRAME,
+) -> void:
 	if file == null:
 		return
 	var consumed := 0
-	while consumed < MAX_LINES_PER_FRAME:
+	while limit < 0 or consumed < limit:
 		var line := file.get_line()
-		if line.is_empty():
+		if file.get_error() != OK:
 			break
 		_captured_output += line + "\n"
 		consumed += 1
@@ -111,7 +118,9 @@ func _close_pipes() -> void:
 ## Escapes a literal BBCode opening bracket so test names and messages that
 ## contain e.g. ``Array[int]`` render verbatim instead of injecting a tag.
 func _escape_bbcode(text: String) -> String:
-	return text.replace("[", "\\[")
+	# "[lb]" is RichTextLabel's escape for a literal opening bracket and
+	# round-trips through get_parsed_text(); a backslash does not (F2).
+	return text.replace("[", "[lb]")
 
 
 ## Records what existed before a launch so freshness can be decided later.
@@ -199,7 +208,8 @@ func _start_cli(arguments: Array) -> bool:
 	var args := PackedStringArray()
 	for argument: Variant in full_arguments:
 		args.append(str(argument))
-	var pipe: Dictionary = OS.execute_with_pipe(executable, args)
+	# Non-blocking mode keeps the editor responsive while the CLI runs (F1).
+	var pipe: Dictionary = OS.execute_with_pipe(executable, args, false)
 	if pipe.is_empty() or not pipe.has("pid") or int(pipe["pid"]) <= 0:
 		_set_buttons_disabled(false)
 		_stop_button.disabled = true
@@ -273,13 +283,15 @@ func _on_run_finished(exit_code: int) -> void:
 		index = _load_json(_latest_artifact_index())
 	var index_status := str(index.get("status", ""))
 	var diagnostics := _format_diagnostics(index, exit_code)
-	# Early failures and stale/incomplete artifacts must never render a prior
-	# run's artifacts.json or coverage.json (FR-4 / AC-4).
+	# Cancellation, staleness and an explicit failure status must never render
+	# a prior run's artifacts.json or coverage.json (FR-4 / AC-4). A nonzero
+	# exit code alone is NOT a reason to skip: a fresh run that wrote "failed"
+	# results must still render them (F3). The code stays visible via the
+	# diagnostics line produced by _format_diagnostics().
 	if (
 		_run_cancelled
 		or not fresh
-		or index_status == "error"
-		or exit_code != 0
+		or index_status in ["error", "incomplete", "cancelled"]
 	):
 		_render_failure(exit_code, log_text, index_status, diagnostics)
 		return
@@ -427,7 +439,10 @@ func _render_results(
 	var lines: Array[String] = []
 	for diagnostic: String in diagnostics:
 		lines.append("- " + _escape_bbcode(diagnostic))
-	if diagnostics.is_empty():
+	# "All tests passed" must reflect the actual result, not the absence of
+	# diagnostics: a run can exit nonzero without a diagnostic line (F6).
+	var failed := int(summary.get("failed", 0))
+	if failed == 0 and exit_code == 0:
 		lines.append("[color=#4caf50]All tests passed.[/color]")
 	if summary.is_empty():
 		_status_label.text = "Run finished (exit %d)" % exit_code
@@ -437,7 +452,6 @@ func _render_results(
 		)
 		_results_label.text = "\n".join(lines)
 		return
-	var failed: int = summary["failed"]
 	_status_label.text = (
 		"Finished: %d passed, %d failed, %d skipped in %.1fs"
 		% [
@@ -510,24 +524,55 @@ func _json_id_key(value: Variant) -> String:
 
 ## Resolves the coverage artifact directory: ``[coverage] output_dir`` from
 ## ``res://gd-tools.toml`` when set, otherwise the zero-config default.
-## Malformed config falls back safely to the default location.
+## ConfigFile cannot parse TOML, so a small line reader handles just the one
+## key we need (# comments, $schema and quoted values included) and falls
+## back safely to the default on anything malformed (F4).
 func _coverage_dir() -> String:
 	if not FileAccess.file_exists(CONFIG_PATH):
 		return COVERAGE_DIR
-	var config := ConfigFile.new()
-	if config.load(CONFIG_PATH) != OK:
+	var file := FileAccess.open(CONFIG_PATH, FileAccess.READ)
+	if file == null:
 		return COVERAGE_DIR
-	var configured: Variant = config.get_value(
-		"coverage", "output_dir", ""
-	)
-	if typeof(configured) != TYPE_STRING:
-		return COVERAGE_DIR
-	var dir := str(configured).strip_edges().trim_suffix("/")
+	var section := ""
+	var configured := ""
+	while not file.eof_reached():
+		var line := file.get_line().strip_edges()
+		if line.is_empty() or line.begins_with("#"):
+			continue
+		if line.begins_with("[") and line.ends_with("]"):
+			section = line.substr(1, line.length() - 2).strip_edges()
+			continue
+		if section != "coverage":
+			continue
+		var equal := line.find("=")
+		if equal < 0 or line.substr(0, equal).strip_edges() != "output_dir":
+			continue
+		configured = _toml_scalar(line.substr(equal + 1))
+		break
+	file.close()
+	var dir := configured.trim_suffix("/")
 	if dir.is_empty():
 		return COVERAGE_DIR
 	if dir.begins_with("res://") or dir.begins_with("user://"):
 		return dir
 	return "res://" + dir.trim_prefix("./")
+
+
+## Decodes one TOML scalar: a single- or double-quoted value (optionally
+## followed by an inline comment), or a bare value up to a "#" comment.
+func _toml_scalar(raw: String) -> String:
+	var value := raw.strip_edges()
+	if value.length() >= 2:
+		var quote := value[0]
+		if quote == '"' or quote == "'":
+			if value[value.length() - 1] == quote:
+				return value.substr(1, value.length() - 2)
+			var closing := value.find(quote, 1)
+			return value.substr(1, closing - 1) if closing > 0 else ""
+	var comment := value.find("#")
+	if comment >= 0:
+		value = value.substr(0, comment).strip_edges()
+	return value
 
 
 func _load_json(path: String) -> Dictionary:

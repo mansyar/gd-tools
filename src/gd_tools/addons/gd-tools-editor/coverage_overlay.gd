@@ -283,24 +283,54 @@ func _json_id_key(value: Variant) -> String:
 ## Resolves the coverage artifact directory: ``[coverage] output_dir`` from
 ## ``res://gd-tools.toml`` when set, otherwise the zero-config default.
 ## Relative paths are interpreted under ``res://``; malformed config falls
-## back safely so a bad TOML file never hides the heatmap.
+## back safely so a bad TOML file never hides the heatmap. ConfigFile cannot
+## parse TOML, so a small line reader handles the one key we need (F4).
 func _coverage_dir() -> String:
 	if not FileAccess.file_exists(CONFIG_PATH):
 		return COVERAGE_DIR
-	var config := ConfigFile.new()
-	if config.load(CONFIG_PATH) != OK:
+	var file := FileAccess.open(CONFIG_PATH, FileAccess.READ)
+	if file == null:
 		return COVERAGE_DIR
-	var configured: Variant = config.get_value(
-		"coverage", "output_dir", ""
-	)
-	if typeof(configured) != TYPE_STRING:
-		return COVERAGE_DIR
-	var dir := str(configured).strip_edges().trim_suffix("/")
+	var section := ""
+	var configured := ""
+	while not file.eof_reached():
+		var line := file.get_line().strip_edges()
+		if line.is_empty() or line.begins_with("#"):
+			continue
+		if line.begins_with("[") and line.ends_with("]"):
+			section = line.substr(1, line.length() - 2).strip_edges()
+			continue
+		if section != "coverage":
+			continue
+		var equal := line.find("=")
+		if equal < 0 or line.substr(0, equal).strip_edges() != "output_dir":
+			continue
+		configured = _toml_scalar(line.substr(equal + 1))
+		break
+	file.close()
+	var dir := configured.trim_suffix("/")
 	if dir.is_empty():
 		return COVERAGE_DIR
 	if dir.begins_with("res://") or dir.begins_with("user://"):
 		return dir
 	return "res://" + dir.trim_prefix("./")
+
+
+## Decodes one TOML scalar: a single- or double-quoted value (optionally
+## followed by an inline comment), or a bare value up to a "#" comment.
+func _toml_scalar(raw: String) -> String:
+	var value := raw.strip_edges()
+	if value.length() >= 2:
+		var quote := value[0]
+		if quote == '"' or quote == "'":
+			if value[value.length() - 1] == quote:
+				return value.substr(1, value.length() - 2)
+			var closing := value.find(quote, 1)
+			return value.substr(1, closing - 1) if closing > 0 else ""
+	var comment := value.find("#")
+	if comment >= 0:
+		value = value.substr(0, comment).strip_edges()
+	return value
 
 
 func _load_json(path: String) -> Dictionary:
