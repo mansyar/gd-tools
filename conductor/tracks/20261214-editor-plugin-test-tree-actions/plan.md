@@ -62,10 +62,14 @@
 - **Touches:** src/gd_tools/addons/gd-tools-editor/dock.gd, 	ests/e2e/test_editor_plugin.py, 	ests/unit/test_editor_plugin_capture_polish.py, docs/USER_GUIDE.md
 - **Verification:** 
 uff check src/ tests/ && black --check src/ tests/ && CI=true pytest
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **R1.T1: Fix CLI path globalization for Run File, Lint, Format, and Run Selected fallback (F1)** — covers: F1
-- [ ] **R1.T2: Read real suite manifest script paths when building the test tree and fix path-prefix normalization (F2, F5)** — covers: F2, F5
-- [ ] **R1.T3: Preserve the test tree during Lint/Format, render suite rollup counts, hide the Tree root, and avoid duplicate result parsing (F3, F4, F6, F7)** — covers: F3, F4, F6, F7
-- [ ] **R1.T4: Fix run-mode reset/cancel handling, update USER_GUIDE click-to-jump/Run Selected docs, and refresh unit test helper typing/docstring (F8, F9, F10)** — covers: F8, F9, F10
-- [ ] **R1.T5: Add or update E2E and unit tests for every review fix and run the configured verification** — covers: F1, F2, F3, F4, F5, F6, F7, F8, F9, F10
+**Result:** verified
+**Checkpoint:** 480bee6a
+**Evidence:** conductor/tracks/20261214-editor-plugin-test-tree-actions/verification/phase-R1.md
+
+- [x] **R1.T1: Fix CLI path globalization for Run File, Lint, Format, and Run Selected fallback (F1)** — covers: F1
+- [x] **R1.T2: Read real suite manifest script paths when building the test tree and fix path-prefix normalization (F2, F5)** — covers: F2, F5
+- [x] **R1.T3: Preserve the test tree during Lint/Format, render suite rollup counts, hide the Tree root, and avoid duplicate result parsing (F3, F4, F6, F7)** — covers: F3, F4, F6, F7
+- [x] **R1.T4: Fix run-mode reset/cancel handling, update USER_GUIDE click-to-jump/Run Selected docs, and refresh unit test helper typing/docstring (F8, F9, F10)** — covers: F8, F9, F10
+- [x] **R1.T5: Add or update E2E and unit tests for every review fix and run the configured verification** — covers: F1, F2, F3, F4, F5, F6, F7, F8, F9, F10

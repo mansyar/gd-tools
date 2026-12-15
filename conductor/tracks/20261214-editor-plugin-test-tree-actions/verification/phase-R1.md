@@ -72,3 +72,14 @@
   pytest 9.0.2.
 - Fixed root causes only; no opportunistic refactors.
 - Implementation commit: 36cbc0b6 (fix(editor-plugin): resolve review round 1 findings).
+
+
+## Primary verification
+
+- Date: 2026-12-15
+- Checkpoint: 480bee6a (ix(editor-plugin): resolve review round 1 findings)
+- Command: $env:CI = 'true'; ruff check src/ tests/ && black --check src/ tests/ && pytest (PowerShell equivalent of the configured CI=true command)
+- Exit code: 0
+- Result: ruff All checks passed!; black 210 files would be left unchanged.; pytest 2396 passed, 10 skipped in 1617.46s, total coverage 95.53% (required 80.0% reached).
+- Independence checks: clean working tree at checkpoint; files changed only within Phase R1 Touches plus the permitted evidence file; no state or secret violations.
+- Result: PASS
