@@ -30,14 +30,14 @@
 - **Covers:** FR-1, FR-3, FR-5, NFR-1, AC-1, AC-2
 - **Touches:** `src/gd_tools/commands/**`, `src/gd_tools/doctor.py`, `src/gd_tools/lint_runner.py`, `src/gd_tools/format_runner.py`, `src/gd_tools/clean.py`, `src/gd_tools/init.py`, `src/gd_tools/native_test/command.py`, `src/gd_tools/coverage/reporter.py`, `tests/unit/**`, `tests/integration/**`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/ --no-cov`
-- **Status:** pending
-- **Result:** none
-- **Checkpoint:** none
-- **Evidence:** none
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 37c06a20
+- **Evidence:** conductor/tracks/20261215-universal-json-envelope-agent-output/verification/phase-2.md
 
-- [ ] **P2.T1: Wire `doctor`, `lint`, `format`, `config`, `version`, `init`, `clean`, `install-hooks`, and `migrate` commands to populate `--json` envelope payloads** — covers: FR-3, FR-5
-- [ ] **P2.T2: Wire `test` and `coverage` subcommands (`plan`, `report`, `run`, `diff`, `save-baseline`) to populate `--json` envelope payloads cleanly** — covers: FR-3, NFR-1
-- [ ] **P2.T3: Add comprehensive CLI tests parsing `json.loads(stdout)` on success and failure for every subcommand** — covers: AC-1, AC-2
+- [x] **P2.T1: Wire `doctor`, `lint`, `format`, `config`, `version`, `init`, `clean`, `install-hooks`, and `migrate` commands to populate `--json` envelope payloads** — covers: FR-3, FR-5
+- [x] **P2.T2: Wire `test` and `coverage` subcommands (`plan`, `report`, `run`, `diff`, `save-baseline`) to populate `--json` envelope payloads cleanly** — covers: FR-3, NFR-1
+- [x] **P2.T3: Add comprehensive CLI tests parsing `json.loads(stdout)` on success and failure for every subcommand** — covers: AC-1, AC-2
 
 ## Phase 3: Compact Failure Output, Uncovered Range Summaries & Full Verification
 
