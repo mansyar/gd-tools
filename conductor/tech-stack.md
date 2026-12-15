@@ -98,6 +98,8 @@
 - **Python side** (reporter): Reads coverage data, generates reports (HTML, LCOV, Cobertura, terminal).
 
 > **Note (2026-12-15):** The CLI now supports a universal root `--json` flag emitting a single versioned envelope (`schema_version: 1`, `command`, `ok`, `exit_code`, `data`, `warnings`, `errors`) on stdout, with output routed to stderr and network update/addon checks suppressed in JSON mode. JSON concerns live in the new `src/gd_tools/json_envelope.py` module and are wired through `cli.py` and each subcommand; `output.py` routes human text to stderr and provides opt-in compact rendering. Test failures and coverage uncovered ranges surface as compact JSON fields and `--compact` terminal flags (`test`, `coverage show`), keeping default human output and `--report-format` artifacts unchanged. No new Python runtime dependency or configuration key was introduced.
+>
+> **Note (2026-12-15, post-review R1):** Root-level option parse errors under `--json` (for example, an invalid `--project` path or unknown option) now emit the same single structured envelope on stdout, while `--help` and `--version` remain plain text. Caught subcommand errors preserve their structured `{code, message, hint}` entries in the envelope instead of collapsing to a generic error, and `-h` is handled as an unsupported option rather than help. No new dependency or configuration key was introduced.
 
 ---
 

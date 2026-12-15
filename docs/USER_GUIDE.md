@@ -301,6 +301,10 @@ gd-tools --json <subcommand> [OPTIONS]
 else; all human-readable output (errors, warnings, progress, and the
 compact terminal views below) is written to stderr. Exit codes follow the
 convention above, so a failure still produces a parseable envelope.
+Root-level option errors (such as an invalid `--project` path or an
+unknown option) and caught subcommand errors also produce this envelope
+with structured `{code, message, hint}` entries when `--json` is passed;
+`--help` and `--version` remain plain text.
 
 **Envelope fields:**
 

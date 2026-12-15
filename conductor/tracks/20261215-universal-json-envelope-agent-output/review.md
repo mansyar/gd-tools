@@ -114,7 +114,7 @@ Phase R1 stayed strictly within its `Touches` contract (`cli.py`, `json_envelope
 
 ## Doc sync
 
-`pending` — post-review synchronization next.
+`updated` — Added root-level option-error and caught-error envelope notes to `docs/USER_GUIDE.md` and recorded the post-review R1 behavior in `conductor/tech-stack.md`.
 
 ## History
 
