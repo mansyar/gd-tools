@@ -263,7 +263,7 @@ commits `5e4421e8` and `719572e8` only).
 
 ## Doc sync
 
-`pending` — post-review sync runs after the review record.
+`updated` — `conductor/tech-stack.md` gained a dated post-review R1 note recording the OS-globalized CLI paths, manifest-derived suite script paths, visible suite rollup counts/hidden root, and Lint/Format tree preservation with cancelled-run status. No product or product-guideline change was needed; `docs/USER_GUIDE.md` had already been updated in Phase R1. Verification is unchanged: the R1 full-suite run at checkpoint `480bee6a` still applies with no non-conductor changes after it.
 
 ## History
 

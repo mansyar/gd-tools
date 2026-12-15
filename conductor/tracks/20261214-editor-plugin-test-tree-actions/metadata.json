@@ -8,7 +8,7 @@
     "20261214-editor-plugin-heatmap-capture-polish"
   ],
   "created_at": "2026-12-14T22:26:01Z",
-  "updated_at": "2026-12-15T01:58:43Z",
+  "updated_at": "2026-12-15T01:59:03Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "t3/editor-plugin-test-tree-actions",
@@ -23,7 +23,7 @@
   "last_checkpoint": "480bee6a",
   "review_verdict": "PASS",
   "review_rounds": 2,
-  "doc_sync": "pending",
+  "doc_sync": "updated",
   "pr_url": null,
   "reverted_at": null,
   "revert_commit": null,
