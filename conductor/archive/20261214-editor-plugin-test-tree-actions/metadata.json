@@ -1,0 +1,33 @@
+{
+  "id": "20261214-editor-plugin-test-tree-actions",
+  "title": "Upgrade Godot Editor Plugin with test tree, click-to-jump, and lint/format actions",
+  "type": "feature",
+  "status": "complete",
+  "priority": "medium",
+  "depends_on": [
+    "20261214-editor-plugin-heatmap-capture-polish"
+  ],
+  "created_at": "2026-12-14T22:26:01Z",
+  "updated_at": "2026-12-15T02:01:39Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "t3/editor-plugin-test-tree-actions",
+  "base_branch": "main",
+  "base_sha": "b7f345ca0e566f8d522617165b77f5db73342776",
+  "progress": {
+    "phases_total": 3,
+    "phases_verified": 3,
+    "tasks_total": 8,
+    "tasks_done": 8
+  },
+  "last_checkpoint": "480bee6a",
+  "review_verdict": "PASS",
+  "review_rounds": 2,
+  "doc_sync": "updated",
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/67",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-15T02:01:39Z",
+  "archive_path": "conductor/archive/20261214-editor-plugin-test-tree-actions"
+}
