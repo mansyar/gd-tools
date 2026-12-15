@@ -7,6 +7,11 @@ need a running editor to execute, so this module keeps faithful Python ports
 of their pure helpers, asserts the ports on representative inputs, and guards
 the real GDScript sources against silently drifting away from the tested
 behavior. Headless Godot execution of the real scripts is Phase 3 scope.
+
+Review round R1 covers Suite > Test tree correctness: real-artifact manifest
+script lookup, surfaced suite counts, filesystem paths for CLI arguments,
+sibling-prefix rejection, single-parse completion, and reset of the run mode
+on early or cancelled completions. The ports below mirror those fixes.
 """
 
 from __future__ import annotations
@@ -16,6 +21,8 @@ import re
 from pathlib import Path
 
 import pytest
+
+from gd_tools.file_discovery import discover_gd_files
 
 try:
     import tomllib
@@ -226,6 +233,259 @@ def gd_format_diagnostics(index: dict, exit_code: int) -> list[str]:
     if skipped:
         lines.append(f"Skipped suites (fail-fast): {skipped}")
     return lines
+
+
+# --- Phase 1: Suite > Test tree model and click-to-jump target resolution ---
+
+
+def gd_status_bucket(status: str) -> str:
+    """Port of ``dock.gd::_status_bucket``."""
+    if status == "passed":
+        return "passed"
+    if status in ("failed", "error", "timeout", "crashed"):
+        return "failed"
+    if status in ("skipped", "pending"):
+        return "skipped"
+    return ""
+
+
+def gd_suite_script_from_manifest(manifest: dict, suite_name: str) -> str:
+    """Port of ``dock.gd::_suite_script_from_manifest`` (F2)."""
+    for suite in manifest.get("suites", []):
+        if not isinstance(suite, dict):
+            continue
+        script = str(suite.get("path", ""))
+        if not script:
+            continue
+        if not suite_name or str(suite.get("name", "")) == suite_name:
+            return script
+    return ""
+
+
+def gd_suite_scripts_from_artifacts(
+    index: dict,
+    manifests: dict[str, dict] | None = None,
+    preflight: dict | None = None,
+) -> dict[str, str]:
+    """Port of ``dock.gd::_suite_scripts_from_artifacts`` (F2).
+
+    ``manifests`` maps each index ``manifest`` path to its parsed JSON so the
+    port stays pure; ``preflight`` is the optional fallback result.
+    """
+    manifests = manifests or {}
+    preflight = preflight or {}
+    scripts: dict[str, str] = {}
+    for entry in index.get("suites", []):
+        name = str(entry.get("suite", ""))
+        script = str(entry.get("script", ""))
+        if not script:
+            script = gd_suite_script_from_manifest(
+                manifests.get(str(entry.get("manifest", "")), {}), name
+            )
+        if not script:
+            script = gd_suite_script_from_manifest(preflight, name)
+        if script:
+            scripts[name] = script
+    return scripts
+
+
+def gd_build_test_tree_model(
+    index: dict,
+    suite_results: dict,
+    suite_scripts: dict | None = None,
+) -> list[dict]:
+    """Port of ``dock.gd::_build_test_tree_model`` (FR-1, AC-1, F2)."""
+    suite_scripts = suite_scripts or {}
+    model: list[dict] = []
+    for entry in index.get("suites", []):
+        result = suite_results.get(str(entry.get("result", "")), {})
+        if not result:
+            continue
+        counts = {"passed": 0, "failed": 0, "skipped": 0}
+        duration = 0.0
+        tests = []
+        for test in result.get("tests", []):
+            status = str(test.get("status", ""))
+            bucket = gd_status_bucket(status)
+            if bucket in counts:
+                counts[bucket] += 1
+            test_duration = float(test.get("duration_seconds", 0.0))
+            duration += test_duration
+            tests.append(
+                {
+                    "name": str(test.get("name", "?")),
+                    "suite": str(test.get("suite", entry.get("suite", "?"))),
+                    "status": status,
+                    "duration": test_duration,
+                    "message": str(test.get("message", "")),
+                    "first_failure_message": str(
+                        test.get("first_failure_message", "")
+                    ),
+                    "diagnostics": test.get("diagnostics", {}),
+                }
+            )
+        if counts["failed"] > 0:
+            suite_status = "failed"
+        elif counts["passed"] > 0:
+            suite_status = "passed"
+        elif counts["skipped"] > 0:
+            suite_status = "skipped"
+        else:
+            suite_status = "empty"
+        suite_name = str(entry.get("suite", result.get("suite", "?")))
+        script = str(entry.get("script", result.get("path", "")))
+        if not script:
+            script = str(suite_scripts.get(suite_name, ""))
+        model.append(
+            {
+                "name": suite_name,
+                "script": script,
+                "status": suite_status,
+                "passed": counts["passed"],
+                "failed": counts["failed"],
+                "skipped": counts["skipped"],
+                "duration": duration,
+                "tests": tests,
+            }
+        )
+    return model
+
+
+def gd_is_path_char(character: str) -> bool:
+    """Port of the explicit path-character test in dock.gd."""
+    if "a" <= character <= "z" or "A" <= character <= "Z":
+        return True
+    if "0" <= character <= "9":
+        return True
+    return character in ("/", "\\", ":", ".", "-", "_", "~")
+
+
+def gd_is_digit_char(character: str) -> bool:
+    """Port of ``dock.gd::_is_digit_char``."""
+    return "0" <= character <= "9"
+
+
+def gd_extract_location(text: str) -> dict:
+    """Port of ``dock.gd::_extract_location``: find ``<path>.gd:<line>``."""
+    search_from = 0
+    while search_from < len(text):
+        marker = text.find(".gd", search_from)
+        if marker < 0:
+            break
+        colon = marker + 3
+        if colon < len(text) and text[colon] == ":":
+            digit_start = colon + 1
+            cursor = digit_start
+            while cursor < len(text) and gd_is_digit_char(text[cursor]):
+                cursor += 1
+            if cursor > digit_start:
+                line = int(text[digit_start:cursor])
+                start = marker
+                while start > 0 and gd_is_path_char(text[start - 1]):
+                    start -= 1
+                path = text[start : marker + 3]
+                if path:
+                    return {"path": path, "line": line}
+                search_from = cursor
+            else:
+                search_from = marker + 3
+        else:
+            search_from = marker + 3
+    return {"path": "", "line": 0}
+
+
+def gd_location_from_diagnostics(value: object) -> dict:
+    """Port of ``dock.gd::_location_from_diagnostics`` (F10)."""
+    if isinstance(value, dict):
+        path = ""
+        line = 0
+        for key in ("file", "source", "path", "script"):
+            if key in value:
+                path = str(value[key])
+                break
+        for key in ("line", "line_number", "source_line"):
+            if key in value:
+                line = int(value[key])
+                break
+        if path and line > 0:
+            return {"path": path, "line": line}
+        for item in value.values():
+            found = gd_location_from_diagnostics(item)
+            if found:
+                return found
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            found = gd_location_from_diagnostics(item)
+            if found:
+                return found
+    return {}
+
+
+def gd_normalize_script_path(raw: str, project_root: str) -> str:
+    """Port of ``dock.gd::_normalize_script_path`` (Windows/POSIX paths)."""
+    path = raw.strip().replace("\\", "/")
+    if not path:
+        return ""
+    if path.startswith("res://"):
+        return path
+    if path.startswith("user://"):
+        return ""
+    if path.startswith("./"):
+        path = path[2:]
+    if not path.endswith(".gd"):
+        return ""
+    root = project_root.replace("\\", "/").rstrip("/")
+    if path.startswith(root + "/"):
+        path = path[len(root) + 1 :]
+    elif path.startswith("/") or (len(path) >= 3 and path[1] == ":"):
+        # A sibling sharing only the root prefix (F5) is out of project.
+        return ""
+    return "res://" + path.removeprefix("./")
+
+
+def gd_method_line(source: str, method_name: str) -> int:
+    """Port of ``dock.gd::_method_line`` (parameterized names stripped)."""
+    name = method_name.strip()
+    bracket = name.find("[")
+    if bracket > 0:
+        name = name[:bracket]
+    if not name:
+        return 0
+    needle = f"func {name}("
+    for index, line in enumerate(source.split("\n"), start=1):
+        if line.strip().startswith(needle):
+            return index
+    return 0
+
+
+def gd_parse_jump_target(
+    failure: dict,
+    fallback_script: str = "",
+    script_source: str = "",
+    project_root: str = "",
+) -> dict:
+    """Port of ``dock.gd::_parse_jump_target`` (FR-2, AC-2)."""
+    found = gd_location_from_diagnostics(failure.get("diagnostics", {}))
+    if not found:
+        text = (
+            str(failure.get("message", ""))
+            + "\n"
+            + str(failure.get("first_failure_message", ""))
+        )
+        found = gd_extract_location(text)
+    if found:
+        script = gd_normalize_script_path(
+            str(found.get("path", "")), project_root
+        )
+        line = int(found.get("line", 0))
+        if script and line > 0:
+            return {"script": script, "line": line, "source": "diagnostic"}
+    if not fallback_script:
+        return {"script": "", "line": 0, "source": "none"}
+    line = gd_method_line(script_source, str(failure.get("name", "")))
+    if line <= 0:
+        line = 1
+    return {"script": fallback_script, "line": line, "source": "fallback"}
 
 
 # ---------------------------------------------------------------------------
@@ -612,3 +872,623 @@ def test_dock_source_gates_success_header_on_result():
     assert "All tests passed." in render_fn
     assert "failed == 0 and exit_code == 0" in render_fn
     assert "diagnostics.is_empty()" not in render_fn
+
+
+# ---------------------------------------------------------------------------
+# Phase 1 / AC-1, AC-2: Suite > Test tree and click-to-jump
+# ---------------------------------------------------------------------------
+
+_TREE_INDEX = {
+    "status": "failed",
+    "suites": [
+        {
+            "suite": "MathSuite",
+            "script": "res://test/test_math.gd",
+            "result": "res://tree-fixtures/math.json",
+        },
+        {
+            "suite": "StringSuite",
+            "script": "res://test/test_string.gd",
+            "result": "res://tree-fixtures/string.json",
+        },
+    ],
+}
+_TREE_RESULTS = {
+    "res://tree-fixtures/math.json": {
+        "suite": "MathSuite",
+        "path": "res://test/test_math.gd",
+        "tests": [
+            {
+                "suite": "MathSuite",
+                "name": "test_add",
+                "status": "passed",
+                "duration_seconds": 0.1,
+            },
+            {
+                "suite": "MathSuite",
+                "name": "test_divide",
+                "status": "failed",
+                "duration_seconds": 0.25,
+                "message": "res://test/test_math.gd:42 - expected 2 but got 3",
+            },
+            {
+                "suite": "MathSuite",
+                "name": "test_item[beta]",
+                "status": "error",
+                "duration_seconds": 0.05,
+                "message": "assertion failed",
+                "diagnostics": {"file": "res://test/test_math.gd", "line": 17},
+            },
+        ],
+    },
+    "res://tree-fixtures/string.json": {
+        "suite": "StringSuite",
+        "path": "res://test/test_string.gd",
+        "tests": [
+            {
+                "suite": "StringSuite",
+                "name": "test_trim",
+                "status": "skipped",
+                "duration_seconds": 0.0,
+            },
+        ],
+    },
+}
+_MATH_SOURCE = (
+    "extends Node\n\n"
+    "func test_add():\n\tpass\n\n"
+    "func test_divide():\n\tassert(true)\n\n"
+    "func test_item(param):\n\tassert(true)\n"
+)
+
+
+def test_tree_model_populates_rollups_statuses_and_durations():
+    """AC-1: suite rollups, per-test statuses, durations and messages."""
+    model = gd_build_test_tree_model(_TREE_INDEX, _TREE_RESULTS)
+    assert len(model) == 2
+    math, string = model
+    assert math["name"] == "MathSuite"
+    assert math["script"] == "res://test/test_math.gd"
+    assert math["status"] == "failed"
+    assert (math["passed"], math["failed"], math["skipped"]) == (1, 2, 0)
+    assert math["duration"] == pytest.approx(0.4)
+    assert [(t["name"], t["status"]) for t in math["tests"]] == [
+        ("test_add", "passed"),
+        ("test_divide", "failed"),
+        ("test_item[beta]", "error"),
+    ]
+    assert math["tests"][1]["message"] == (
+        "res://test/test_math.gd:42 - expected 2 but got 3"
+    )
+    assert math["tests"][2]["diagnostics"] == {
+        "file": "res://test/test_math.gd",
+        "line": 17,
+    }
+    assert string["status"] == "skipped"
+    assert (string["passed"], string["failed"], string["skipped"]) == (0, 0, 1)
+    assert string["duration"] == 0.0
+
+
+def test_tree_model_skips_missing_results():
+    """A suite whose result JSON is absent yields no stale tree node."""
+    index = {"suites": [{"suite": "X", "result": "res://missing.json"}]}
+    assert gd_build_test_tree_model(index, {}) == []
+
+
+def test_jump_target_resolves_inline_line_and_structured_diagnostics():
+    """AC-2: res:// path + line from messages and structured diagnostics."""
+    assert gd_parse_jump_target(
+        {
+            "name": "test_divide",
+            "message": "res://test/test_math.gd:42 - expected 2 but got 3",
+        }
+    ) == {
+        "script": "res://test/test_math.gd",
+        "line": 42,
+        "source": "diagnostic",
+    }
+    assert gd_parse_jump_target(
+        {
+            "name": "test_item[beta]",
+            "message": "assertion failed",
+            "diagnostics": {"file": "res://test/test_math.gd", "line": 17},
+        }
+    ) == {
+        "script": "res://test/test_math.gd",
+        "line": 17,
+        "source": "diagnostic",
+    }
+    # Nested diagnostics arrays are searched as well.
+    assert gd_location_from_diagnostics(
+        {"frames": [{"source": "res://a.gd", "line_number": 8}]}
+    ) == {"path": "res://a.gd", "line": 8}
+
+
+@pytest.mark.parametrize(
+    "raw, project_root, expected",
+    [
+        ("res://test/test_math.gd", "C:/proj", "res://test/test_math.gd"),
+        ("test/test_math.gd", "C:/proj", "res://test/test_math.gd"),
+        ("./test/test_math.gd", "C:/proj", "res://test/test_math.gd"),
+        ("C:/proj/test/test_math.gd", "C:/proj", "res://test/test_math.gd"),
+        ("C:\\proj\\test\\test_math.gd", "C:/proj", "res://test/test_math.gd"),
+        ("/proj/test/test_math.gd", "/proj", "res://test/test_math.gd"),
+        ("user://cache.gd", "C:/proj", ""),
+        ("C:/elsewhere/test.gd", "C:/proj", ""),
+        # F5: a sibling sharing only the root prefix is out of project.
+        ("C:/proj-other/test.gd", "C:/proj", ""),
+        ("C:\\proj-other\\test.gd", "C:/proj", ""),
+    ],
+)
+def test_jump_path_normalization(raw, project_root, expected):
+    """AC-2 edge: Windows/POSIX absolute paths and relative paths normalize."""
+    assert gd_normalize_script_path(raw, project_root) == expected
+
+
+def test_jump_fallback_strips_parameterized_suffix():
+    """AC-2 edge: test_item[beta] falls back to func test_item line 9."""
+    assert gd_method_line(_MATH_SOURCE, "test_item[beta]") == 9
+    assert gd_method_line(_MATH_SOURCE, "test_missing") == 0
+    assert gd_parse_jump_target(
+        {"name": "test_item[beta]", "message": "no explicit location"},
+        "res://test/test_math.gd",
+        _MATH_SOURCE,
+    ) == {
+        "script": "res://test/test_math.gd",
+        "line": 9,
+        "source": "fallback",
+    }
+    assert (
+        gd_parse_jump_target(
+            {"name": "test_missing"}, "res://test/test_math.gd", _MATH_SOURCE
+        )["line"]
+        == 1
+    )
+    assert gd_parse_jump_target({}) == {
+        "script": "",
+        "line": 0,
+        "source": "none",
+    }
+
+
+def test_extract_location_handles_text_without_digits():
+    """A '.gd:' without a line number cannot stall the scanner."""
+    assert gd_extract_location("see foo.gd: later") == {"path": "", "line": 0}
+    assert gd_extract_location("no path here") == {"path": "", "line": 0}
+
+
+_REAL_INDEX = {
+    "suites": [
+        {
+            "suite": "MathSuite",
+            "manifest": "res://real-fixtures/suite.manifest.json",
+            "result": "res://real-fixtures/suite.result.json",
+            "events": "res://real-fixtures/events.jsonl",
+            "log": "res://real-fixtures/run.log",
+        },
+    ],
+}
+_REAL_MANIFEST = {
+    "suites": [{"name": "MathSuite", "path": "res://test/test_math.gd"}],
+}
+_REAL_RESULT = {
+    "suite": "MathSuite",
+    "tests": [
+        {
+            "suite": "MathSuite",
+            "name": "test_divide",
+            "status": "failed",
+            "duration_seconds": 0.25,
+            "message": "res://test/test_math.gd:42 - expected 2 but got 3",
+        },
+        {
+            "suite": "MathSuite",
+            "name": "test_item[beta]",
+            "status": "error",
+            "duration_seconds": 0.05,
+            "message": "assertion failed",
+        },
+    ],
+}
+
+
+def test_tree_derives_suite_script_from_real_manifest():
+    """F2: real index entries carry no script; the manifest is authoritative."""
+    assert "script" not in _REAL_INDEX["suites"][0]
+    assert "path" not in _REAL_RESULT
+    scripts = gd_suite_scripts_from_artifacts(
+        _REAL_INDEX,
+        {"res://real-fixtures/suite.manifest.json": _REAL_MANIFEST},
+    )
+    assert scripts == {"MathSuite": "res://test/test_math.gd"}
+    model = gd_build_test_tree_model(
+        _REAL_INDEX,
+        {"res://real-fixtures/suite.result.json": _REAL_RESULT},
+        scripts,
+    )
+    assert len(model) == 1
+    assert model[0]["name"] == "MathSuite"
+    assert model[0]["script"] == "res://test/test_math.gd"
+    assert (model[0]["passed"], model[0]["failed"]) == (0, 2)
+    assert gd_parse_jump_target(model[0]["tests"][0]) == {
+        "script": "res://test/test_math.gd",
+        "line": 42,
+        "source": "diagnostic",
+    }
+    assert gd_parse_jump_target(
+        model[0]["tests"][1], model[0]["script"], _MATH_SOURCE
+    ) == {
+        "script": "res://test/test_math.gd",
+        "line": 9,
+        "source": "fallback",
+    }
+
+
+def test_tree_falls_back_to_preflight_result_for_script():
+    """F2: preflight.result.json supplies the script when no manifest exists."""
+    index = {
+        "suites": [
+            {
+                "suite": "MathSuite",
+                "manifest": "",
+                "result": "res://real-fixtures/suite.result.json",
+            },
+        ],
+        "preflight": {"result": "res://real-fixtures/preflight.result.json"},
+    }
+    scripts = gd_suite_scripts_from_artifacts(index, {}, _REAL_MANIFEST)
+    assert scripts == {"MathSuite": "res://test/test_math.gd"}
+
+
+def test_globalized_cli_path_is_a_real_scannable_file(tmp_path):
+    """F1: globalized res:// arguments point at a file discovery can scan."""
+    script = tmp_path / "test_math.gd"
+    script.write_text("extends GdToolsTest\n", encoding="utf-8")
+    generated = gd_globalize_cli_path("res://test_math.gd", str(tmp_path))
+    assert generated == str(script)
+    assert discover_gd_files(generated) == [generated]
+    assert gd_build_test_file_arguments(
+        "res://test_math.gd", "extends GdToolsTest\n", str(tmp_path)
+    ) == ["test", generated]
+
+
+def test_dock_source_renders_tree_and_wires_click_to_jump():
+    """FR-1/FR-2: interactive Tree, status styling, jump handler wiring."""
+    source = DOCK.read_text(encoding="utf-8")
+    for token in (
+        "func _build_test_tree_model(",
+        "func _parse_jump_target(",
+        "func _normalize_script_path(",
+        "func _extract_location(",
+        "func _method_line(",
+        "func _populate_tree_from_index(",
+        "func _populate_tree(",
+        "func _tree_suite_display(",
+        "func _suite_scripts_from_artifacts(",
+        "func _on_tree_item_activated(",
+        "item_activated.connect(_on_tree_item_activated)",
+        "EditorInterface.edit_script(",
+        "TREE_STATUS_COLORS",
+        "set_metadata(0,",
+    ):
+        assert token in source
+    jump_fn = source.split("func _resolve_and_jump(")[1].split("\n\nfunc ")[0]
+    assert "perform_navigation" in jump_fn
+    assert "not perform_navigation" in jump_fn  # headless-safe resolution
+
+
+def test_dock_source_clears_tree_on_launch_failure_and_empty_results():
+    """Stale/failed clearing: no prior run's tree survives a bad launch."""
+    source = DOCK.read_text(encoding="utf-8")
+    assert "func _clear_tree()" in source
+    for function_name in (
+        "func _snapshot_launch()",
+        "func _render_failure(",
+        "func _render_results(",
+    ):
+        body = source.split(function_name)[1].split("\n\nfunc ")[0]
+        assert "_clear_tree()" in body
+    finished = source.split("func _on_run_finished(")[1].split("\n\nfunc ")[0]
+    # F7: parsed results are loaded once and shared by summary and tree.
+    assert "_load_suite_results(index)" in finished
+    assert "_suite_scripts_from_artifacts(index)" in finished
+    assert (
+        "_populate_tree_from_index(index, suite_results, suite_scripts)"
+        in finished
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 / FR-3, FR-4, FR-5: dock actions and non-test completion
+# ---------------------------------------------------------------------------
+
+
+def gd_is_test_script(script_path: str, script_source: str) -> bool:
+    """Port of ``dock.gd::_is_test_script``."""
+    if not script_path:
+        return False
+    if "extends GdToolsTest" in script_source:
+        return True
+    return script_path.rsplit("/", 1)[-1].startswith("test_")
+
+
+def gd_globalize_cli_path(path: str, project_root: str = "") -> str:
+    """Port of ``dock.gd::_globalize_cli_path`` (F1).
+
+    ``project_root`` stands in for ``ProjectSettings.globalize_path("res://")``
+    so the port stays pure. A non-``res://`` path is passed through unchanged.
+    """
+    if not path or not path.startswith("res://") or not project_root:
+        return path
+    return str(Path(project_root) / path[len("res://") :])
+
+
+def gd_build_test_file_arguments(
+    script_path: str,
+    script_source: str,
+    project_root: str = "",
+) -> list[str]:
+    """Port of ``dock.gd::_build_test_file_arguments`` (Run File, F1)."""
+    if not gd_is_test_script(script_path, script_source):
+        return []
+    return ["test", gd_globalize_cli_path(script_path, project_root)]
+
+
+def gd_build_selected_arguments(
+    data: dict, project_root: str = ""
+) -> list[str]:
+    """Port of ``dock.gd::_build_selected_arguments`` (Run Selected, F1)."""
+    kind = str(data.get("kind", ""))
+    name = str(data.get("name", ""))
+    script_path = str(data.get("script", ""))
+    if kind == "suite" and name:
+        return ["test", "--suite", name]
+    if kind == "test" and name:
+        return ["test", "--test", name]
+    if script_path:
+        return ["test", gd_globalize_cli_path(script_path, project_root)]
+    return []
+
+
+def gd_build_lint_arguments(path: str, project_root: str = "") -> list[str]:
+    """Port of ``dock.gd::_build_lint_arguments`` (F1)."""
+    return ["lint"] + (
+        [gd_globalize_cli_path(path, project_root)] if path else []
+    )
+
+
+def gd_build_format_arguments(path: str, project_root: str = "") -> list[str]:
+    """Port of ``dock.gd::_build_format_arguments`` (non-destructive, F1)."""
+    return ["format", "--check"] + (
+        [gd_globalize_cli_path(path, project_root)] if path else []
+    )
+
+
+def gd_non_test_status_text(mode: str, exit_code: int) -> str:
+    """Port of ``dock.gd::_non_test_status_text``."""
+    if exit_code == 0:
+        return f"gd-tools {mode} completed successfully"
+    return f"gd-tools {mode} exited with code {exit_code}"
+
+
+def gd_non_test_result_text(mode: str, exit_code: int) -> str:
+    """Port of ``dock.gd::_non_test_result_text``."""
+    if exit_code == 0:
+        return f"gd-tools {mode} found no issues."
+    return f"gd-tools {mode} reported issues (exit {exit_code}). See log."
+
+
+def _rooted(root: str, path: str) -> str:
+    """OS-native filesystem path for a ``res://`` script under ``root``."""
+    return str(Path(root) / path.removeprefix("res://"))
+
+
+@pytest.mark.parametrize(
+    ("path", "source", "expected"),
+    [
+        (
+            "res://test/test_math.gd",
+            "extends GdToolsTest\n",
+            ["test", _rooted("C:/proj", "res://test/test_math.gd")],
+        ),
+        (
+            "res://test/test_math.gd",
+            "extends Node\n",
+            ["test", _rooted("C:/proj", "res://test/test_math.gd")],
+        ),
+        ("res://subject.gd", "extends Node\n", []),
+        ("", "extends GdToolsTest\n", []),
+    ],
+)
+def test_gd_run_file_arguments_are_path_scoped_and_guarded(
+    path, source, expected
+):
+    """FR-3/F1: Run File scopes to a real path and rejects non-test scripts."""
+    assert gd_build_test_file_arguments(path, source, "C:/proj") == expected
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (
+            {"kind": "suite", "name": "MathSuite", "script": "res://t.gd"},
+            ["test", "--suite", "MathSuite"],
+        ),
+        (
+            {"kind": "test", "name": "test_divide", "script": "res://t.gd"},
+            ["test", "--test", "test_divide"],
+        ),
+        (
+            {"kind": "test", "script": "res://t.gd"},
+            ["test", _rooted("C:/proj", "res://t.gd")],
+        ),
+        ({}, []),
+    ],
+)
+def test_gd_selected_arguments_use_suite_test_or_path(data, expected):
+    """FR-3/F1: selectors are path-independent; the path fallback is real."""
+    assert gd_build_selected_arguments(data, "C:/proj") == expected
+
+
+def test_gd_lint_and_format_arguments_are_non_destructive():
+    """FR-4/FR-5/F1: lint is path-scoped; format defaults to --check."""
+    generated = _rooted("C:/proj", "res://test/test_math.gd")
+    assert gd_build_lint_arguments("res://test/test_math.gd", "C:/proj") == [
+        "lint",
+        generated,
+    ]
+    assert gd_build_lint_arguments("") == ["lint"]
+    assert gd_build_format_arguments("res://test/test_math.gd", "C:/proj") == [
+        "format",
+        "--check",
+        generated,
+    ]
+    assert gd_build_format_arguments("") == ["format", "--check"]
+
+
+def test_gd_non_test_completion_text():
+    """AC-4: non-test completion text never mentions test artifacts."""
+    assert gd_non_test_status_text("lint", 0) == (
+        "gd-tools lint completed successfully"
+    )
+    assert gd_non_test_status_text("format", 1) == (
+        "gd-tools format exited with code 1"
+    )
+    assert (
+        gd_non_test_result_text("lint", 0) == "gd-tools lint found no issues."
+    )
+    assert "reported issues" in gd_non_test_result_text("format", 1)
+    for message in (
+        gd_non_test_status_text("lint", 0),
+        gd_non_test_result_text("format", 1),
+    ):
+        assert "artifact" not in message.lower()
+
+
+def test_dock_source_adds_actions_with_mode_aware_completion():
+    """FR-3/FR-4/FR-5: four new actions, shared lock, non-test finish."""
+    source = DOCK.read_text(encoding="utf-8")
+    for token in (
+        'const RUN_MODE_TEST := "test"',
+        'const RUN_MODE_LINT := "lint"',
+        'const RUN_MODE_FORMAT := "format"',
+        "var _run_mode: String = RUN_MODE_TEST",
+        "func _start_cli(",
+        "mode: String = RUN_MODE_TEST",
+        "func _is_test_script(",
+        "func _build_test_file_arguments(",
+        "func _selected_tree_data(",
+        "func _build_selected_arguments(",
+        "func _build_lint_arguments(",
+        "func _build_format_arguments(",
+        "func _render_non_test_finished(",
+        "func _non_test_status_text(",
+        "func _non_test_result_text(",
+        "func _report_no_action(",
+        "func _on_run_file_pressed(",
+        "func _on_run_selected_pressed(",
+        "func _on_lint_pressed(",
+        "func _on_format_pressed(",
+        "_run_file_button.pressed.connect(_on_run_file_pressed)",
+        "_run_selected_button.pressed.connect(_on_run_selected_pressed)",
+        "_lint_button.pressed.connect(_on_lint_pressed)",
+        "_format_button.pressed.connect(_on_format_pressed)",
+        '_run_file_button.text = "Run File"',
+        '_run_selected_button.text = "Run Selected"',
+        '_lint_button.text = "Lint"',
+        '_format_button.text = "Format"',
+    ):
+        assert token in source
+
+    disabled = source.split("func _set_buttons_disabled(")[1].split(
+        "\n\nfunc "
+    )[0]
+    for button in (
+        "_run_button",
+        "_coverage_button",
+        "_run_file_button",
+        "_run_selected_button",
+        "_lint_button",
+        "_format_button",
+    ):
+        assert f"{button}.disabled = disabled" in disabled
+    assert "_stop_button" not in disabled
+
+    finished = source.split("func _on_run_finished(")[1].split("\n\nfunc ")[0]
+    assert "if _run_mode != RUN_MODE_TEST:" in finished
+    assert "_render_non_test_finished(exit_code)" in finished
+    assert "return" in finished
+    # F8: cancelled non-test runs and exit 127 both reset the run mode.
+    assert "if _run_cancelled:" in finished
+    assert "_render_non_test_cancelled()" in finished
+    assert "if exit_code == EXIT_NOT_FOUND:" in finished
+    assert finished.count("_run_mode = RUN_MODE_TEST") >= 2
+    cancelled = source.split("func _render_non_test_cancelled(")[1].split(
+        "\n\nfunc "
+    )[0]
+    assert '"Run stopped by user"' in cancelled
+    assert "Run stopped by user." in cancelled
+    non_test = source.split("func _render_non_test_finished(")[1].split(
+        "\n\nfunc "
+    )[0]
+    for forbidden in (
+        "_artifacts_are_fresh",
+        "_load_json",
+        "_populate_tree",
+        "No test artifacts found",
+        "coverage_updated",
+    ):
+        assert forbidden not in non_test
+    format_args = source.split("func _build_format_arguments(")[1].split(
+        "\n\nfunc "
+    )[0]
+    assert '"--check"' in format_args
+    assert '"--diff"' not in format_args
+
+
+# ---------------------------------------------------------------------------
+# Phase 3 / FR-5, NFR-2: dock layout, tooltips and defensive plugin teardown
+# ---------------------------------------------------------------------------
+
+
+def test_dock_source_wraps_actions_and_documents_tooltips():
+    """Seven actions wrap into two columns and each carries a tooltip."""
+    source = DOCK.read_text(encoding="utf-8")
+    ui = source.split("func _build_ui() -> void:")[1].split("\n\nfunc ")[0]
+    # A two-column grid keeps every button inside the narrow dock, and the
+    # layout stays headless-buildable (no EditorInterface in this path).
+    assert "GridContainer.new()" in ui
+    assert "buttons.columns = 2" in ui
+    assert "_tree.hide_root = true" in ui  # F6: no synthetic root row
+    assert "HBoxContainer.new()" not in ui
+    assert "EditorInterface" not in ui
+    for name in (
+        "_run_button",
+        "_coverage_button",
+        "_run_file_button",
+        "_run_selected_button",
+        "_lint_button",
+        "_format_button",
+        "_stop_button",
+    ):
+        assert f"{name}.tooltip_text" in ui
+    # Format advertises its non-destructive --check behaviour explicitly.
+    format_ui = ui.split("_format_button.tooltip_text")[1].split(
+        "_format_button.pressed"
+    )[0]
+    assert "--check" in format_ui
+    assert "--diff" not in format_ui
+
+
+def test_plugin_exit_teardown_is_null_safe():
+    """The coverage signal disconnect guards both ends of the link."""
+    plugin = PLUGIN.read_text(encoding="utf-8")
+    exit_fn = plugin.split("func _exit_tree() -> void:")[1].split("\n\nfunc ")[
+        0
+    ]
+    assert "if _dock and _overlay" in exit_fn
+    assert "_dock.coverage_updated.is_connected(" in exit_fn
+    assert "_dock.coverage_updated.disconnect(" in exit_fn
+    # Cleanup still terminates the child and frees both nodes (AC-3).
+    assert "terminate_running_process" in exit_fn
+    assert "queue_free" in exit_fn

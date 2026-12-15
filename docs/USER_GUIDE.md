@@ -2764,8 +2764,12 @@ The **gd-tools** dock appears in the editor's right-hand panel.
 
 ### 7.2 The Dock Panel
 
-The dock has three controls — **Run Tests**, **Run Coverage**, and
-**Stop** — plus a live output section and a results area.
+The dock has seven actions arranged in a two-column grid — **Run
+Tests**, **Run Coverage**, **Run File**, **Run Selected**, **Lint**,
+**Format**, and **Stop** — each with a tooltip explaining what it does,
+plus an interactive test tree, a live output section, and a results
+area. The grid keeps all actions reachable in the narrow right-hand
+dock; hovering a button shows its exact CLI behaviour.
 
 Commands are launched as a background process with
 `OS.execute_with_pipe()` using an **argument array** (never a shell
@@ -2777,7 +2781,7 @@ BBCode-escaped, so literal brackets in test names, types, and paths
 display as written.
 
 - **Run Tests** — launches `gd-tools test`. While a run is in flight
-  the two Run buttons are disabled and **Stop** is enabled; clicking
+  all six launch buttons are disabled and **Stop** is enabled; clicking
   again has no effect until the run finishes. When it completes, the
   results area shows pass/fail/skip counts, total duration, every
   failed test with its assertion message, and the artifact directory
@@ -2789,6 +2793,27 @@ display as written.
   include the same test summary plus a coverage line
   (`lines X%, branches Y%`), and the script-editor heatmap refreshes
   automatically when the run finishes.
+- **Run File** — runs only the script currently open in the Script
+  Editor (by its path). With no test script open it reports the
+  situation gracefully instead of starting a run.
+- **Run Selected** — runs the suite or single test selected in the test
+  tree, using `--suite`/`--test` selectors so the choice does not depend
+  on the current working directory. With no selection it shows a short
+  guidance message asking you to pick a suite or test first; no run is
+  started.
+
+The test tree groups results by suite and shows each suite's aggregate
+pass/fail/skip counts inline. Double-click a suite or test (or select it
+and press Enter) to jump the Script Editor to its source location: an
+explicit `path:line` in the failure message or diagnostics is preferred,
+otherwise the dock falls back to the `func <method>` line of the suite
+script. A **Lint** or **Format** run leaves this tree intact so your
+current navigation is preserved.
+- **Lint** — runs `gd-tools lint` on the current script, or on the whole
+  project when no script is open.
+- **Format** — runs `gd-tools format --check`: it reports what would
+  change without rewriting any files. This is deliberately
+  non-destructive; use the terminal command to apply formatting.
 - **Stop** — cancels the in-flight run: it flags the CLI as cancelled
   and terminates the child process. The same cleanup runs when the
   plugin unloads, so no orphaned process survives closing the editor
