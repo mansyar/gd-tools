@@ -14,14 +14,14 @@
 - **Covers:** FR-1, FR-2, FR-5, NFR-1, NFR-2
 - **Touches:** `src/gd_tools/cli.py`, `src/gd_tools/output.py`, `src/gd_tools/update_check.py`, `src/gd_tools/addon_check.py`, `src/gd_tools/errors.py`, `src/gd_tools/json_envelope.py`, `tests/unit/**`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/ -k "cli or output or json or update_check" --no-cov`
-- **Status:** pending
-- **Result:** none
-- **Checkpoint:** none
-- **Evidence:** none
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 3a025e30
+- **Evidence:** conductor/tracks/20261215-universal-json-envelope-agent-output/verification/phase-1.md
 
-- [ ] **P1.T1: Create the JSON envelope model (`schema_version`, `command`, `ok`, `exit_code`, `data`, `warnings`, `errors`) and root `--json` flag in `cli.py`** — covers: FR-1, FR-5
-- [ ] **P1.T2: Enforce stdout/stderr hygiene when `--json` is enabled across `output.py`, `cli.py`, `update_check.py`, `addon_check.py`, and runners** — covers: FR-2, NFR-2
-- [ ] **P1.T3: Add unit tests validating JSON envelope structure, error envelopes, `--help` pass-through, and zero stdout pollution** — covers: AC-1, AC-2
+- [x] **P1.T1: Create the JSON envelope model (`schema_version`, `command`, `ok`, `exit_code`, `data`, `warnings`, `errors`) and root `--json` flag in `cli.py`** - covers: FR-1, FR-5
+- [x] **P1.T2: Enforce stdout/stderr hygiene when `--json` is enabled across `output.py`, `cli.py`, `update_check.py`, `addon_check.py`, and runners** - covers: FR-2, NFR-2
+- [x] **P1.T3: Add unit tests validating JSON envelope structure, error envelopes, `--help` pass-through, and zero stdout pollution** - covers: AC-1, AC-2
 
 ## Phase 2: Subcommand `--json` Payloads Across the CLI Surface
 
