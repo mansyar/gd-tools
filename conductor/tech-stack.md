@@ -52,6 +52,8 @@
 | **Editor Plugin** (`addons/gd-tools-editor/`) | Godot editor plugin: test/coverage dock panel (non-blocking CLI output capture via `OS.execute_with_pipe()`, Stop/cancel, stale-artifact guard, rich diagnostics, multi-source CLI resolution, missing-CLI fallback) and a `CodeEdit` coverage heatmap overlay (v10-parity statuses, stale dimming). Ships as package data. Files: `plugin.gd`, `dock.gd`, `coverage_overlay.gd`, `plugin.cfg` — deployed by `gd-tools init` and verified by `gd-tools doctor`. |
 
 > **Note (2026-12-14):** The editor plugin now reads live stdout/stderr through Godot's `OS.execute_with_pipe()` in `_process()` instead of detached `OS.create_process()` calls, and resolves the `gd-tools` CLI through `EditorSettings` → project venv → `PATH`. No new Python runtime dependency or `[editor]` config key was introduced; `plugin.cfg` declares `0.10.0`.
+>
+> **Note (2026-12-15):** The editor plugin dock now renders an interactive Suite → Test tree from run artifacts with per-test status/duration, clears on stale/failed/empty runs, and supports click-to-jump from failures to the GDScript source path and line through `EditorInterface.edit_script()` (including `func <method>` and parameterized-name fallbacks). It adds Run File / Run Selected (`--suite` / `--test`) and Lint / Format actions through the existing pipe runner, with mode-aware completion so non-test actions never report missing test artifacts. Actions share a seven-button grid layout with tooltips and disabled-while-running states (Stop stays enabled), and `plugin.gd` disconnects coverage signals null-safely on exit. No new Python runtime dependency or `[editor]` config key was introduced; `plugin.cfg` remains `0.10.0`.
 
 ---
 
