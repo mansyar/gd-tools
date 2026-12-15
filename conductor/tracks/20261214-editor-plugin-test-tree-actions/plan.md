@@ -46,10 +46,10 @@
 - **Covers:** FR-5, NFR-2, NFR-3, AC-5
 - **Touches:** `src/gd_tools/addons/gd-tools-editor/**`, `tests/e2e/test_editor_plugin.py`, `tests/unit/test_editor_plugin_*.py`, `docs/**`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest`
-- **Status:** pending
-- **Result:** none
-- **Checkpoint:** none
-- **Evidence:** none
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** cf051b50
+- **Evidence:** conductor/tracks/20261214-editor-plugin-test-tree-actions/verification/phase-3.md
 
-- [ ] **P3.T1: Polish dock layout, button states, tooltips, and `plugin.gd` integration cleanly across Godot 4.5–4.7** — covers: FR-5, NFR-2
-- [ ] **P3.T2: Run full static checks and complete `CI=true pytest` verification suite** — covers: NFR-3, AC-5
+- [x] **P3.T1: Polish dock layout, button states, tooltips, and `plugin.gd` integration cleanly across Godot 4.5–4.7** — covers: FR-5, NFR-2
+- [x] **P3.T2: Run full static checks and complete `CI=true pytest` verification suite** — covers: NFR-3, AC-5

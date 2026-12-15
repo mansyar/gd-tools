@@ -107,3 +107,12 @@
   is deliberately excluded from the busy-lock so a run can be cancelled.
 - All verification, lint and test commands ran synchronously in the
   foreground and completed; no backgrounded work remains.
+
+## Primary verification
+
+- **Date:** 2026-12-15
+- **Checkpoint:** `cf051b50`
+- **Targeted verification:** `ruff check src/ tests/` exit 0; `black --check src/ tests/` exit 0; `CI=true pytest tests/unit/test_editor_plugin_capture_polish.py tests/unit/test_editor_plugin_coverage_parity.py tests/e2e/test_editor_plugin.py -q --no-cov` exit 0 — 79 passed in 1.97s (PowerShell `$env:CI='true'` adaptation).
+- **Configured `verify_phase`:** `CI=true pytest` (full suite with coverage) exit 0 — 2388 passed, 10 skipped in 1594.29s; total coverage 95.53% (required 80%).
+- **Independence checks:** `phase_guard` reported `ok: true`, clean working tree, no state or secret violations, no changes outside Touches, evidence present; commits reported `fe94984`, `7ca6856`, `can_squash: true`.
+- **Result:** PASS.
