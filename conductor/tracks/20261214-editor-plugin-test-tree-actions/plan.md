@@ -53,3 +53,19 @@
 
 - [x] **P3.T1: Polish dock layout, button states, tooltips, and `plugin.gd` integration cleanly across Godot 4.5–4.7** — covers: FR-5, NFR-2
 - [x] **P3.T2: Run full static checks and complete `CI=true pytest` verification suite** — covers: NFR-3, AC-5
+
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings F1, F2, F3, F4, F5, F6, F7, F8, F9, F10.
+- **Depends on:** Phase 3
+- **Covers:** F1, F2, F3, F4, F5, F6, F7, F8, F9, F10
+- **Touches:** src/gd_tools/addons/gd-tools-editor/dock.gd, 	ests/e2e/test_editor_plugin.py, 	ests/unit/test_editor_plugin_capture_polish.py, docs/USER_GUIDE.md
+- **Verification:** 
+uff check src/ tests/ && black --check src/ tests/ && CI=true pytest
+- **Status:** pending
+
+- [ ] **R1.T1: Fix CLI path globalization for Run File, Lint, Format, and Run Selected fallback (F1)** — covers: F1
+- [ ] **R1.T2: Read real suite manifest script paths when building the test tree and fix path-prefix normalization (F2, F5)** — covers: F2, F5
+- [ ] **R1.T3: Preserve the test tree during Lint/Format, render suite rollup counts, hide the Tree root, and avoid duplicate result parsing (F3, F4, F6, F7)** — covers: F3, F4, F6, F7
+- [ ] **R1.T4: Fix run-mode reset/cancel handling, update USER_GUIDE click-to-jump/Run Selected docs, and refresh unit test helper typing/docstring (F8, F9, F10)** — covers: F8, F9, F10
+- [ ] **R1.T5: Add or update E2E and unit tests for every review fix and run the configured verification** — covers: F1, F2, F3, F4, F5, F6, F7, F8, F9, F10
