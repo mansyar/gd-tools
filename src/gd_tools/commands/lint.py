@@ -3,12 +3,25 @@
 import click
 
 from ..config import ConfigError, load_config
+from ..json_envelope import set_data_payload
 from ..lint_runner import (
     format_lint_github_actions,
     format_lint_json,
     format_lint_text,
     run_lint,
 )
+
+
+def _issue_data(issue) -> dict:
+    """Return a JSON-safe mapping for a lint issue."""
+    return {
+        "file": issue.file,
+        "line": issue.line,
+        "column": issue.column,
+        "rule": issue.rule,
+        "message": issue.message,
+        "severity": issue.severity,
+    }
 
 
 @click.command()
@@ -70,6 +83,15 @@ def lint(paths, report_format, fix, lint_config, jobs, no_cache):
         kwargs["use_cache"] = False
 
     result = run_lint(config, list(paths), report_format, **kwargs)
+    set_data_payload(
+        {
+            "files_checked": result.files_checked,
+            "error_count": len(result.errors),
+            "warning_count": len(result.warnings),
+            "errors": [_issue_data(issue) for issue in result.errors],
+            "warnings": [_issue_data(issue) for issue in result.warnings],
+        }
+    )
 
     if report_format == "json":
         click.echo(format_lint_json(result))

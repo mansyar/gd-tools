@@ -80,7 +80,12 @@ class TestSuccessEnvelope:
         assert envelope["command"] == "doctor"
         assert envelope["ok"] is True
         assert envelope["exit_code"] == 0
-        assert envelope["data"] == {}
+        assert envelope["data"] == {
+            "all_passed": True,
+            "checks": [],
+            "passed": 0,
+            "total": 0,
+        }
         assert envelope["warnings"] == []
         assert envelope["errors"] == []
         assert "\x1b[" not in result.stdout

@@ -1,5 +1,6 @@
 """The ``config`` command group (show, validate, schema)."""
 
+import json
 import sys
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from ..config import (
     load_config,
     validate_paths,
 )
+from ..json_envelope import set_data_payload
 from ..schema import generate_schema_text
 
 if sys.version_info >= (3, 11):
@@ -62,9 +64,24 @@ def config_show(format, as_json):
         resolved_config = load_config()
     except ConfigError as e:
         click.echo(f"Error: {e}", err=True)
+        set_data_payload(
+            {
+                "format": (
+                    "json" if as_json else ("toml" if format else "table")
+                ),
+                "config": None,
+                "error": str(e),
+            }
+        )
         ctx = click.get_current_context()
         ctx.exit(2)
 
+    set_data_payload(
+        {
+            "format": "json" if as_json else ("toml" if format else "table"),
+            "config": resolved_config.model_dump(mode="json"),
+        }
+    )
     if as_json:
         click.echo(format_config_json(resolved_config))
     elif format == "toml":
@@ -115,10 +132,28 @@ def validate():
         project_root = find_project_root()
     except ConfigError as e:
         click.echo(f"Error: {e}", err=True)
+        set_data_payload(
+            {
+                "config_file": None,
+                "valid": False,
+                "schema_errors": [str(e)],
+                "path_warnings": [],
+                "using_defaults": False,
+            }
+        )
         ctx = click.get_current_context()
         ctx.exit(2)
 
     config_file = project_root / "gd-tools.toml"
+    set_data_payload(
+        {
+            "config_file": str(config_file),
+            "valid": True,
+            "schema_errors": [],
+            "path_warnings": [],
+            "using_defaults": False,
+        }
+    )
 
     schema_errors: list[str] = []
     path_warnings: list[str] = []
@@ -133,6 +168,15 @@ def validate():
                 click.echo(f"  ! {w}")
         click.echo("No gd-tools.toml found. Using default configuration.")
         click.echo("✓ Configuration is valid (using defaults).")
+        set_data_payload(
+            {
+                "config_file": str(config_file),
+                "valid": True,
+                "schema_errors": [],
+                "path_warnings": list(path_warnings),
+                "using_defaults": True,
+            }
+        )
         ctx = click.get_current_context()
         ctx.exit(0)
 
@@ -142,6 +186,15 @@ def validate():
             raw_toml = tomllib.load(f)
     except tomllib.TOMLDecodeError as exc:
         click.echo(f"Schema Error: Invalid TOML syntax: {exc}", err=True)
+        set_data_payload(
+            {
+                "config_file": str(config_file),
+                "valid": False,
+                "schema_errors": [f"Invalid TOML syntax: {exc}"],
+                "path_warnings": [],
+                "using_defaults": False,
+            }
+        )
         ctx = click.get_current_context()
         ctx.exit(1)
 
@@ -153,6 +206,17 @@ def validate():
             "removed in v0.6.0. The native runtime is the default. Run "
             "`gd-tools migrate` or see docs/gut-migration.md.",
             err=True,
+        )
+        set_data_payload(
+            {
+                "config_file": str(config_file),
+                "valid": False,
+                "schema_errors": [
+                    'test.runtime = "gut": GUT runtime support was removed'
+                ],
+                "path_warnings": [],
+                "using_defaults": False,
+            }
         )
         ctx = click.get_current_context()
         ctx.exit(2)
@@ -208,6 +272,15 @@ def validate():
         if path_warnings:
             click.echo(f"  ({len(path_warnings)} path warning(s))")
 
+    set_data_payload(
+        {
+            "config_file": str(config_file),
+            "valid": not has_errors,
+            "schema_errors": list(schema_errors),
+            "path_warnings": list(path_warnings),
+            "using_defaults": False,
+        }
+    )
     ctx = click.get_current_context()
     ctx.exit(1 if has_errors else 0)
 
@@ -242,14 +315,21 @@ def config_schema(output: Path | None) -> None:
     TOML association to get autocomplete and inline validation.
     """
     ctx = click.get_current_context()
+    schema_text = generate_schema_text()
+    set_data_payload(
+        {
+            "output": str(output) if output is not None else None,
+            "schema": json.loads(schema_text),
+        }
+    )
     if output is not None:
         try:
             output.parent.mkdir(parents=True, exist_ok=True)
-            output.write_text(generate_schema_text(), encoding="utf-8")
+            output.write_text(schema_text, encoding="utf-8")
         except OSError as e:
             click.echo(f"Error: cannot write schema file: {e}", err=True)
             ctx.exit(2)
         click.echo(f"Schema written to {output}")
     else:
-        click.echo(generate_schema_text())
+        click.echo(schema_text)
     ctx.exit(0)

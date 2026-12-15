@@ -4,6 +4,7 @@ import click
 
 from ..errors import GdToolsError
 from ..init import run_init
+from ..json_envelope import set_data_payload
 
 
 @click.command()
@@ -21,5 +22,8 @@ def init(non_interactive):
         ctx = click.get_current_context()
         ctx.exit(e.exit_code)
 
+    set_data_payload(
+        {"initialized": True, "non_interactive": bool(non_interactive)}
+    )
     ctx = click.get_current_context()
     ctx.exit(0)

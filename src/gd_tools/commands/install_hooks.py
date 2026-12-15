@@ -8,6 +8,7 @@ import click
 from .. import output
 from ..config import ConfigError, find_project_root
 from ..errors import GdToolsError
+from ..json_envelope import set_data_payload
 from ..pre_commit import (
     STATUS_ADDED,
     STATUS_NOTHING_TO_DO,
@@ -113,6 +114,18 @@ def install_hooks(install_all, hooks, non_interactive):
         output.print_error(str(e))
         ctx = click.get_current_context()
         ctx.exit(e.exit_code)
+    set_data_payload(
+        {
+            "status": result.status,
+            "hooks": [
+                {"id": hook.id, "name": hook.name, "status": hook.status}
+                for hook in result.hooks
+            ],
+            "deselected_present": list(result.deselected_present),
+            "hooks_file": str(result.hooks_file),
+            "config_file": str(result.config_file),
+        }
+    )
     _render_install_hooks(result)
     ctx = click.get_current_context()
     ctx.exit(0 if result.status != STATUS_NOTHING_TO_DO else 1)

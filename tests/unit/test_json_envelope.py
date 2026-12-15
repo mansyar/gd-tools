@@ -14,6 +14,7 @@ from gd_tools.json_envelope import (
     SCHEMA_VERSION,
     build_envelope,
     capture_warning,
+    drain_data_payload,
     drain_warnings,
     emit_envelope,
     error_entry,
@@ -21,6 +22,7 @@ from gd_tools.json_envelope import (
     exit_code_from_exception,
     is_json_mode,
     reset_json_mode,
+    set_data_payload,
     set_json_mode,
 )
 
@@ -64,6 +66,28 @@ class TestJsonModeState:
         drained = drain_warnings()
         drained.append("mutated")
         assert drain_warnings() == []
+
+
+class TestDataPayloadState:
+    """Phase 2: commands hand structured data to the group-level envelope."""
+
+    def test_reset_clears_data_payload(self) -> None:
+        set_json_mode(True)
+        set_data_payload({"total": 3})
+        reset_json_mode()
+        assert drain_data_payload() == {}
+
+    def test_drain_returns_and_clears_payload(self) -> None:
+        set_json_mode(True)
+        set_data_payload({"total": 3})
+        assert drain_data_payload() == {"total": 3}
+        assert drain_data_payload() == {}
+
+    def test_payload_recorded_outside_json_mode(self) -> None:
+        # Commands always call set_data_payload; only the group reads it.
+        reset_json_mode()
+        set_data_payload({"ok": True})
+        assert drain_data_payload() == {"ok": True}
 
 
 class TestEnvelopeShape:

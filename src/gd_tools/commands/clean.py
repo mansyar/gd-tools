@@ -17,6 +17,7 @@ from ..clean import (
     run_clean,
 )
 from ..config import ConfigError, find_project_root
+from ..json_envelope import set_data_payload
 
 
 def _humanize_bytes(num_bytes: int) -> str:
@@ -172,6 +173,24 @@ def clean(coverage, artifacts, baselines, cache, snapshots, clean_all, dry_run):
     )
     inventory = not (
         coverage or artifacts or baselines or cache or snapshots or clean_all
+    )
+    set_data_payload(
+        {
+            "targets": [
+                {
+                    "name": entry.name,
+                    "path": str(entry.path),
+                    "status": entry.status,
+                    "freed_bytes": entry.freed_bytes,
+                    "error": entry.error,
+                }
+                for entry in result.targets
+            ],
+            "freed_bytes": result.freed_bytes,
+            "failed": result.failed,
+            "inventory": inventory,
+            "dry_run": dry_run,
+        }
     )
     _render_clean(result, inventory=inventory, dry_run=dry_run)
     ctx = click.get_current_context()

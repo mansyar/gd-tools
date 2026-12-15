@@ -19,6 +19,7 @@ SCHEMA_VERSION = 1
 
 _json_mode = False
 _warnings: list[str] = []
+_data_payload: dict[str, Any] = {}
 
 
 def set_json_mode(enabled: bool) -> None:
@@ -42,10 +43,37 @@ def is_json_mode() -> bool:
 
 
 def reset_json_mode() -> None:
-    """Disable JSON mode and clear any collected warnings."""
+    """Disable JSON mode and clear collected warnings and command data."""
     global _json_mode
     _json_mode = False
     _warnings.clear()
+    _data_payload.clear()
+
+
+def set_data_payload(data: dict[str, Any]) -> None:
+    """Store a command's structured payload for the group-level envelope.
+
+    Commands call this with values they already computed for human output.
+    It is always safe to call, including outside JSON mode; the group only
+    reads the payload when it builds an envelope.
+
+    Args:
+        data: Command-specific mapping to place in ``envelope["data"]``.
+    """
+    _data_payload.clear()
+    _data_payload.update(data)
+
+
+def drain_data_payload() -> dict[str, Any]:
+    """Return and clear the stored command payload.
+
+    Returns:
+        A fresh mapping with the data recorded since the last drain, or
+        ``{}`` when the command produced no structured payload.
+    """
+    drained = dict(_data_payload)
+    _data_payload.clear()
+    return drained
 
 
 def capture_warning(message: str) -> None:
@@ -86,7 +114,7 @@ def build_envelope(
     Args:
         command: Name of the subcommand that produced the envelope.
         exit_code: Process exit code; zero marks success.
-        data: Command-specific payload (typed in later phases).
+        data: Command-specific structured payload.
         warnings: Non-fatal messages collected during the run.
         errors: Structured error objects (empty on success).
 

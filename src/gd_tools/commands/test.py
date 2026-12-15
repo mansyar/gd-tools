@@ -7,9 +7,48 @@ import click
 from ..addon_check import check_coverage_addon_gate
 from ..config import ConfigError, load_config
 from ..errors import GdToolsError, TestFailureError
+from ..json_envelope import set_data_payload
 from ..native_test.command import run_native_test_command
 from ..watch.session import run_watch_mode
 from .test_validation import FlagState, RuleStage, validate_test_flags
+
+
+def _result_payload(result, *, status: str | None = None) -> dict:
+    """Build a JSON-safe payload from a :class:`TestResult`."""
+    failed = getattr(result, "failed", 0)
+    return {
+        "status": status or ("failed" if failed else "passed"),
+        "total": result.total,
+        "passed": result.passed,
+        "failed": failed,
+        "skipped": result.skipped,
+        "duration": result.duration,
+        "junit_xml_path": (
+            str(result.junit_xml_path) if result.junit_xml_path else None
+        ),
+        "coverage_data_path": (
+            str(result.coverage_data_path)
+            if result.coverage_data_path
+            else None
+        ),
+        "artifact_index_path": (
+            str(result.artifact_index_path)
+            if result.artifact_index_path
+            else None
+        ),
+    }
+
+
+def _error_payload(status: str) -> dict:
+    """Build a payload for exits that happen before a run completes."""
+    return {
+        "status": status,
+        "total": 0,
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0,
+        "duration": 0.0,
+    }
 
 
 def _reject_legacy_runtime(source: str) -> None:
@@ -20,6 +59,7 @@ def _reject_legacy_runtime(source: str) -> None:
         "docs/gut-migration.md.",
         err=True,
     )
+    set_data_payload(_error_payload("error"))
     ctx = click.get_current_context()
     ctx.exit(2)
 
@@ -281,6 +321,7 @@ def test(
         config = load_config()
     except ConfigError as e:
         click.echo(f"Error: {e}", err=True)
+        set_data_payload(_error_payload("error"))
         ctx = click.get_current_context()
         ctx.exit(2)
 
@@ -331,11 +372,13 @@ def test(
         refusal = check_coverage_addon_gate()
         if refusal is not None:
             click.echo(refusal, err=True)
+            set_data_payload(_error_payload("error"))
             ctx = click.get_current_context()
             ctx.exit(2)
 
     try:
         if watch:
+            set_data_payload({**_error_payload("watch"), "watch": True})
             ctx = click.get_current_context()
             ctx.exit(
                 run_watch_mode(
@@ -361,7 +404,7 @@ def test(
                 )
             )
         if selected_runtime == "native":
-            run_native_test_command(
+            test_result = run_native_test_command(
                 config,
                 coverage=coverage,
                 min_percent=min,
@@ -388,17 +431,26 @@ def test(
                 seed=effective_seed,
                 strict_orphans=effective_strict_orphans,
             )
+            set_data_payload(_result_payload(test_result))
     except TestFailureError as e:
         click.echo(f"Error: {e}", err=True)
+        failed_result = getattr(e, "result", None)
+        set_data_payload(
+            _result_payload(failed_result, status="failed")
+            if failed_result is not None
+            else _error_payload("failed")
+        )
         ctx = click.get_current_context()
         ctx.exit(1)
     except KeyboardInterrupt:
         # The command layer already reported the interrupted run; exit with
         # the conventional SIGINT code instead of a traceback.
+        set_data_payload(_error_payload("interrupted"))
         ctx = click.get_current_context()
         ctx.exit(130)
     except GdToolsError as e:
         click.echo(f"Error: {e}", err=True)
+        set_data_payload(_error_payload("error"))
         ctx = click.get_current_context()
         ctx.exit(e.exit_code)
 

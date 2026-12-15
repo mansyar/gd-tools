@@ -28,11 +28,13 @@ from .commands.version import version
 from .config import set_explicit_project_root
 from .json_envelope import (
     build_envelope,
+    drain_data_payload,
     drain_warnings,
     emit_envelope,
     error_entry,
     error_from_exception,
     exit_code_from_exception,
+    reset_json_mode,
     set_json_mode,
 )
 from .update_check import check_for_update
@@ -161,6 +163,7 @@ class GdToolsGroup(click.Group):
         # callback (invoked by super().invoke below), so get_verbosity()
         # is not yet set at this point.
         json_mode = bool(ctx.params.get("json_mode", False))
+        reset_json_mode()
         set_json_mode(json_mode)
         quiet = bool(ctx.params.get("quiet", False))
         if not quiet and not json_mode:
@@ -207,6 +210,7 @@ class GdToolsGroup(click.Group):
                 build_envelope(
                     command,
                     exit_code=exit_code,
+                    data=drain_data_payload(),
                     warnings=drain_warnings(),
                     errors=[error_from_exception(failure)],
                 )
@@ -226,6 +230,7 @@ class GdToolsGroup(click.Group):
             build_envelope(
                 command,
                 exit_code=exit_code,
+                data=drain_data_payload(),
                 warnings=drain_warnings(),
                 errors=errors,
             )

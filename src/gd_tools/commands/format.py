@@ -6,6 +6,7 @@ from rich.syntax import Syntax
 from .. import output
 from ..config import ConfigError, load_config
 from ..format_runner import run_format
+from ..json_envelope import set_data_payload
 
 
 @click.command()
@@ -51,6 +52,20 @@ def format(paths, check, diff, jobs, no_cache):
         check=check,
         diff=diff,
         **kwargs,
+    )
+    set_data_payload(
+        {
+            "files_checked": result.files_checked,
+            "files_formatted": result.files_formatted,
+            "files_needing_format": result.files_needing_format,
+            "files_needing_format_paths": list(
+                result.files_needing_format_paths
+            ),
+            "files_skipped": result.files_skipped,
+            "diffs": list(result.diffs),
+            "check": bool(check),
+            "diff": bool(diff),
+        }
     )
 
     ctx = click.get_current_context()
