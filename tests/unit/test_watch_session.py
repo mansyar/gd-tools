@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from gd_tools.native_test.protocol import NativeSuite
 
 from gd_tools.errors import GdToolsError, TestFailureError
 from gd_tools.watch.observer import FileEvent
@@ -82,11 +83,13 @@ def _run_watch(
     clock,
     parallel=None,
     durations=None,
+    min_branch_percent=None,
     exitfirst=None,
     random_order=None,
     seed=None,
     strict_orphans=None,
     snapshot_check=None,
+    suite=None,
 ):
     with (
         patch(
@@ -105,6 +108,8 @@ def _run_watch(
         ) as mock_native,
     ):
         extra = {"exitfirst": exitfirst} if exitfirst is not None else {}
+        if min_branch_percent is not None:
+            extra["min_branch_percent"] = min_branch_percent
         if random_order is not None:
             extra["random_order"] = random_order
         if seed is not None:
@@ -113,6 +118,8 @@ def _run_watch(
             extra["strict_orphans"] = strict_orphans
         if snapshot_check is not None:
             extra["snapshot_check"] = snapshot_check
+        if suite is not None:
+            extra["suite"] = suite
         code = run_watch_mode(
             config,
             event_source=FakeEventSource(events),
@@ -220,7 +227,11 @@ def test_banner_reports_watched_file_count(tmp_path):
         tmp_path, _config(tmp_path), fake_native, [], output, clock
     )
     assert code == 0
-    assert "Watching 2 files. Press Ctrl+C to stop." in output
+    banner = next(line for line in output if line.startswith("Watching "))
+    assert "Watching 2 files" in banner
+    assert ".gd, .tscn, .tres, project.godot" in banner
+    assert "Ctrl+C or 'q' to stop" in banner
+    assert "TTY keys: a=all, f=failed, r/Enter=rerun" in banner
     mock_native.assert_called_once()
 
 
@@ -468,6 +479,63 @@ def test_fallback_full_run_has_no_suite_filter(tmp_path):
     assert any("full suite" in line for line in output)
 
 
+def test_watch_preserves_suite_filter_on_initial_full_run(tmp_path):
+    """A configured --suite survives the initial run's is_full shortcut."""
+    _project(tmp_path)
+    output = []
+    clock = FakeClock()
+    fake_native = MagicMock(side_effect=KeyboardInterrupt)
+    with patch(
+        "gd_tools.watch.session.discover_native_suites",
+        return_value=_suites(),
+    ):
+        code, mock_native = _run_watch(
+            tmp_path,
+            _config(tmp_path),
+            fake_native,
+            [],
+            output,
+            clock,
+            suite="EnemySuite",
+        )
+    assert code == 0
+    mock_native.assert_called_once()
+    assert mock_native.call_args.kwargs["suite"] == "EnemySuite"
+    assert mock_native.call_args.kwargs["suite_paths"] is None
+
+
+def test_watch_preserves_suite_filter_on_global_config_fallback(tmp_path):
+    """A global-config full run stays inside the configured --suite."""
+    _project(tmp_path)
+    output = []
+    clock = FakeClock()
+    calls = []
+
+    def fake_native(*args, **kwargs):
+        calls.append(kwargs)
+        if len(calls) >= 2:
+            raise KeyboardInterrupt
+        return MagicMock()
+
+    with patch(
+        "gd_tools.watch.session.discover_native_suites",
+        return_value=_suites(),
+    ):
+        code, mock_native = _run_watch(
+            tmp_path,
+            _config(tmp_path),
+            fake_native,
+            [("project.godot", "modified")],
+            output,
+            clock,
+            suite="EnemySuite",
+        )
+    assert code == 0
+    assert len(calls) == 2
+    assert all(call["suite"] == "EnemySuite" for call in calls)
+    assert all(call["suite_paths"] is None for call in calls)
+
+
 def test_debounce_seconds_is_forwarded_to_the_loop(tmp_path):
     """A custom debounce window reaches the watch loop unchanged."""
     _project(tmp_path)
@@ -526,3 +594,85 @@ def test_watch_runs_default_to_sequential(tmp_path):
     )
     assert code == 0
     assert mock_native.call_args.kwargs["parallel"] is None
+
+
+def test_watch_forwards_min_branch_percent_to_re_runs(tmp_path):
+    """Every watch run carries the resolved branch coverage threshold."""
+    _project(tmp_path)
+    output = []
+    clock = FakeClock()
+    fake_native = MagicMock(side_effect=KeyboardInterrupt)
+
+    code, mock_native = _run_watch(
+        tmp_path,
+        _config(tmp_path),
+        fake_native,
+        [],
+        output,
+        clock,
+        min_branch_percent=70,
+    )
+
+    assert code == 0
+    assert mock_native.call_args.kwargs["min_branch_percent"] == 70
+
+
+def test_multi_suite_narrowing_uses_exact_suite_paths(tmp_path):
+    """A multi-suite re-run filters by exact paths, not a full run."""
+    _project(tmp_path)
+    suites = [
+        NativeSuite(name="test_enemy", path="res://tests/test_enemy.gd"),
+        NativeSuite(name="test_player", path="res://tests/test_player.gd"),
+        NativeSuite(name="test_util", path="res://tests/test_util.gd"),
+    ]
+    source = FakeEventSource(
+        [
+            ("src/enemy.gd", "modified"),
+            ("src/player.gd", "modified"),
+        ]
+    )
+    clock = FakeClock()
+    calls = []
+
+    def fake_native(*args, **kwargs):
+        calls.append(kwargs)
+        if len(calls) >= 2:
+            source.stop()
+        return MagicMock(status="passed", tests=[])
+
+    with (
+        patch(
+            "gd_tools.watch.session.find_project_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "gd_tools.watch.session.find_godot",
+            return_value=SimpleNamespace(
+                is_valid=True, path="godot", version="4.5"
+            ),
+        ),
+        patch(
+            "gd_tools.watch.session.discover_native_suites",
+            return_value=suites,
+        ),
+        patch(
+            "gd_tools.watch.session.run_native_test_command",
+            side_effect=fake_native,
+        ),
+    ):
+        code = run_watch_mode(
+            _config(tmp_path),
+            event_source=source,
+            clock=clock,
+            sleep=lambda _seconds: clock.advance(0.5),
+            output=lambda _line: None,
+        )
+
+    assert code == 0
+    assert calls[0]["suite"] is None
+    assert calls[0]["suite_paths"] is None
+    assert calls[1]["suite"] is None
+    assert calls[1]["suite_paths"] == [
+        "res://tests/test_enemy.gd",
+        "res://tests/test_player.gd",
+    ]

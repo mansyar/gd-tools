@@ -250,14 +250,20 @@ def _validate_shard(
 @click.option(
     "--watch",
     is_flag=True,
-    help="Watch .gd files and re-run affected tests on change "
-    "(native runtime only, interactive sessions).",
+    help="Watch .gd, .tscn, .tres and project.godot files (including "
+    "atomic-save moves) and re-run the dependency-graph selected affected "
+    "suites on change; interactive TTY keys: a=run all, f=rerun failed, "
+    "r/Enter=rerun last, q=quit (native runtime only).",
 )
 @click.option(
     "--changed",
     is_flag=True,
-    help="Run only the suites mapped from git-changed files (uncommitted "
-    "vs HEAD). A change that maps to no suite runs the full suite.",
+    help="Run only suites selected from git-changed files (uncommitted vs "
+    "HEAD) through the static GDScript/scene/resource dependency graph: "
+    "editing a helper, scene, or .tres resource runs every transitively "
+    "dependent suite. Root global config (project.godot, gd-tools.toml) "
+    "runs all suites; non-runtime changes are ignored, and a genuinely "
+    "unmapped runtime file falls back to the full suite.",
 )
 @click.option(
     "--base",
@@ -440,6 +446,7 @@ def test(
                     config=config,
                     coverage=coverage,
                     min_percent=min,
+                    min_branch_percent=min_branch,
                     suite=suite,
                     test_name=test,
                     junit_xml=junit_xml,

@@ -10,6 +10,7 @@ from watchdog.events import (
     FileCreatedEvent,
     FileDeletedEvent,
     FileModifiedEvent,
+    FileMovedEvent,
 )
 
 from gd_tools.watch.observer import (
@@ -49,9 +50,9 @@ def test_is_watched_path_accepts_scope_files():
     assert is_watched_path("addons/my_addon/custom.gd") is True
 
 
-def test_is_watched_path_rejects_non_gd_and_excluded():
-    """Non-.gd files and standard excludes are not watched."""
-    assert is_watched_path("src/enemy.tscn") is False
+def test_is_watched_path_rejects_non_godot_and_excluded():
+    """Non-Godot files and standard excludes are not watched."""
+    assert is_watched_path("README.md") is False
     assert is_watched_path(".godot/imported/cache.gd") is False
     assert is_watched_path(".gd-tools/artifacts/run/cover.gd") is False
     assert is_watched_path("addons/gd-tools-coverage/coverage.gd") is False
@@ -170,13 +171,61 @@ def _run_through_filter(
         source.stop()
 
 
-def test_adapter_ignores_non_gd_files(tmp_path):
-    """Non-.gd file activity produces no events."""
-    for relative in ("src/scene.tscn", "notes.txt"):
+def test_adapter_ignores_non_godot_files(tmp_path):
+    """Non-Godot file activity produces no events."""
+    for relative in ("notes.txt", "README.md", "art/icon.png"):
         events = _run_through_filter(
             tmp_path, relative, ("created", "modified")
         )
         assert events == []
+
+
+def test_adapter_accepts_scene_resource_and_config(tmp_path):
+    """Scenes, resources, and root project.godot are watched."""
+    for relative in (
+        "src/enemy.gd",
+        "scenes/enemy.tscn",
+        "data/stats.tres",
+        "project.godot",
+    ):
+        events = _run_through_filter(tmp_path, relative, ("modified",))
+        assert [event.path for event in events] == [relative]
+
+
+def test_adapter_translates_moved_event_to_dest_path(tmp_path):
+    """An atomic save (temp renamed onto a target) emits a moved event."""
+    source = WatchdogEventSource(tmp_path)
+    try:
+        destination = str(tmp_path / "src" / "enemy.gd")
+        source._enqueue(
+            FileMovedEvent(str(tmp_path / "src" / "tmp_ab12"), destination)
+        )
+        event = source._queue.get_nowait()
+        assert event == FileEvent("src/enemy.gd", "moved")
+    finally:
+        source.stop()
+
+
+def test_adapter_ignores_moved_event_outside_scope(tmp_path):
+    """A move whose destination is excluded or outside the project drops."""
+    source = WatchdogEventSource(tmp_path)
+    try:
+        source._enqueue(
+            FileMovedEvent(
+                str(tmp_path / "src" / "tmp.gd"),
+                str(tmp_path / ".godot" / "cache.gd"),
+            )
+        )
+        source._enqueue(
+            FileMovedEvent(
+                str(tmp_path / "src" / "tmp.gd"),
+                str(tmp_path.parent / "elsewhere.gd"),
+            )
+        )
+        with pytest.raises(queue.Empty):
+            source._queue.get_nowait()
+    finally:
+        source.stop()
 
 
 def test_adapter_ignores_excluded_directories(tmp_path):

@@ -23,7 +23,7 @@
 | `pyyaml` | YAML config file generation | Used by `gd-tools init` and config to generate `gdlintrc` and `gdformatrc` (YAML set format; `gdformatrc` fixed to emit YAML `excluded_directories` + `line_length`, 2026-12-14) |
 | `requests` | Query PyPI for update notifications | Used by the `gd-tools` update-check feature (`update_check.py`) |
 | `packaging` | Version comparison for PyPI update check | Used by `gd-tools` update notification feature |
-| `watchdog` | Cross-platform file-system event watching | Used by `gd-tools test --watch` (Watch Mode track, 2026-09-28); observes `.gd` files and feeds the debounce/run loop |
+| `watchdog` | Cross-platform file-system event watching | Used by `gd-tools test --watch` (Watch Mode track, 2026-09-28); observes `.gd` files and feeds the debounce/run loop. 2026-12-15: scope expanded to `.gd`/`.tscn`/`.tres` and root `project.godot`, with atomic-save `moved` events resolved to their destination path; affected-suite selection now uses the static dependency graph in `watch/dep_graph.py` shared with `--changed`. |
 
 ---
 
@@ -52,6 +52,10 @@
 | **Editor Plugin** (`addons/gd-tools-editor/`) | Godot editor plugin: test/coverage dock panel (non-blocking CLI output capture via `OS.execute_with_pipe()`, Stop/cancel, stale-artifact guard, rich diagnostics, multi-source CLI resolution, missing-CLI fallback) and a `CodeEdit` coverage heatmap overlay (v10-parity statuses, stale dimming). Ships as package data. Files: `plugin.gd`, `dock.gd`, `coverage_overlay.gd`, `plugin.cfg` — deployed by `gd-tools init` and verified by `gd-tools doctor`. |
 
 > **Note (2026-12-14):** The editor plugin now reads live stdout/stderr through Godot's `OS.execute_with_pipe()` in `_process()` instead of detached `OS.create_process()` calls, and resolves the `gd-tools` CLI through `EditorSettings` → project venv → `PATH`. No new Python runtime dependency or `[editor]` config key was introduced; `plugin.cfg` declares `0.10.0`.
+>
+> **Note (2026-12-15):** The editor plugin dock now renders an interactive Suite → Test tree from run artifacts with per-test status/duration, clears on stale/failed/empty runs, and supports click-to-jump from failures to the GDScript source path and line through `EditorInterface.edit_script()` (including `func <method>` and parameterized-name fallbacks). It adds Run File / Run Selected (`--suite` / `--test`) and Lint / Format actions through the existing pipe runner, with mode-aware completion so non-test actions never report missing test artifacts. Actions share a seven-button grid layout with tooltips and disabled-while-running states (Stop stays enabled), and `plugin.gd` disconnects coverage signals null-safely on exit. No new Python runtime dependency or `[editor]` config key was introduced; `plugin.cfg` remains `0.10.0`.
+>
+> **Note (2026-12-15, post-review R1):** Run File, Run Selected fallback, Lint, and Format pass OS-globalized paths (`ProjectSettings.globalize_path()`) to `gd-tools`; suite click-to-jump derives suite script paths from per-suite manifests (`NativeManifest.suites[0].path`) with preflight fallback; suite rows display pass/fail/skip counts with the Tree root hidden; Lint/Format preserve the existing Suite → Test tree (and cancelled quality runs show stopped status instead of an exit code) and reset run mode cleanly on early launch errors. No new dependencies or `plugin.cfg` change.
 
 ---
 

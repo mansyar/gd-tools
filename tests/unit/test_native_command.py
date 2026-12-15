@@ -19,6 +19,7 @@ from gd_tools.errors import (
 )
 from gd_tools.native_test.command import (
     _generate_native_report,
+    _narrow_changed_suites,
     _test_directories,
     _write_junit_xml,
     run_native_test_command,
@@ -1674,6 +1675,60 @@ def test_changed_unmapped_file_falls_back_to_full_suite(tmp_path):
         ),
         patch(
             "gd_tools.native_test.command.collect_changed_files",
+            return_value=[Path("src/helper.gd")],
+        ),
+        patch(
+            "gd_tools.native_test.command._prepare_coverage",
+            return_value=(None, None),
+        ),
+        patch(
+            "gd_tools.native_test.command.run_preflight_cached",
+            return_value=_preflight([enemy, player]),
+        ),
+        patch(
+            "gd_tools.native_test.command.run_native_tests",
+            return_value=native,
+        ) as run,
+        patch("gd_tools.native_test.command._generate_native_report"),
+        patch("gd_tools.native_test.command.format_test_results"),
+        patch("gd_tools.native_test.command.output.print_info") as notice,
+    ):
+        run_native_test_command(_config(), changed=True)
+
+    executed = run.call_args.args[1]
+    assert [suite.path for suite in executed] == [
+        "res://tests/test_enemy.gd",
+        "res://tests/test_player.gd",
+    ]
+    assert any(
+        "No suite mapped for 'src/helper.gd'" in call.args[0]
+        for call in notice.call_args_list
+    )
+
+
+def test_changed_global_config_selects_every_suite(tmp_path):
+    """A project.godot change selects all suites with an explicit notice."""
+    enemy = NativeSuite(name="TestEnemy", path="res://tests/test_enemy.gd")
+    player = NativeSuite(name="TestPlayer", path="res://tests/test_player.gd")
+    native = _native_result()
+    with (
+        patch(
+            "gd_tools.native_test.command.find_project_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "gd_tools.native_test.command.find_godot",
+            return_value=SimpleNamespace(
+                path="godot", version="4.7", is_valid=True
+            ),
+        ),
+        patch("gd_tools.native_test.command._import_project"),
+        patch(
+            "gd_tools.native_test.command.discover_native_suites",
+            return_value=[enemy, player],
+        ),
+        patch(
+            "gd_tools.native_test.command.collect_changed_files",
             return_value=[Path("project.godot")],
         ),
         patch(
@@ -1700,8 +1755,43 @@ def test_changed_unmapped_file_falls_back_to_full_suite(tmp_path):
         "res://tests/test_player.gd",
     ]
     assert any(
-        "No suite mapped for 'project.godot'" in call.args[0]
+        "all 2 suites selected (global config change)" in call.args[0]
         for call in notice.call_args_list
+    )
+
+
+def test_changed_non_runtime_only_runs_nothing(tmp_path):
+    """A docs-only change exits cleanly with no suites and no Godot run."""
+    enemy = NativeSuite(name="TestEnemy", path="res://tests/test_enemy.gd")
+    with (
+        patch(
+            "gd_tools.native_test.command.find_project_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "gd_tools.native_test.command.find_godot",
+            return_value=SimpleNamespace(
+                path="godot", version="4.7", is_valid=True
+            ),
+        ),
+        patch("gd_tools.native_test.command._import_project"),
+        patch(
+            "gd_tools.native_test.command.discover_native_suites",
+            return_value=[enemy],
+        ),
+        patch(
+            "gd_tools.native_test.command.collect_changed_files",
+            return_value=[Path("README.md")],
+        ),
+        patch("gd_tools.native_test.command.run_native_tests") as run,
+        patch("gd_tools.native_test.command.output.print_info") as notice,
+    ):
+        result = run_native_test_command(_config(), changed=True)
+
+    assert result.total == 0
+    run.assert_not_called()
+    assert any(
+        "no affected suites" in call.args[0] for call in notice.call_args_list
     )
 
 
@@ -1817,6 +1907,173 @@ def test_changed_verbose_prints_per_file_mapping(tmp_path):
         "src/enemy.gd" in call.args[0]
         and "res://tests/test_enemy.gd" in call.args[0]
         for call in verbose.call_args_list
+    )
+
+
+def test_changed_verbose_detail_reports_graph_selected_suites(tmp_path):
+    """Verbose detail reflects graph impact, not just the naming stem."""
+    (tmp_path / "project.godot").write_text(
+        'config_version=5\n\n[application]\nconfig/name="detail"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "src" / "helper.gd").write_text(
+        "extends Node\n", encoding="utf-8"
+    )
+    (tmp_path / "src" / "shared.gd").write_text(
+        "extends Node\n", encoding="utf-8"
+    )
+    (tmp_path / "tests" / "test_enemy.gd").write_text(
+        "extends GdToolsTest\n"
+        'const Helper = preload("res://src/helper.gd")\n'
+        'const Shared = preload("res://src/shared.gd")\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "tests" / "test_player.gd").write_text(
+        "extends GdToolsTest\n"
+        'const Shared = preload("res://src/shared.gd")\n',
+        encoding="utf-8",
+    )
+    enemy = NativeSuite(name="TestEnemy", path="res://tests/test_enemy.gd")
+    player = NativeSuite(name="TestPlayer", path="res://tests/test_player.gd")
+    suites = [enemy, player]
+
+    with (
+        patch("gd_tools.native_test.command.output.print_info"),
+        patch("gd_tools.native_test.command.output.print_verbose") as verbose,
+    ):
+        selected = _narrow_changed_suites(
+            tmp_path, suites, [Path("src/helper.gd")], None
+        )
+        assert selected == [enemy]
+        detail = [call.args[0] for call in verbose.call_args_list]
+        assert any(
+            "src/helper.gd" in line
+            and "res://tests/test_enemy.gd" in line
+            and "no mapping" not in line
+            for line in detail
+        )
+
+        selected = _narrow_changed_suites(
+            tmp_path, suites, [Path("src/shared.gd")], None
+        )
+        assert selected == suites
+        detail = [call.args[0] for call in verbose.call_args_list]
+        assert any(
+            "src/shared.gd" in line
+            and "transitive dependency (2 suites)" in line
+            for line in detail
+        )
+
+
+def test_changed_mixed_batch_reports_ignored_changes_once(tmp_path):
+    """A mixed batch narrows to runtime suites and reports ignores once."""
+    enemy = NativeSuite(name="TestEnemy", path="res://tests/test_enemy.gd")
+    player = NativeSuite(name="TestPlayer", path="res://tests/test_player.gd")
+    native = _native_result()
+    with (
+        patch(
+            "gd_tools.native_test.command.find_project_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "gd_tools.native_test.command.find_godot",
+            return_value=SimpleNamespace(
+                path="godot", version="4.7", is_valid=True
+            ),
+        ),
+        patch("gd_tools.native_test.command._import_project"),
+        patch(
+            "gd_tools.native_test.command.discover_native_suites",
+            return_value=[enemy, player],
+        ),
+        patch(
+            "gd_tools.native_test.command.collect_changed_files",
+            return_value=[Path("src/enemy.gd"), Path("README.md")],
+        ),
+        patch(
+            "gd_tools.native_test.command._prepare_coverage",
+            return_value=(None, None),
+        ),
+        patch(
+            "gd_tools.native_test.command.run_preflight_cached",
+            return_value=_preflight([enemy]),
+        ),
+        patch(
+            "gd_tools.native_test.command.run_native_tests",
+            return_value=native,
+        ) as run,
+        patch("gd_tools.native_test.command._generate_native_report"),
+        patch("gd_tools.native_test.command.format_test_results"),
+        patch("gd_tools.native_test.command.output.print_info") as notice,
+    ):
+        run_native_test_command(_config(), changed=True)
+
+    assert [suite.path for suite in run.call_args.args[1]] == [enemy.path]
+    messages = [call.args[0] for call in notice.call_args_list]
+    assert any("--changed: 1 of 2 suites selected" in msg for msg in messages)
+    assert any(
+        "--changed: ignoring 1 non-runtime change(s)." in msg
+        for msg in messages
+    )
+
+
+def test_changed_global_config_with_ignored_still_runs_all(tmp_path):
+    """Global config plus ignored files selects every suite and runs them."""
+    enemy = NativeSuite(name="TestEnemy", path="res://tests/test_enemy.gd")
+    player = NativeSuite(name="TestPlayer", path="res://tests/test_player.gd")
+    native = _native_result()
+    with (
+        patch(
+            "gd_tools.native_test.command.find_project_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "gd_tools.native_test.command.find_godot",
+            return_value=SimpleNamespace(
+                path="godot", version="4.7", is_valid=True
+            ),
+        ),
+        patch("gd_tools.native_test.command._import_project"),
+        patch(
+            "gd_tools.native_test.command.discover_native_suites",
+            return_value=[enemy, player],
+        ),
+        patch(
+            "gd_tools.native_test.command.collect_changed_files",
+            return_value=[Path("project.godot"), Path("README.md")],
+        ),
+        patch(
+            "gd_tools.native_test.command._prepare_coverage",
+            return_value=(None, None),
+        ),
+        patch(
+            "gd_tools.native_test.command.run_preflight_cached",
+            return_value=_preflight([enemy, player]),
+        ),
+        patch(
+            "gd_tools.native_test.command.run_native_tests",
+            return_value=native,
+        ) as run,
+        patch("gd_tools.native_test.command._generate_native_report"),
+        patch("gd_tools.native_test.command.format_test_results"),
+        patch("gd_tools.native_test.command.output.print_info") as notice,
+    ):
+        run_native_test_command(_config(), changed=True)
+
+    assert [suite.path for suite in run.call_args.args[1]] == [
+        enemy.path,
+        player.path,
+    ]
+    messages = [call.args[0] for call in notice.call_args_list]
+    assert any(
+        "all 2 suites selected (global config change)" in msg
+        for msg in messages
+    )
+    assert any(
+        "--changed: ignoring 1 non-runtime change(s)." in msg
+        for msg in messages
     )
 
 

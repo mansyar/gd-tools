@@ -36,7 +36,11 @@ func _exit_tree() -> void:
 		_dock.terminate_running_process()
 	if resource_saved.is_connected(_on_resource_saved):
 		resource_saved.disconnect(_on_resource_saved)
-	if _dock.coverage_updated.is_connected(_overlay.refresh):
+	# Both ends must exist before touching the signal; a partially initialised
+	# plugin (e.g. a failed load in _enter_tree) can still be torn down.
+	if _dock and _overlay and _dock.coverage_updated.is_connected(
+		_overlay.refresh
+	):
 		_dock.coverage_updated.disconnect(_overlay.refresh)
 	if _overlay:
 		_overlay.clear()
