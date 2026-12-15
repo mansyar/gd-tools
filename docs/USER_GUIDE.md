@@ -288,6 +288,36 @@ All `gd-tools` commands follow a consistent exit code convention:
 | 1 | Tool failure (test failures, lint errors, files need formatting, coverage threshold not met). |
 | 2 | Configuration or environment error (missing config, invalid TOML, Godot not found). |
 
+#### 3.1.1 Universal `--json` envelope
+
+Pass `--json` before the subcommand (for example,
+`gd-tools --json test`) to make the CLI agent-friendly:
+
+```bash
+gd-tools --json <subcommand> [OPTIONS]
+```
+
+**Stream hygiene:** stdout carries exactly one JSON object and nothing
+else; all human-readable output (errors, warnings, progress, and the
+compact terminal views below) is written to stderr. Exit codes follow the
+convention above, so a failure still produces a parseable envelope.
+
+**Envelope fields:**
+
+| Field | Type | Description |
+|---|---|---|
+| `schema_version` | integer | Envelope schema version, currently `1`. |
+| `command` | string | Subcommand that produced the payload (e.g. `test`). |
+| `ok` | boolean | `true` when `exit_code` is `0`. |
+| `exit_code` | integer | Process exit code. |
+| `data` | object | Command-specific payload (e.g. `failures`, `uncovered`, `summary`). |
+| `warnings` | array of string | Non-fatal messages collected during the run. |
+| `errors` | array of object | Structured errors; empty on success. |
+
+Each entry in `errors` has the shape `{"code": ..., "message": ...,
+"hint": ...}`: `code` is a stable machine-readable identifier, `message`
+is human-readable, and `hint` offers remediation advice (or `null`).
+
 ### 3.2 gd-tools init
 
 Initialize or update the `gd-tools` configuration in a Godot project.
@@ -427,6 +457,7 @@ gd-tools test [PATHS]... [OPTIONS]
 | `--seed` | integer `>= 0` | Config `[test].seed` | Pin the shuffle seed; passing it implies `--random-order`. Omit to generate a fresh seed per run. Replay a reported seed to reproduce its order. Negative values exit 2. A bare `--seed` without a value is a usage error (exit 2). |
 | `--strict-orphans` / `--no-strict-orphans` | flag | Config `[test].strict_orphans` | Fail tests that leak orphan nodes instead of only warning (leak counts always land in diagnostics; strict mode turns them into test failures, exit 1). `--no-strict-orphans` restores warn-only behavior for one invocation when the config enables strict mode. |
 | `--snapshot-check` | flag | Config `[test].snapshot_check`, or `CI=true` | Fail missing snapshots instead of writing them on first sight. Mutually exclusive with `--snapshot-update` (exit 2 when both are given); `--snapshot-update` still wins over the config key and the implicit CI default. |
+| `--compact` | flag | `false` | Print one concise `suite.test: message` line per failure instead of the Rich table, per-test diagnostics, and Godot stdout/stderr dump. See [Compact output for agents](#compact-output-for-agents). |
 
 **Examples:**
 
@@ -508,7 +539,29 @@ gd-tools test --snapshot-check
 
 # Accept new snapshot output after an intentional change, even in CI
 gd-tools test --snapshot-update
+
+# Compact, agent-friendly failure output
+gd-tools test --compact
 ```
+
+#### Compact output for agents
+
+`gd-tools test --compact` replaces the Rich results table and the verbose
+per-test diagnostic / Godot stdout / stderr dump with a one-line count and
+one line per failing test:
+
+```text
+Tests: 4 total, 3 passed, 1 failed, 0 skipped, 0.42s
+PlayerTests.test_move (res://player.gd:12): Expected 5 but got 3
+1 failed, 3 passed, 0 skipped
+```
+
+The location is included when the runner diagnostics carry a file/line;
+long messages are capped at 120 characters and a multi-line message keeps
+at most three lines (200 characters) as a ` | `-joined snippet. The same
+compact failures appear in `data.failures` under `--json`, with keys
+`suite`, `test`, optional `location`, `message`, and optional `snippet`.
+Without `--compact`, default terminal output is unchanged.
 
 **Native runtime notes:**
 
@@ -1445,6 +1498,7 @@ gd-tools coverage show [OPTIONS]
 |---|---|---|---|
 | `--min` | integer | Config `[coverage].min_percent` | Minimum coverage threshold. Exits with code 1 if coverage is below this value. |
 | `--min-branch` | integer | None | Minimum branch coverage threshold. Exits with code 1 if branch coverage is below this value. Projects with zero branch points are exempt (pass with a note). |
+| `--compact` | flag | `false` | Print one concise line per uncovered file (`res://x.gd: 12-15, 22 [branch 28]`) instead of the Rich table and per-file panels. See [Compact output for agents](#compact-output-for-agents). |
 
 **Examples:**
 
@@ -1454,6 +1508,9 @@ gd-tools coverage show
 
 # Enforce a 80% minimum threshold
 gd-tools coverage show --min 80
+
+# Compact uncovered ranges for agents and CI logs
+gd-tools coverage show --compact
 ```
 
 **Output Format:**
@@ -1466,6 +1523,24 @@ and threshold status (green if meeting threshold, red if below).
 When coverage is below 100%, per-file Rich panels are also printed after
 the summary table showing uncovered lines (as ranges) and uncovered
 branches (with type annotations). Files with full coverage are omitted.
+
+With `--compact`, the table, footer, and panels are replaced by a single
+`Coverage: X% lines, Y% branches` header followed by one line per file
+with uncovered lines or branches. Consecutive uncovered lines are
+coalesced into ranges and branch sites are shown in a compact bracket
+annotation:
+
+```text
+Coverage: 75.0% lines, 50.0% branches
+res://player.gd: 12-15, 22 [branch 28, 30]
+res://enemy.gd: 7
+```
+
+Under `--json` the same data is available in `data.uncovered` (with
+`path`, `uncovered_lines`, `uncovered_line_ranges`, `uncovered_branches`,
+`branch_annotation`, and `summary` keys) alongside the computed totals in
+`data.summary`. Human-readable lines go to stderr so stdout stays a single
+JSON object.
 
 **Exit Codes:**
 

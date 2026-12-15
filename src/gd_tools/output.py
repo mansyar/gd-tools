@@ -30,6 +30,38 @@ from .verbosity import Verbosity, get_verbosity
 # (no ANSI codes when stdout is piped).
 console = Console()
 
+# Compact terminal output is opt-in per subcommand (FR-4, NFR-3). It is a
+# process-wide switch so nested formatters (e.g. test result rendering)
+# need no extra parameter threading. Reset it between in-process CLI
+# invocations in tests via ``reset_compact_mode``.
+_compact_mode = False
+
+
+def set_compact_mode(enabled: bool) -> None:
+    """Enable or disable compact terminal output for this process."""
+    global _compact_mode
+    _compact_mode = bool(enabled)
+
+
+def is_compact_mode() -> bool:
+    """Return whether compact terminal output is enabled."""
+    return _compact_mode
+
+
+def reset_compact_mode() -> None:
+    """Restore the default (verbose) terminal output mode."""
+    global _compact_mode
+    _compact_mode = False
+
+
+def print_compact(message: str) -> None:
+    """Render one unstyled compact line on the appropriate stream.
+
+    Routes through :func:`_render_text` so the line lands on stderr in
+    JSON mode, keeping stdout reserved for the single envelope.
+    """
+    _render_text(Text(message))
+
 
 def _render_text(text: Text) -> None:
     """Render a styled message on the appropriate stream.

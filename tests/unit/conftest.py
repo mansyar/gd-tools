@@ -144,3 +144,12 @@ def _reset_json_mode():
     from gd_tools.json_envelope import reset_json_mode
 
     reset_json_mode()
+
+
+@pytest.fixture(autouse=True)
+def _reset_compact_mode():
+    """Reset compact output mode after each unit test."""
+    yield
+    from gd_tools.output import reset_compact_mode
+
+    reset_compact_mode()

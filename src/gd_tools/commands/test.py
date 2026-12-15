@@ -9,6 +9,8 @@ from ..config import ConfigError, load_config
 from ..errors import GdToolsError, TestFailureError
 from ..json_envelope import set_data_payload
 from ..native_test.command import run_native_test_command
+from ..output import set_compact_mode
+from ..test_results import build_compact_failures
 from ..watch.session import run_watch_mode
 from .test_validation import FlagState, RuleStage, validate_test_flags
 
@@ -36,6 +38,9 @@ def _result_payload(result, *, status: str | None = None) -> dict:
             if result.artifact_index_path
             else None
         ),
+        "failures": build_compact_failures(
+            getattr(result, "test_details", None) or []
+        ),
     }
 
 
@@ -48,6 +53,7 @@ def _error_payload(status: str) -> dict:
         "failed": 0,
         "skipped": 0,
         "duration": 0.0,
+        "failures": [],
     }
 
 
@@ -269,6 +275,12 @@ def _validate_shard(
     "unless [test] strict_orphans enables it; --no-strict-orphans "
     "restores warning-only mode for one run.",
 )
+@click.option(
+    "--compact",
+    is_flag=True,
+    help="Print one short line per failing test instead of the verbose "
+    "failure dump and Godot process output.",
+)
 def test(
     paths,
     runtime,
@@ -296,12 +308,14 @@ def test(
     random_order,
     seed,
     strict_orphans,
+    compact,
 ):
     """Run GDScript tests with the native runtime.
 
     The GUT compatibility bridge was removed in v0.6.0; ``--runtime gut``
     and ``test.runtime = "gut"`` are rejected (see docs/gut-migration.md).
     """
+    set_compact_mode(compact)
     if runtime == "gut":
         _reject_legacy_runtime("--runtime gut")
     flags = FlagState(

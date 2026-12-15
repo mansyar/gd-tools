@@ -8,6 +8,7 @@ import click
 
 from ..addon_check import check_coverage_addon_gate
 from ..config import ConfigError, load_config
+from ..coverage import reporter
 from ..coverage.orchestrator import (
     diff_coverage,
     diff_coverage_patch,
@@ -23,6 +24,7 @@ from ..errors import (
     GdToolsError,
 )
 from ..json_envelope import set_data_payload
+from ..output import set_compact_mode
 
 
 def _is_interactive() -> bool:
@@ -32,6 +34,16 @@ def _is_interactive() -> bool:
         ``True`` when ``sys.stdout`` reports a TTY.
     """
     return sys.stdout.isatty()
+
+
+def _uncovered_from(result) -> list[dict]:
+    """Build uncovered summaries from a coverage result, if available."""
+    if result is None:
+        return []
+    file_summaries = getattr(result, "file_summaries", None)
+    if not file_summaries:
+        return []
+    return reporter.build_uncovered_summaries(file_summaries)
 
 
 @click.group()
@@ -169,8 +181,14 @@ def merge(files, output):
     type=int,
     help="Minimum branch coverage threshold.",
 )
-def show(min, min_branch):
+@click.option(
+    "--compact",
+    is_flag=True,
+    help="Print one compact line per uncovered file instead of tables.",
+)
+def show(min, min_branch, compact):
     """Show coverage summary."""
+    set_compact_mode(compact)
     try:
         config = load_config()
     except ConfigError as e:
@@ -179,13 +197,33 @@ def show(min, min_branch):
         ctx.exit(2)
 
     try:
-        set_data_payload({"min": min, "min_branch": min_branch, "status": "ok"})
+        uncovered: list[dict] = []
+        summary: dict = {}
+        set_data_payload(
+            {
+                "min": min,
+                "min_branch": min_branch,
+                "status": "ok",
+                "summary": summary,
+                "uncovered": uncovered,
+            }
+        )
         show_coverage_summary(
-            config, min_percent=min, min_branch_percent=min_branch
+            config,
+            min_percent=min,
+            min_branch_percent=min_branch,
+            uncovered_out=uncovered,
+            summary_out=summary,
         )
     except CoverageThresholdError as e:
         set_data_payload(
-            {"min": min, "min_branch": min_branch, "status": "failed"}
+            {
+                "min": min,
+                "min_branch": min_branch,
+                "status": "failed",
+                "summary": summary,
+                "uncovered": uncovered,
+            }
         )
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
@@ -393,6 +431,7 @@ def run(scene, timeout, min_percent, min_branch_percent, report_format):
         "min_branch_percent": min_branch_percent,
         "report_format": fmt,
         "status": "ok",
+        "uncovered": [],
     }
     set_data_payload(run_payload)
     try:
@@ -405,7 +444,11 @@ def run(scene, timeout, min_percent, min_branch_percent, report_format):
             report_format=fmt,
         )
         set_data_payload(
-            {**run_payload, "output_path": str(result.output_path)}
+            {
+                **run_payload,
+                "output_path": str(result.output_path),
+                "uncovered": _uncovered_from(result),
+            }
         )
         if fmt == "github-actions":
             annotations = Path(result.output_path).read_text(encoding="utf-8")
@@ -421,6 +464,7 @@ def run(scene, timeout, min_percent, min_branch_percent, report_format):
                     if e.report_result is not None
                     else None
                 ),
+                "uncovered": _uncovered_from(e.report_result),
             }
         )
         if fmt == "github-actions" and e.report_result is not None:
