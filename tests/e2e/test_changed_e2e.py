@@ -5,8 +5,9 @@ with a real Godot binary, following the acceptance sequence:
 
 1. a clean tree reports "no changes detected" and exits 0,
 2. editing a source file runs only the mapped suite,
-3. modifying ``project.godot`` falls back to the full suite with a notice,
-4. a committed change on a branch is selected via ``--base main``.
+3. modifying ``project.godot`` selects all suites (global config change),
+4. editing a helper preloaded by a suite selects that suite transitively,
+5. a committed change on a branch is selected via ``--base main``.
 """
 
 import os
@@ -25,13 +26,24 @@ pytestmark = [
 _RUN_TIMEOUT = 300.0
 
 
+_REPO_SRC = str(Path(__file__).resolve().parents[2] / "src")
+
+
 def _gd_tools_command() -> list[str]:
-    """Use the installed CLI entry point when available."""
-    bin_dir = Path(sys.executable).parent
-    for name in ("gd-tools.exe", "gd-tools"):
-        candidate = bin_dir / name
-        if candidate.exists():
-            return [str(candidate)]
+    """Run this repository's CLI; never a globally installed one.
+
+    A globally installed ``gd-tools`` can resolve to a different checkout
+    (stale behavior), so force ``python -m gd_tools`` with the repository's
+    ``src`` prepended to PYTHONPATH. Every subprocess in this module copies
+    ``os.environ``, so they all inherit it.
+    """
+    existing = os.environ.get("PYTHONPATH", "")
+    parts = [_REPO_SRC] + [
+        part
+        for part in existing.split(os.pathsep)
+        if part and part != _REPO_SRC
+    ]
+    os.environ["PYTHONPATH"] = os.pathsep.join(parts)
     return [sys.executable, "-m", "gd_tools"]
 
 
@@ -47,12 +59,15 @@ def _write_project(root: Path) -> None:
     (root / ".gitignore").write_text(".godot/\n.gd-tools/\n", encoding="utf-8")
     (root / "src" / "enemy.gd").write_text("extends Node\n", encoding="utf-8")
     (root / "src" / "player.gd").write_text("extends Node\n", encoding="utf-8")
+    (root / "src" / "enemy_helper.gd").write_text(
+        "extends Node\n", encoding="utf-8"
+    )
     (root / "tests" / "test_enemy.gd").write_text(
         "extends GdToolsTest\n"
         "\n"
-        "\n"
         "class_name EnemySuite\n"
         "\n"
+        'const EnemyHelper = preload("res://src/enemy_helper.gd")\n'
         "\n"
         "func test_ok() -> void:\n"
         "\tassert_eq(1, 1)\n",
@@ -149,7 +164,7 @@ def test_changed_selection_end_to_end(tmp_path, godot_bin):
     assert "--changed: 1 of 2 suites selected" in mapped.stdout
     assert _junit_test_count(mapped_junit) == 1
 
-    # 3. A project-level change maps to nothing: full-suite fallback.
+    # 3. A project-level change is a global config change: run all suites.
     godot_project = project / "project.godot"
     original = godot_project.read_text(encoding="utf-8")
     godot_project.write_text(original + "\n# touched\n", encoding="utf-8")
@@ -163,11 +178,35 @@ def test_changed_selection_end_to_end(tmp_path, godot_bin):
         str(fallback_junit),
     )
     assert fallback.returncode == 0, fallback.stdout + fallback.stderr
-    assert "No suite mapped for 'project.godot'" in fallback.stdout
+    assert (
+        "--changed: all 2 suites selected (global config change)"
+        in fallback.stdout
+    )
     assert _junit_test_count(fallback_junit) == 2
     godot_project.write_text(original, encoding="utf-8")
 
-    # 4. A committed change on a branch is selected via --base main.
+    # 4. Editing a helper preloaded by test_enemy selects it transitively.
+    helper = project / "src" / "enemy_helper.gd"
+    helper_original = helper.read_text(encoding="utf-8")
+    helper.write_text("extends Node\n# touched\n", encoding="utf-8")
+    transitive_junit = tmp_path / "junit-transitive.xml"
+    transitive = _run(
+        project,
+        godot_bin,
+        "test",
+        "--changed",
+        "--junit-xml",
+        str(transitive_junit),
+    )
+    assert transitive.returncode == 0, transitive.stdout + transitive.stderr
+    assert "--changed: 1 of 2 suites selected" in transitive.stdout
+    assert _junit_test_count(transitive_junit) == 1
+    helper.write_text(helper_original, encoding="utf-8")
+    (project / "src" / "enemy.gd").write_text(
+        "extends Node\n", encoding="utf-8"
+    )
+
+    # 5. A committed change on a branch is selected via --base main.
     _git(project, "checkout", "--", "src/enemy.gd")
     _git(project, "checkout", "-b", "feature")
     (project / "src" / "player.gd").write_text(

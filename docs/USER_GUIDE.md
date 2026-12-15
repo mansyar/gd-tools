@@ -419,7 +419,7 @@ gd-tools test [PATHS]... [OPTIONS]
 | `--timeout` | integer | None | Godot import and per-suite process timeout in seconds. |
 | `--show-uncovered` | flag | `false` | Show uncovered lines and branches as Rich panels when coverage is below 100%. Requires `--coverage`; pass both together. |
 | `--no-cache` | flag | `false` | Force plan regeneration, bypassing the coverage plan cache. Only effective with `--coverage`; has no effect without it. |
-| `--changed` | flag | `false` | Run only the suites mapped from git-changed files (working tree vs `HEAD`). A change that maps to no suite falls back to the full suite with a notice; an empty change set exits 0 without launching Godot. |
+| `--changed` | flag | `false` | Run the suites transitively selected from git-changed files by a static GDScript/scene/resource dependency graph (working tree vs `HEAD`; the `foo.gd` → `test_foo.gd` / `foo_test.gd` stem is a fallback edge). `project.godot`/`gd-tools.toml` select all suites, non-runtime files are ignored, and a genuinely unmapped runtime file falls back to the full suite with a notice. An empty change set exits 0 without launching Godot. |
 | `--base` | string | None | With `--changed`: diff committed changes from `merge-base(<ref>, HEAD)` instead of the working tree (the form for pull-request CI). Requires `--changed`; incompatible with `--watch` (exit 2). |
 | `--exitfirst`, `-x` | flag | `false` | Stop dispatching new suites after the first failing suite (test failure or infrastructure error). In-flight suites finish; unstarted suites are reported as skipped and summarized in a `Stopped early: fail-fast after suite <id> (K of M suites skipped)` line. Composes with `--parallel` (pool drains), `--coverage` (partial report), and `--watch` (gate resets per re-run). |
 | `--shard` | string `K/N` | None | Run only suite shard `K` of `N` for CI matrix splitting: suite *i* of the deterministic plan order belongs to shard `(i mod N) + 1`. Applied after `--changed`, before `--parallel`. `--shard 1/1` is valid; malformed values exit 2. Incompatible with `--watch` (exit 2). |
@@ -509,6 +509,38 @@ gd-tools test --snapshot-check
 # Accept new snapshot output after an intentional change, even in CI
 gd-tools test --snapshot-update
 ```
+
+**Changed-file selection (`--changed`):**
+
+`--changed` resolves affected suites through a static GDScript/scene/resource
+dependency graph: editing a helper, `.tscn`, or `.tres` selects every
+transitively dependent suite, with the `foo.gd` → `test_foo.gd` /
+`foo_test.gd` naming stem kept as a fallback edge. A `project.godot` or
+`gd-tools.toml` edit is a global config change that runs all suites;
+non-runtime files are ignored with one concise notice (a non-runtime-only
+change set is a clean no-op); a genuinely unmapped runtime file falls back to
+the full suite with an explicit notice. `--base <ref>` still diffs from
+`merge-base(<ref>, HEAD)` and is unaffected by the graph. The summary reports
+the selected count, and `--verbose` prints each changed file's actual
+graph/stem impacts.
+
+**Watch mode (`--watch`):**
+
+`gd-tools test --watch` runs the full suite once, then re-runs the
+dependency-graph selected suites when a watched file changes. The scope covers
+`.gd`, `.tscn`, `.tres`, and root `project.godot`; atomic editor saves that
+rename a temp file onto a watched path (`moved`) also trigger a run. Multi-file
+batches are resolved through the graph instead of falling back to all suites;
+global config changes run all suites and non-runtime changes are ignored. An
+unmapped runtime file still falls back to the full suite with a notice.
+Coverage settings, including `--min-branch`, are preserved on every re-run.
+
+Hotkeys are available only on an interactive TTY: `a` runs all suites, `f`
+re-runs the last failed suites (a hint is printed when there were none),
+`r`/Enter re-runs the last selection, and `q` quits cleanly. Under `CI=true`
+or a non-TTY stdin the key loop is bypassed entirely and no keys are polled;
+the CLI rejects `--watch` with `CI=true` (exit 2) because watch is a dev-loop
+concern. While idle, `Ctrl+C` also exits 0.
 
 **Native runtime notes:**
 

@@ -23,7 +23,7 @@
 | `pyyaml` | YAML config file generation | Used by `gd-tools init` and config to generate `gdlintrc` and `gdformatrc` (YAML set format; `gdformatrc` fixed to emit YAML `excluded_directories` + `line_length`, 2026-12-14) |
 | `requests` | Query PyPI for update notifications | Used by the `gd-tools` update-check feature (`update_check.py`) |
 | `packaging` | Version comparison for PyPI update check | Used by `gd-tools` update notification feature |
-| `watchdog` | Cross-platform file-system event watching | Used by `gd-tools test --watch` (Watch Mode track, 2026-09-28); observes `.gd` files and feeds the debounce/run loop |
+| `watchdog` | Cross-platform file-system event watching | Used by `gd-tools test --watch` (Watch Mode track, 2026-09-28); observes `.gd` files and feeds the debounce/run loop. 2026-12-15: scope expanded to `.gd`/`.tscn`/`.tres` and root `project.godot`, with atomic-save `moved` events resolved to their destination path; affected-suite selection now uses the static dependency graph in `watch/dep_graph.py` shared with `--changed`. |
 
 ---
 

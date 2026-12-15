@@ -58,7 +58,12 @@ from gd_tools.test_results import (
     build_snapshot_summary,
     format_test_results,
 )
-from gd_tools.watch.mapping import map_changed_file, select_suites_for_changes
+from gd_tools.watch.dep_graph import build_dependency_graph
+from gd_tools.watch.mapping import (
+    classify_changed_paths,
+    map_changed_file,
+    select_for_changes,
+)
 
 
 def run_native_test_command(
@@ -67,6 +72,7 @@ def run_native_test_command(
     min_percent: int | None = None,
     min_branch_percent: int | None = None,
     suite: str | None = None,
+    suite_paths: list[str] | None = None,
     test_name: str | None = None,
     junit_xml: str | None = None,
     no_exit_code: bool = False,
@@ -106,6 +112,7 @@ def run_native_test_command(
             min_percent=min_percent,
             min_branch_percent=min_branch_percent,
             suite=suite,
+            suite_paths=suite_paths,
             test_name=test_name,
             junit_xml=junit_xml,
             no_exit_code=no_exit_code,
@@ -143,6 +150,7 @@ def _run_native_test_command(
     min_percent: int | None = None,
     min_branch_percent: int | None = None,
     suite: str | None = None,
+    suite_paths: list[str] | None = None,
     test_name: str | None = None,
     junit_xml: str | None = None,
     no_exit_code: bool = False,
@@ -171,6 +179,9 @@ def _run_native_test_command(
         coverage: Whether to collect and report native coverage.
         min_percent: Optional coverage threshold.
         suite: Optional exact suite filter.
+        suite_paths: Optional exact set of suite ``res://`` paths to run;
+            intersects discovery and the other filters. Used by watch mode
+            to narrow a multi-suite selection without a full-suite fallback.
         test_name: Optional exact test filter.
         junit_xml: Optional JUnit XML output path.
         no_exit_code: Return test failures instead of raising them.
@@ -221,19 +232,7 @@ def _run_native_test_command(
             output.print_info(
                 f"--changed: no changes detected ({source}); " "nothing to run."
             )
-            return TestResult(
-                total=0,
-                passed=0,
-                failed=0,
-                skipped=0,
-                duration=0.0,
-                junit_xml_path=project_root / ".gd-tools" / "results.xml",
-                coverage_data_path=None,
-                artifact_index_path=None,
-                stdout="",
-                stderr="",
-                test_details=[],
-            )
+            return _empty_test_result(project_root)
 
     godot_info = find_godot(config.godot)
     if not godot_info.is_valid:
@@ -271,6 +270,17 @@ def _run_native_test_command(
         suites = _narrow_changed_suites(
             project_root, suites, changed_files, base
         )
+        if not suites:
+            output.print_info("--changed: no affected suites; nothing to run.")
+            return _empty_test_result(project_root)
+    if suite_paths is not None:
+        allowed_paths = set(suite_paths)
+        suites = [suite for suite in suites if suite.path in allowed_paths]
+        if not suites:
+            output.print_info(
+                "Suite selection matched no suites; nothing to run."
+            )
+            return _empty_test_result(project_root)
     if shard is not None:
         shard_k, shard_n = shard
         total_suites = len(suites)
@@ -280,19 +290,7 @@ def _run_native_test_command(
                 f"--shard {shard_k}/{shard_n}: no suites assigned to this "
                 "shard; nothing to run."
             )
-            return TestResult(
-                total=0,
-                passed=0,
-                failed=0,
-                skipped=0,
-                duration=0.0,
-                junit_xml_path=project_root / ".gd-tools" / "results.xml",
-                coverage_data_path=None,
-                artifact_index_path=None,
-                stdout="",
-                stderr="",
-                test_details=[],
-            )
+            return _empty_test_result(project_root)
         output.print_info(
             f"Running shard {shard_k}/{shard_n} "
             f"({len(suites)} of {total_suites} suites)."
@@ -437,6 +435,7 @@ def _run_native_test_command(
 
     filtered = bool(
         suite is not None
+        or suite_paths is not None
         or test_name is not None
         or (tags is not None and bool(tags))
         or changed
@@ -511,41 +510,104 @@ def _report_interrupted_run(
     )
 
 
+def _empty_test_result(project_root: Path) -> TestResult:
+    """Build a zero-test result for a clean, no-op ``--changed`` run."""
+    return TestResult(
+        total=0,
+        passed=0,
+        failed=0,
+        skipped=0,
+        duration=0.0,
+        junit_xml_path=project_root / ".gd-tools" / "results.xml",
+        coverage_data_path=None,
+        artifact_index_path=None,
+        stdout="",
+        stderr="",
+        test_details=[],
+    )
+
+
 def _narrow_changed_suites(
     project_root: Path,
     suites: list[NativeSuite],
     changed_files: list[Path],
     base: str | None,
 ) -> list[NativeSuite]:
-    """Narrow discovered suites to those mapped from the changed files.
+    """Narrow discovered suites using the dependency-graph change policy.
 
-    Prints the always-on summary line and the per-file mapping detail
-    under ``--verbose``. Falls back to the full suite list when any
-    changed file maps to no selected suite, with a notice per unmapped
-    file (the same contract as watch mode).
+    Prints the always-on summary line and, under ``--verbose``, a per-file
+    detail built from the same graph/stem selection that chose the suites,
+    so a helper reached transitively is no longer reported as unmapped.
+    Global config changes select every suite. Non-runtime changes are
+    ignored cleanly with one concise notice. Unmapped runtime changes still
+    fall back to the full suite with a notice per file (as in watch mode).
     """
     source = "working tree vs HEAD" if base is None else f"base '{base}'"
     # Normalize to project-relative POSIX strings so selection, notices,
     # and verbose detail display identically on every platform.
     changed = [path.as_posix() for path in changed_files]
-    selected, unmapped = select_suites_for_changes(
-        changed, project_root, suites
-    )
-    output.print_info(
-        f"--changed: {len(selected)} of {len(suites)} suites selected "
-        f"({source})"
-    )
+    runtime, global_config, ignored = classify_changed_paths(changed)
+
+    # Scan once and share the graph with both the policy and the per-file
+    # detail, so verbose output never rebuilds it for each changed file.
+    graph = build_dependency_graph(project_root)
+    selection = select_for_changes(changed, project_root, suites, graph=graph)
+
+    if selection.global_change:
+        output.print_info(
+            f"--changed: all {len(suites)} suites selected "
+            "(global config change)"
+        )
+    else:
+        output.print_info(
+            f"--changed: {len(selection.selected)} of {len(suites)} "
+            f"suites selected ({source})"
+        )
+    if ignored and (runtime or global_config):
+        output.print_info(
+            f"--changed: ignoring {len(ignored)} non-runtime change(s)."
+        )
+
+    per_file: dict[str, list[str]] = {}
+    for relative in runtime:
+        impacted = {
+            suite.path for suite in graph.affected_suites([relative], suites)
+        }
+        stem = map_changed_file(project_root / relative, project_root, suites)
+        if stem is not None:
+            impacted.add(stem)
+        per_file[relative] = sorted(impacted)
+
+    global_paths = set(global_config)
+    ignored_paths = set(ignored)
     for path in sorted(changed):
-        mapped = map_changed_file(project_root / path, project_root, suites)
-        detail = mapped if mapped is not None else "no mapping"
+        normalized = path.replace("\\", "/")
+        while normalized.startswith("./"):
+            normalized = normalized[2:]
+        if normalized in global_paths:
+            detail = "global config (all suites)"
+        elif normalized in ignored_paths:
+            detail = "ignored (non-runtime)"
+        else:
+            impacted = per_file.get(normalized, [])
+            if len(impacted) > 1:
+                detail = (
+                    f"transitive dependency ({len(impacted)} suites): "
+                    + ", ".join(impacted)
+                )
+            elif impacted:
+                detail = impacted[0]
+            else:
+                detail = "no mapping"
         output.print_verbose(f"  {path} -> {detail}")
-    if unmapped:
-        for path in unmapped:
+
+    if selection.global_change or selection.unmapped:
+        for path in selection.unmapped:
             output.print_info(
                 f"No suite mapped for '{path}'; running full suite."
             )
         return list(suites)
-    return selected
+    return selection.selected
 
 
 def _test_directories(
