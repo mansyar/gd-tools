@@ -224,7 +224,11 @@ def test_banner_reports_watched_file_count(tmp_path):
         tmp_path, _config(tmp_path), fake_native, [], output, clock
     )
     assert code == 0
-    assert "Watching 2 files. Press Ctrl+C to stop." in output
+    banner = next(line for line in output if line.startswith("Watching "))
+    assert "Watching 2 files" in banner
+    assert ".gd, .tscn, .tres, project.godot" in banner
+    assert "Ctrl+C or 'q' to stop" in banner
+    assert "TTY keys: a=all, f=failed, r/Enter=rerun" in banner
     mock_native.assert_called_once()
 
 

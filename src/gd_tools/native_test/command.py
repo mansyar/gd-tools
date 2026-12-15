@@ -58,6 +58,7 @@ from gd_tools.test_results import (
     build_snapshot_summary,
     format_test_results,
 )
+from gd_tools.watch.dep_graph import build_dependency_graph
 from gd_tools.watch.mapping import (
     classify_changed_paths,
     map_changed_file,
@@ -534,17 +535,24 @@ def _narrow_changed_suites(
 ) -> list[NativeSuite]:
     """Narrow discovered suites using the dependency-graph change policy.
 
-    Prints the always-on summary line and per-file mapping detail under
-    ``--verbose``. Global config changes select every suite. Non-runtime
-    changes are ignored cleanly so they never force a full-suite run.
-    Unmapped runtime changes still fall back to the full suite with a
-    notice per file (the same contract as watch mode).
+    Prints the always-on summary line and, under ``--verbose``, a per-file
+    detail built from the same graph/stem selection that chose the suites,
+    so a helper reached transitively is no longer reported as unmapped.
+    Global config changes select every suite. Non-runtime changes are
+    ignored cleanly with one concise notice. Unmapped runtime changes still
+    fall back to the full suite with a notice per file (as in watch mode).
     """
     source = "working tree vs HEAD" if base is None else f"base '{base}'"
     # Normalize to project-relative POSIX strings so selection, notices,
     # and verbose detail display identically on every platform.
     changed = [path.as_posix() for path in changed_files]
-    selection = select_for_changes(changed, project_root, suites)
+    runtime, global_config, ignored = classify_changed_paths(changed)
+
+    # Scan once and share the graph with both the policy and the per-file
+    # detail, so verbose output never rebuilds it for each changed file.
+    graph = build_dependency_graph(project_root)
+    selection = select_for_changes(changed, project_root, suites, graph=graph)
+
     if selection.global_change:
         output.print_info(
             f"--changed: all {len(suites)} suites selected "
@@ -555,8 +563,21 @@ def _narrow_changed_suites(
             f"--changed: {len(selection.selected)} of {len(suites)} "
             f"suites selected ({source})"
         )
+    if ignored and (runtime or global_config):
+        output.print_info(
+            f"--changed: ignoring {len(ignored)} non-runtime change(s)."
+        )
 
-    _runtime, global_config, ignored = classify_changed_paths(changed)
+    per_file: dict[str, list[str]] = {}
+    for relative in runtime:
+        impacted = {
+            suite.path for suite in graph.affected_suites([relative], suites)
+        }
+        stem = map_changed_file(project_root / relative, project_root, suites)
+        if stem is not None:
+            impacted.add(stem)
+        per_file[relative] = sorted(impacted)
+
     global_paths = set(global_config)
     ignored_paths = set(ignored)
     for path in sorted(changed):
@@ -568,8 +589,16 @@ def _narrow_changed_suites(
         elif normalized in ignored_paths:
             detail = "ignored (non-runtime)"
         else:
-            mapped = map_changed_file(project_root / path, project_root, suites)
-            detail = mapped if mapped is not None else "no mapping"
+            impacted = per_file.get(normalized, [])
+            if len(impacted) > 1:
+                detail = (
+                    f"transitive dependency ({len(impacted)} suites): "
+                    + ", ".join(impacted)
+                )
+            elif impacted:
+                detail = impacted[0]
+            else:
+                detail = "no mapping"
         output.print_verbose(f"  {path} -> {detail}")
 
     if selection.global_change or selection.unmapped:

@@ -1193,16 +1193,25 @@ from `--quiet`, because a shuffled failure cannot be replayed without its seed.
 Both interrupted-run index publishers pass the same seed, so a partial run is
 replayable too. `run_watch_mode()` resolves one seed before its loop and
 forwards that same seed to every re-run, so successive watch runs stay
-comparable.
+comparable. The watch path (`watch/scope.py`, `watch/observer.py`,
+`watch/session.py`, `watch/loop.py`) observes `.gd`, `.tscn`, `.tres` and root
+`project.godot` (atomic-save `moved` events resolve to the destination path),
+feeds multi-file batches through the same dependency graph instead of a
+blanket full run, and exposes TTY hotkeys (`a`/`f`/`r`/Enter/`q`) that are
+bypassed under `CI=true` or a non-TTY stdin.
 
 ### 11.2 orchestrator.py
 
 Runs one Godot process per suite, in a loop, and merges what comes back.
 
 The dispatch order is fixed: `--changed` filtering (in the command layer)
-narrows the plan first, then `--shard K/N` selects the shard's subset of the
-filtered plan, then seeded random ordering permutes the selected suites
-([11.1](#111-commandpy)), and only then does `--parallel` distribute suites. Shard
+narrows the plan first — `watch/dep_graph.py` builds a static graph across
+`.gd`, `.tscn`, `.tres` and root `project.godot`, and `watch/mapping.py`
+selects transitively impacted suites (naming-stem fallback; global config
+runs all; non-runtime ignored; unmapped runtime falls back to all) — then
+`--shard K/N` selects the shard's subset of the filtered plan, then seeded
+random ordering permutes the selected suites ([11.1](#111-commandpy)), and
+only then does `--parallel` distribute suites. Shard
 assignment is a pure round-robin over the deterministic plan order — suite
 *i* (0-based) belongs to shard `(i mod N) + 1` — so selection is stable
 across runs and machines and the coverage plan (built pre-shard) is

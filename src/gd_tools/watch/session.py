@@ -27,7 +27,11 @@ from gd_tools.watch.loop import watch_loop
 from gd_tools.watch.observer import WatchdogEventSource
 from gd_tools.watch.scope import resolve_watched_files
 
-WATCH_BANNER = "Watching {count} files. Press Ctrl+C to stop."
+WATCH_BANNER = (
+    "Watching {count} files (.gd, .tscn, .tres, project.godot; "
+    "atomic-save moves included). Press Ctrl+C or 'q' to stop; "
+    "TTY keys: a=all, f=failed, r/Enter=rerun."
+)
 
 _STATUS_MAP = {
     "pass": "passed",
@@ -92,9 +96,13 @@ def run_watch_mode(
 
     Validates the environment up front (startup failures propagate as
     ``GdToolsError`` so the CLI exits 2), prints the watching banner, then
-    loops: every file save triggers exactly one debounced re-run mapped to
-    the affected suite (full suite when nothing maps). Per-run failures are
-    reported and do not abort the session; only Ctrl+C ends it.
+    loops: a debounced save of a watched ``.gd``/``.tscn``/``.tres`` file
+    (including an atomic-save ``moved`` event) or root ``project.godot``
+    triggers exactly one re-run of the dependency-graph selected affected
+    suites, with a full run for global config or an unmapped runtime file.
+    Per-run failures are reported and do not abort the session; Ctrl+C or
+    the ``q`` hotkey ends it. Hotkeys are active only on a real TTY and are
+    bypassed under ``CI=true``.
 
     Args:
         config: Project configuration.
@@ -135,7 +143,7 @@ def run_watch_mode(
             ``None``); used by tests to drive hotkeys deterministically.
 
     Returns:
-        The process exit code (0 after a clean Ctrl+C shutdown).
+        The process exit code (0 after a clean Ctrl+C or ``q`` shutdown).
     """
     project_root = find_project_root()
     godot_info = find_godot(config.godot)

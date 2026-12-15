@@ -7,7 +7,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from gd_tools.native_test.protocol import NativeSuite
-from gd_tools.watch.dep_graph import build_dependency_graph, normalize_res_path
+from gd_tools.watch.dep_graph import (
+    DependencyGraph,
+    build_dependency_graph,
+    normalize_res_path,
+)
 
 _RUNTIME_SUFFIXES = (".gd", ".tscn", ".tres")
 _GLOBAL_CONFIG_NAMES = ("project.godot", "gd-tools.toml")
@@ -162,6 +166,8 @@ def select_for_changes(
     changed: Iterable[str],
     project_root: Path,
     suites: Sequence[NativeSuite],
+    *,
+    graph: DependencyGraph | None = None,
 ) -> ChangeSelection:
     """Resolve the full selection policy for a batch of changed paths.
 
@@ -174,6 +180,9 @@ def select_for_changes(
         changed: Changed project paths in any form.
         project_root: Root of the Godot project containing ``project.godot``.
         suites: Currently selected native suites from discovery.
+        graph: Optional prebuilt dependency graph. Callers that also render
+            per-file impact details pass it in so the project is scanned
+            once instead of once per consumer.
 
     Returns:
         A :class:`ChangeSelection` describing exactly what should run.
@@ -184,7 +193,8 @@ def select_for_changes(
             selected=list(suites), ignored=ignored, global_change=True
         )
 
-    graph = build_dependency_graph(project_root)
+    if graph is None:
+        graph = build_dependency_graph(project_root)
     matched_paths: set[str] = set()
     unmapped: list[str] = []
     for relative in runtime:

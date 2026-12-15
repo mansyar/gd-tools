@@ -164,8 +164,10 @@ def _validate_shard(
 @click.option(
     "--watch",
     is_flag=True,
-    help="Watch .gd files and re-run affected tests on change "
-    "(native runtime only, interactive sessions).",
+    help="Watch .gd, .tscn, .tres and project.godot files (including "
+    "atomic-save moves) and re-run the dependency-graph selected affected "
+    "suites on change; interactive TTY keys: a=run all, f=rerun failed, "
+    "r/Enter=rerun last, q=quit (native runtime only).",
 )
 @click.option(
     "--changed",

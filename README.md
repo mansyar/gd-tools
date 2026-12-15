@@ -100,7 +100,7 @@ func test_health_starts_at_full() -> void:
 |---------|-------------|
 | `gd-tools init` | Bootstrap a Godot project -- deploy the native test and coverage addons, generate configs. |
 | `gd-tools doctor` | Diagnose the development environment -- Godot, native test addon, coverage addon, tooling; reports legacy GUT artifacts as migration advice. |
-| `gd-tools test` | Run tests with optional coverage, thresholds, and JUnit XML output. Suites must extend `GdToolsTest`; `GutTest` suites are rejected with exit 2 and migration guidance. Accepts optional path arguments to override configured test directories. `--parallel N` runs suites through a bounded worker pool. `--changed` runs only the suites mapped from git-changed files. `--watch` re-runs affected suites on `.gd` file changes. `--durations N` reports the N slowest tests after the run. `--exitfirst` (`-x`) stops dispatching new suites after the first failing suite; `--shard K/N` runs one round-robin shard for CI matrix splitting; `--random-order` (with `--no-random-order` to turn a configured shuffle off) shuffles suite and test-method execution order, and `--seed N` pins the shuffle so a run can be replayed. Every run publishes a machine-readable artifact index under `.gd-tools/artifacts/<run_id>/`. |
+| `gd-tools test` | Run tests with optional coverage, thresholds, and JUnit XML output. Suites must extend `GdToolsTest`; `GutTest` suites are rejected with exit 2 and migration guidance. Accepts optional path arguments to override configured test directories. `--parallel N` runs suites through a bounded worker pool. `--changed` runs the suites transitively selected by a static GDScript/scene/resource dependency graph from git-changed files (global config runs all, non-runtime changes ignored). `--watch` watches `.gd`, `.tscn`, `.tres`, and `project.godot` (including atomic-save moves) with interactive TTY hotkeys. `--durations N` reports the N slowest tests after the run. `--exitfirst` (`-x`) stops dispatching new suites after the first failing suite; `--shard K/N` runs one round-robin shard for CI matrix splitting; `--random-order` (with `--no-random-order` to turn a configured shuffle off) shuffles suite and test-method execution order, and `--seed N` pins the shuffle so a run can be replayed. Every run publishes a machine-readable artifact index under `.gd-tools/artifacts/<run_id>/`. |
 | `gd-tools migrate` | Guided GUT-to-native migration. Default: read-only report with unsupported-construct inventory and proposed base-class rewrites. `--apply` renames clean suites to `GdToolsTest` and translates `.gutconfig.json` into `gd-tools.toml` (merge, never clobber). `--config-only` translates config only. |
 | `gd-tools lint` | Lint GDScript files using gdlint with text, JSON, or GitHub Actions annotation output. Accepts one or more file or directory paths. |
 | `gd-tools format` | Format GDScript files using gdformat with check and diff modes. Accepts one or more file or directory paths. |
@@ -142,17 +142,22 @@ overrides the config for one invocation. The table renders identically under
 `--watch` re-runs and `--parallel` runs.
 
 `--changed` selects suites from git instead of running everything: uncommitted
-changes (staged, unstaged, and untracked) map to suites by the same
-file→suite convention as `--watch` — `src/enemy.gd` selects
-`tests/test_enemy.gd` or `tests/enemy_test.gd`. A change that maps to no
-suite (e.g. `project.godot` or a scene file) falls back to the full suite
-with an explicit notice, so the selection is safe for CI. The summary line
-reports how many suites were selected; per-file mapping detail prints under
-`--verbose`. Add `--base <ref>` to diff committed changes from
-`merge-base(<ref>, HEAD)` instead of the working tree — the form to use on
-pull-request CI. `--changed` composes with `--parallel`, `--coverage`, and
-the `--suite`/`--test`/`--tag` filters (the active filters bound the
-mapping domain); an empty change set exits 0 without launching Godot.
+changes (staged, unstaged, and untracked) are resolved through a static
+GDScript/scene/resource dependency graph, so editing a helper, scene, or
+`.tres` resource selects every transitively dependent suite. The naming
+convention — `src/enemy.gd` selects `tests/test_enemy.gd` or
+`tests/enemy_test.gd` — remains as a fallback edge. A `project.godot` or
+`gd-tools.toml` edit is a global config change that runs all suites, while
+non-runtime files are ignored with one concise notice instead of forcing a
+full run; a genuinely unmapped runtime file still falls back to the full
+suite with an explicit notice, so the selection is safe for CI. The summary
+line reports how many suites were selected, and `--verbose` prints each
+changed file's actual graph/stem impacts. Add `--base <ref>` to diff
+committed changes from `merge-base(<ref>, HEAD)` instead of the working tree
+— unchanged by the graph — the form to use on pull-request CI. `--changed`
+composes with `--parallel`, `--coverage`, and the `--suite`/`--test`/`--tag`
+filters (the active filters bound the mapping domain); an empty change set
+exits 0 without launching Godot.
 
 `--exitfirst` (short form `-x`) stops dispatching **new** suites after the
 first suite whose final result is a failure — a test failure or an
@@ -215,27 +220,33 @@ produced. Only the latest run is retained. See the
 ### Watch Mode
 
 ```bash
-gd-tools test --watch                      # watch .gd files, re-run on change
+gd-tools test --watch                      # watch Godot sources/scenes/config, re-run on change
 gd-tools test --watch --coverage           # every re-run includes coverage
 gd-tools test --watch --tag smoke          # filters apply to every run
 ```
 
-`--watch` runs the full suite once, then keeps watching: saving a `.gd` file
-re-runs the tests affected by the change. The changed file is mapped to its
-suite by convention — `src/enemy.gd` re-runs `tests/test_enemy.gd` or
-`tests/enemy_test.gd` — with a full-suite fallback (announced explicitly)
-when no suite matches. Rapid successive saves are coalesced into a single
-re-run, and a save during a running suite queues exactly one follow-up run.
-The same file→suite mapping powers the non-interactive `gd-tools test
---changed` selection (see [Selecting and Filtering
-Tests](#selecting-and-filtering-tests)).
+`--watch` runs the full suite once, then keeps watching `.gd`, `.tscn`, `.tres`,
+and root `project.godot` files. Editors that save atomically rename a temp file
+onto a watched path (`moved`), which triggers a run too. A save re-runs the
+suites selected by the same dependency graph as `--changed` — including suites
+that depend on the saved helper/scene/resource transitively — with the naming
+stem kept as a fallback edge. A multi-file batch is resolved through the graph
+instead of falling back to all suites; a global config edit runs all suites,
+and a genuinely unmapped runtime file still triggers the announced full-suite
+fallback. Rapid successive saves are coalesced into a single re-run, and a save
+during a running suite queues exactly one follow-up run. Coverage flags,
+including `--min-branch`, are preserved on every re-run.
 
 - Native runtime only: the removed legacy GUT runtime (`--runtime gut`) is
   rejected with exit 2; `GutTest` suites must be migrated (`gd-tools migrate`).
-- Interactive only: `--watch` combined with `CI=true` exits 2.
+- Interactive only: `--watch` combined with `CI=true` exits 2; with a non-TTY
+  stdin the hotkey loop is bypassed and never polls keys. On an interactive
+  TTY, `a` runs all suites, `f` re-runs the last failed suites (with a hint
+  when none failed), `r`/Enter re-runs the last selection, and `q` quits
+  cleanly.
 - The terminal is cleared between runs; the banner shows how many files are
-  watched. While idle, `Ctrl+C` exits 0; interrupting an in-flight run kills
-  its Godot processes and exits 130.
+  watched and which kinds. While idle, `Ctrl+C` or `q` exits 0; interrupting
+  an in-flight run kills its Godot processes and exits 130.
 - Positional path arguments are not supported with `--watch`; the watched
   scope is the project root minus standard excludes (`.godot/`, `.gd-tools/`,
   `.git/`, and the gd-tools addons).
