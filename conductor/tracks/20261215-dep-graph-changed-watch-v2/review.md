@@ -120,7 +120,7 @@ All three phases and all tasks (P1.T1-T3, P2.T1-T3, P3.T1-T3) are accounted for 
 
 ## Doc sync
 
-`pending` — post-review sync pending after review fixes.
+`updated` — README.md, docs/USER_GUIDE.md, and docs/ARCHITECTURE.md updated in Phase 3; `conductor/tech-stack.md` updated with a dated note for the expanded watch scope and dependency-graph selection. No `product.md`/`product-guidelines.md` changes (product changes require explicit user approval); no additional docs changes were required after the review fixes beyond the CLI `--changed` help text already updated in Phase R1.
 
 ## History
 
