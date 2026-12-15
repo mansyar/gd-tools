@@ -24,7 +24,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | RM-9 | Add unified check command, doctor --fix, addons update, and JSON/SARIF parity | feature | high | RM-1 | — | user |
 | RM-21 | Add universal --json CLI envelope, strict stdout/stderr hygiene, and compact agent failure & uncovered-coverage output | feature | high | RM-3 | — | user |
-| RM-12 | Build GDScript/scene dependency graph for --changed and interactive --watch v2 | feature | medium | RM-2 | — | user |
+| RM-12 | Build GDScript/scene dependency graph for --changed and interactive --watch v2 | feature | medium | 20261214-native-runtime-orchestrator-cache-bugs | 20261215-dep-graph-changed-watch-v2 | user |
 | RM-13 | Upgrade HTML coverage report with full source context and multi-format output | feature | medium | RM-3 | — | user |
 | RM-14 | Upgrade Godot Editor Plugin with test tree, click-to-jump, and lint/format actions | feature | medium | RM-5 | — | user |
 | RM-15 | Publish reusable cached GitHub Action (setup-gd-tools) | feature | medium | RM-7 | — | user |
