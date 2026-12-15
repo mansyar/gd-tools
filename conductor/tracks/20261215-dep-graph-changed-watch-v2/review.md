@@ -5,11 +5,11 @@
 - **Branch:** `t3/implement-dep-graph-changed-watch-v2`
 - **Range:** `71f67f7c904b3dbffae4c917b641c22f3adbb6eb..5dd51acd`
 - **Date:** `2026-12-15`
-- **Verdict:** `BLOCK`
+- **Verdict:** `PASS`
 
 ## Summary
 
-The dependency-graph builder, `--changed` selection policy, expanded watch scope and atomic-save `moved` event handling, multi-suite watch narrowing, `--min-branch` forwarding, documentation sync, and full static/test suite verification (2411 passed, 10 skipped, 94.86% line coverage) are well-structured and cleanly implemented. However, the new `is_full` shortcut in `run_watch_mode` drops the `--suite` CLI filter whenever watch mode is started with `--suite`, causing every suite in the project to execute instead of the requested suite (High). Additionally, the POSIX key reader in `watch_loop` polls stdin in canonical mode before toggling raw mode, preventing single-key hotkeys without Enter and turning trailing newlines into duplicate reruns (Medium), alongside four low-severity maintainability and scope-consistency items.
+Round 1 (`BLOCK`) found one High, one Medium, and four Low issues in the initial implementation; all six findings (F1–F6) were resolved at root cause in Phase R1 (`f8f7e9a6`) with targeted regression tests, and the full configured suite re-passed afterwards (`ruff`, `black`, `CI=true pytest`: 2421 passed, 10 skipped, 94.99% line coverage). The round-2 delta re-review confirmed every finding fixed and reported zero new findings: `PASS`. The dependency-graph builder, `--changed` selection policy, expanded watch scope and atomic-save `moved` event handling, multi-suite watch narrowing, `--suite` and `--min-branch` preservation, interactive hotkeys with POSIX cbreak restore, documentation sync, and full verification are ready for completion.
 
 ## Verification
 
@@ -41,6 +41,8 @@ The dependency-graph builder, `--changed` selection policy, expanded watch scope
 | AC-5 | P3.T3 | `ruff`, `black`, full `CI=true pytest` | covered |
 
 ## Findings
+
+All round-1 findings below were fixed in Phase R1 (`f8f7e9a6`) and verified fixed in the round-2 delta re-review.
 
 ### Critical
 
@@ -125,3 +127,4 @@ All three phases and all tasks (P1.T1-T3, P2.T1-T3, P3.T1-T3) are accounted for 
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | BLOCK | 0 | 1 | 1 | 4 | 0 |
+| 2 | PASS | 0 | 0 | 0 | 0 | 6 |
