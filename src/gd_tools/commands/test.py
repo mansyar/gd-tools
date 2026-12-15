@@ -1,13 +1,19 @@
 """The ``test`` command: run GDScript tests with the native runtime."""
 
 import os
+from dataclasses import asdict
 
 import click
 
 from ..addon_check import check_coverage_addon_gate
 from ..config import ConfigError, load_config
-from ..errors import GdToolsError, TestFailureError
-from ..json_envelope import set_data_payload
+from ..coverage import reporter
+from ..errors import (
+    CoverageThresholdError,
+    GdToolsError,
+    TestFailureError,
+)
+from ..json_envelope import capture_error, set_data_payload
 from ..native_test.command import run_native_test_command
 from ..output import set_compact_mode
 from ..test_results import build_compact_failures
@@ -42,6 +48,40 @@ def _result_payload(result, *, status: str | None = None) -> dict:
             getattr(result, "test_details", None) or []
         ),
     }
+
+
+def _threshold_payload(error: CoverageThresholdError) -> dict:
+    """Build the payload for a coverage-threshold failure after a run.
+
+    The error carries both the aggregated :class:`TestResult` and the
+    :class:`ReportResult` computed before the threshold check failed, so a
+    gated run still reports its totals and coverage details.
+
+    Args:
+        error: The threshold error re-raised by the native runner.
+
+    Returns:
+        A JSON-safe payload with the test breakdown and coverage details.
+    """
+    result = getattr(error, "result", None)
+    payload = (
+        _result_payload(result, status="failed")
+        if result is not None
+        else _error_payload("failed")
+    )
+    report = getattr(error, "report_result", None)
+    summary = getattr(report, "summary", None)
+    payload["coverage"] = {
+        "status": "failed",
+        "output_path": (
+            str(report.output_path) if report is not None else None
+        ),
+        "summary": asdict(summary) if summary is not None else {},
+        "uncovered": reporter.build_uncovered_summaries(
+            getattr(report, "file_summaries", None) or []
+        ),
+    }
+    return payload
 
 
 def _error_payload(status: str) -> dict:
@@ -334,6 +374,7 @@ def test(
     try:
         config = load_config()
     except ConfigError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         set_data_payload(_error_payload("error"))
         ctx = click.get_current_context()
@@ -447,6 +488,7 @@ def test(
             )
             set_data_payload(_result_payload(test_result))
     except TestFailureError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         failed_result = getattr(e, "result", None)
         set_data_payload(
@@ -462,7 +504,14 @@ def test(
         set_data_payload(_error_payload("interrupted"))
         ctx = click.get_current_context()
         ctx.exit(130)
+    except CoverageThresholdError as e:
+        capture_error(e)
+        click.echo(f"Error: {e}", err=True)
+        set_data_payload(_threshold_payload(e))
+        ctx = click.get_current_context()
+        ctx.exit(e.exit_code)
     except GdToolsError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         set_data_payload(_error_payload("error"))
         ctx = click.get_current_context()

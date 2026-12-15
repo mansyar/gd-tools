@@ -13,8 +13,10 @@ from gd_tools.errors import GdToolsError
 from gd_tools.json_envelope import (
     SCHEMA_VERSION,
     build_envelope,
+    capture_error,
     capture_warning,
     drain_data_payload,
+    drain_errors,
     drain_warnings,
     emit_envelope,
     error_entry,
@@ -88,6 +90,43 @@ class TestDataPayloadState:
         reset_json_mode()
         set_data_payload({"ok": True})
         assert drain_data_payload() == {"ok": True}
+
+
+class TestCapturedErrors:
+    """F3: commands record caught errors for the group-level envelope."""
+
+    def test_capture_only_in_json_mode(self) -> None:
+        reset_json_mode()
+        capture_error(GdToolsError("ignored"))
+        assert drain_errors() == []
+        set_json_mode(True)
+        capture_error(GdToolsError("kept"))
+        assert drain_errors() == [
+            {"code": "GdToolsError", "message": "kept", "hint": None}
+        ]
+        assert drain_errors() == []
+
+    def test_reset_clears_captured_errors(self) -> None:
+        set_json_mode(True)
+        capture_error(GdToolsError("first"))
+        reset_json_mode()
+        assert drain_errors() == []
+
+    def test_capture_exception_or_prebuilt_entry(self) -> None:
+        set_json_mode(True)
+        capture_error(ValueError("boom"))
+        capture_error(error_entry("Custom", "explicit", "hint"))
+        assert drain_errors() == [
+            {"code": "ValueError", "message": "boom", "hint": None},
+            {"code": "Custom", "message": "explicit", "hint": "hint"},
+        ]
+
+    def test_drain_returns_copy(self) -> None:
+        set_json_mode(True)
+        capture_error(ValueError("boom"))
+        errors = drain_errors()
+        errors.append(error_entry("Extra", "extra"))
+        assert drain_errors() == []
 
 
 class TestEnvelopeShape:

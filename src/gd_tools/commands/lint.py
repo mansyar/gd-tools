@@ -3,7 +3,7 @@
 import click
 
 from ..config import ConfigError, load_config
-from ..json_envelope import set_data_payload
+from ..json_envelope import capture_error, set_data_payload
 from ..lint_runner import (
     format_lint_github_actions,
     format_lint_json,
@@ -68,6 +68,7 @@ def lint(paths, report_format, fix, lint_config, jobs, no_cache):
     try:
         config = load_config()
     except ConfigError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(2)

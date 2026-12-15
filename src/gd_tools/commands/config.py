@@ -18,7 +18,7 @@ from ..config import (
     load_config,
     validate_paths,
 )
-from ..json_envelope import set_data_payload
+from ..json_envelope import capture_error, set_data_payload
 from ..schema import generate_schema_text
 
 if sys.version_info >= (3, 11):
@@ -63,6 +63,7 @@ def config_show(format, as_json):
     try:
         resolved_config = load_config()
     except ConfigError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         set_data_payload(
             {
@@ -131,6 +132,7 @@ def validate():
     try:
         project_root = find_project_root()
     except ConfigError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         set_data_payload(
             {

@@ -20,6 +20,7 @@ SCHEMA_VERSION = 1
 _json_mode = False
 _warnings: list[str] = []
 _data_payload: dict[str, Any] = {}
+_captured_errors: list[dict[str, Any]] = []
 
 
 def set_json_mode(enabled: bool) -> None:
@@ -43,11 +44,12 @@ def is_json_mode() -> bool:
 
 
 def reset_json_mode() -> None:
-    """Disable JSON mode and clear collected warnings and command data."""
+    """Disable JSON mode and clear collected warnings, data, and errors."""
     global _json_mode
     _json_mode = False
     _warnings.clear()
     _data_payload.clear()
+    _captured_errors.clear()
 
 
 def set_data_payload(data: dict[str, Any]) -> None:
@@ -166,6 +168,37 @@ def error_from_exception(exc: BaseException) -> dict[str, Any]:
         structured["message"],
         structured["hint"],
     )
+
+
+def capture_error(exc_or_entry: BaseException | dict[str, Any]) -> None:
+    """Record a structured error for a caught subcommand exception.
+
+    Subcommands that catch a :class:`GdToolsError` and convert it to
+    ``ctx.exit(...)`` would otherwise collapse to a generic ``CommandError``
+    in the group-level envelope.  Calling this in the ``except`` block keeps
+    the real code, message, and hint.  No-op outside JSON mode.
+
+    Args:
+        exc_or_entry: An exception to convert, or an already-structured
+            ``{code, message, hint}`` mapping.
+    """
+    if not _json_mode:
+        return
+    if isinstance(exc_or_entry, dict):
+        _captured_errors.append(dict(exc_or_entry))
+    else:
+        _captured_errors.append(error_from_exception(exc_or_entry))
+
+
+def drain_errors() -> list[dict[str, Any]]:
+    """Return and clear structured errors captured during this invocation.
+
+    Returns:
+        A fresh list of captured ``{code, message, hint}`` mappings.
+    """
+    drained = list(_captured_errors)
+    _captured_errors.clear()
+    return drained
 
 
 def exit_code_from_exception(exc: BaseException) -> int:

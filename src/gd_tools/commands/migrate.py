@@ -7,7 +7,7 @@ import click
 
 from .. import output
 from ..config import ConfigError, find_project_root, load_config
-from ..json_envelope import set_data_payload
+from ..json_envelope import capture_error, set_data_payload
 from ..migration.apply import apply_migration, plan_rewrites
 from ..migration.gutconfig import translate_gutconfig
 from ..migration.reporter import render_migration_report
@@ -54,6 +54,7 @@ def migrate(path, apply, config_only):
         )
         report = build_migration_report(project_root, suites)
     except (ConfigError, MigrationScanError) as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         set_data_payload(
             {

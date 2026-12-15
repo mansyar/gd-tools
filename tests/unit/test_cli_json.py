@@ -5,6 +5,7 @@ Covers AC-1 (one parseable envelope across success/failure) and AC-2
 """
 
 import json
+from pathlib import Path
 from unittest.mock import patch
 
 import click
@@ -63,6 +64,41 @@ class TestHelpPassThrough:
         assert "Usage:" in result.stdout
         with pytest.raises(json.JSONDecodeError):
             json.loads(result.stdout)
+
+
+class TestRootParseErrorsJson:
+    """Root parse failures are wrapped in one envelope (R1-T1, F1/F5)."""
+
+    def test_bad_project_path_emits_envelope(self, tmp_path: Path) -> None:
+        missing = tmp_path / "no-such-project"
+        result = CliRunner().invoke(
+            cli, ["--json", "--project", str(missing), "doctor"]
+        )
+        assert result.exit_code == 2
+        envelope = _parse_stdout(result)
+        assert envelope["ok"] is False
+        assert envelope["exit_code"] == 2
+        assert envelope["command"] == "doctor"
+        assert envelope["errors"][0]["code"] == "BadParameter"
+        assert "no-such-project" in json.dumps(envelope["errors"])
+        assert "Error:" in result.stderr
+
+    def test_unknown_root_option_emits_envelope(self) -> None:
+        result = CliRunner().invoke(cli, ["--json", "--bogus", "doctor"])
+        assert result.exit_code == 2
+        envelope = _parse_stdout(result)
+        assert envelope["errors"][0]["code"] == "NoSuchOption"
+        assert envelope["command"] == "doctor"
+        assert "Error:" in result.stderr
+
+    def test_unknown_short_subcommand_flag_emits_envelope(self) -> None:
+        """``-h`` is not a Click alias; it is a usage error, not help."""
+        result = CliRunner().invoke(cli, ["--json", "doctor", "-h"])
+        assert result.exit_code == 2
+        envelope = _parse_stdout(result)
+        assert envelope["errors"][0]["code"] == "NoSuchOption"
+        assert envelope["errors"][0]["message"]
+        assert "Error:" in result.stderr
 
 
 class TestSuccessEnvelope:

@@ -156,6 +156,36 @@ def test_uncovered_summary_multiple_branches_are_deterministic():
     assert summary["summary"] == "res://player.gd: 1 [branch 28, 30]"
 
 
+def test_uncovered_summary_keeps_branches_with_missing_types():
+    """F6: a short branch-type list must not silently drop entries."""
+    summary = build_uncovered_summary(
+        _file_summary(
+            lines=[1],
+            branches=[10, 20],
+            branch_types=["if_true"],
+        )
+    )
+    assert summary["uncovered_branches"] == [
+        {"line": 10, "type": "if"},
+        {"line": 20, "type": "unknown"},
+    ]
+
+
+def test_uncovered_summary_keeps_extra_branch_types():
+    """F6: extra branch types are retained with an unknown line."""
+    summary = build_uncovered_summary(
+        _file_summary(
+            lines=[1],
+            branches=[10],
+            branch_types=["if_true", "else"],
+        )
+    )
+    assert summary["uncovered_branches"] == [
+        {"line": 10, "type": "if"},
+        {"line": "unknown", "type": "else"},
+    ]
+
+
 def test_uncovered_summaries_omit_covered_files_and_empty_input():
     """Fully covered files and empty coverage produce no summaries."""
     covered = _file_summary(lines=[], branches=[])

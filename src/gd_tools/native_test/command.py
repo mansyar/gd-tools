@@ -472,6 +472,9 @@ def _run_native_test_command(
         test_failure.result = result
         raise test_failure
     if coverage_error is not None:
+        # Keep the full test breakdown available to the command layer even
+        # though the threshold failure short-circuits the return value.
+        coverage_error.result = result
         raise coverage_error
     return result
 

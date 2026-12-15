@@ -8,7 +8,7 @@ import click
 from .. import output
 from ..config import ConfigError, find_project_root
 from ..errors import GdToolsError
-from ..json_envelope import set_data_payload
+from ..json_envelope import capture_error, set_data_payload
 from ..pre_commit import (
     STATUS_ADDED,
     STATUS_NOTHING_TO_DO,
@@ -111,6 +111,7 @@ def install_hooks(install_all, hooks, non_interactive):
             selection=selection, project_root=project_root
         )
     except GdToolsError as e:
+        capture_error(e)
         output.print_error(str(e))
         ctx = click.get_current_context()
         ctx.exit(e.exit_code)

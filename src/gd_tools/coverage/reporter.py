@@ -12,6 +12,7 @@ Python reporting).
 
 from __future__ import annotations
 
+import itertools
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -637,10 +638,10 @@ def build_uncovered_summary(fs: FileSummary) -> dict[str, Any]:
                 "line": line,
                 "type": _BRANCH_TYPE_DISPLAY.get(arm_type, arm_type),
             }
-            for line, arm_type in zip(
+            for line, arm_type in itertools.zip_longest(
                 fs.uncovered_branches,
                 fs.uncovered_branch_types,
-                strict=False,
+                fillvalue="unknown",
             )
         ],
         "branch_annotation": annotation,

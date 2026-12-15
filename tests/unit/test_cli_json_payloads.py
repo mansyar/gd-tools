@@ -19,10 +19,17 @@ from click.testing import CliRunner
 
 from gd_tools.cli import cli
 from gd_tools.config import GdToolsConfig
+from gd_tools.coverage.reporter import (
+    CoverageSummary,
+    FileSummary,
+    ReportResult,
+)
 from gd_tools.doctor import CheckResult, DoctorResult
 from gd_tools.errors import (
     ConfigError,
+    CoveragePlaytestError,
     CoverageThresholdError,
+    GdToolsError,
     TestFailureError,
 )
 from gd_tools.format_runner import FormatResult
@@ -140,7 +147,7 @@ def test_format_json_payload():
         files_needing_format=1,
         files_needing_format_paths=["res://a.gd"],
         files_skipped=0,
-        diffs={"res://a.gd": "diff"},
+        diffs=["--- a.gd\n+++ a.gd\n@@ -1 +1 @@\n-old\n+new\n"],
     )
     with (
         patch(
@@ -155,6 +162,7 @@ def test_format_json_payload():
     assert data["files_formatted"] == 2
     assert data["check"] is False
     assert data["files_needing_format_paths"] == ["res://a.gd"]
+    assert data["diffs"] == ["--- a.gd\n+++ a.gd\n@@ -1 +1 @@\n-old\n+new\n"]
 
 
 # ---------------------------------------------------------------------------
@@ -334,9 +342,84 @@ def test_test_json_payload_failure():
     envelope = _parse(result)
     assert envelope["data"]["status"] == "failed"
     assert envelope["data"]["failed"] == 1
-    # The command layer converts a caught TestFailureError into a normal
-    # exit(1), so the envelope carries the generic nonzero-exit entry.
-    assert envelope["errors"][0]["code"] == "CommandError"
+    # A caught command error keeps its structured identity in the envelope
+    # instead of being flattened into a generic nonzero-exit entry (F3).
+    assert envelope["errors"][0] == {
+        "code": "TestFailureError",
+        "message": "3 tests failed",
+        "hint": None,
+    }
+
+
+def test_test_json_payload_coverage_threshold_failure():
+    result = _test_result(total=3, passed=2, failed=0)
+    summary = CoverageSummary(
+        line_rate=0.5,
+        branch_rate=0.5,
+        covered_lines=1,
+        total_lines=2,
+        covered_branches=1,
+        total_branches=2,
+    )
+    report = ReportResult(
+        output_path=Path("coverage.json"),
+        format="json",
+        summary=summary,
+        file_summaries=[
+            FileSummary(
+                file_id=1,
+                path="res://a.gd",
+                line_rate=0.5,
+                branch_rate=0.5,
+                covered_lines=1,
+                total_lines=2,
+                covered_branches=1,
+                total_branches=2,
+                uncovered_lines=[2],
+                uncovered_branches=[2],
+                uncovered_branch_types=["if"],
+            )
+        ],
+        threshold_met=False,
+    )
+    failure = CoverageThresholdError(
+        "coverage below minimum", report_result=report
+    )
+    failure.result = result
+    cli_result = _invoke_test({"side_effect": failure})
+    assert cli_result.exit_code == 1
+    envelope = _parse(cli_result)
+    assert envelope["errors"][0] == {
+        "code": "CoverageThresholdError",
+        "message": "coverage below minimum",
+        "hint": None,
+    }
+    data = envelope["data"]
+    assert data["status"] == "failed"
+    assert data["total"] == 3
+    assert data["passed"] == 2
+    assert data["failed"] == 0
+    assert data["failures"] == []
+    coverage = data["coverage"]
+    assert coverage["status"] == "failed"
+    assert coverage["output_path"] == "coverage.json"
+    assert coverage["summary"]["line_rate"] == 0.5
+    assert coverage["uncovered"][0]["path"] == "res://a.gd"
+    assert coverage["uncovered"][0]["uncovered_branches"] == [
+        {"line": 2, "type": "if"}
+    ]
+
+
+def test_test_json_payload_config_error():
+    cli_result = _invoke_test({"side_effect": ConfigError("bad config")})
+    assert cli_result.exit_code == 2
+    envelope = _parse(cli_result)
+    assert envelope["errors"][0] == {
+        "code": "ConfigError",
+        "message": "bad config",
+        "hint": None,
+    }
+    assert envelope["data"]["status"] == "error"
 
 
 def test_coverage_report_json_payload():
@@ -422,6 +505,28 @@ def test_coverage_show_json_payload_threshold_failure():
     assert data["min"] is None
 
 
+def test_coverage_show_json_payload_error():
+    with (
+        patch(
+            "gd_tools.commands.coverage.load_config",
+            return_value=GdToolsConfig(),
+        ),
+        patch(
+            "gd_tools.commands.coverage.show_coverage_summary",
+            side_effect=GdToolsError("no coverage data", exit_code=2),
+        ),
+    ):
+        result = CliRunner().invoke(cli, ["--json", "coverage", "show"])
+    assert result.exit_code == 2
+    envelope = _parse(result)
+    assert envelope["errors"][0] == {
+        "code": "GdToolsError",
+        "message": "no coverage data",
+        "hint": None,
+    }
+    assert envelope["data"]["status"] == "error"
+
+
 def test_coverage_save_baseline_json_payload():
     with (
         patch(
@@ -490,3 +595,36 @@ def test_coverage_run_json_payload():
     data = _parse(result)["data"]
     assert data["scene"] == "main.tscn"
     assert data["output_path"] == "play.json"
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_code"),
+    [
+        (CoveragePlaytestError("scene missing"), "CoveragePlaytestError"),
+        (GdToolsError("bad config", exit_code=2), "GdToolsError"),
+    ],
+)
+def test_coverage_run_json_payload_error(error, expected_code):
+    with (
+        patch(
+            "gd_tools.commands.coverage.load_config",
+            return_value=GdToolsConfig(),
+        ),
+        patch(
+            "gd_tools.commands.coverage.check_coverage_addon_gate",
+            return_value=None,
+        ),
+        patch(
+            "gd_tools.commands.coverage.run_playtest_coverage",
+            side_effect=error,
+        ),
+    ):
+        result = CliRunner().invoke(
+            cli, ["--json", "coverage", "run", "--scene", "main.tscn"]
+        )
+    assert result.exit_code == 2
+    envelope = _parse(result)
+    assert envelope["errors"][0]["code"] == expected_code
+    assert envelope["errors"][0]["message"] == str(error)
+    assert envelope["data"]["status"] == "error"
+    assert envelope["data"]["scene"] == "main.tscn"

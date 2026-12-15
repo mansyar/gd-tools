@@ -6,7 +6,7 @@ from rich.syntax import Syntax
 from .. import output
 from ..config import ConfigError, load_config
 from ..format_runner import run_format
-from ..json_envelope import set_data_payload
+from ..json_envelope import capture_error, set_data_payload
 
 
 @click.command()
@@ -35,6 +35,7 @@ def format(paths, check, diff, jobs, no_cache):
     try:
         config = load_config()
     except ConfigError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(2)

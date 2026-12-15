@@ -23,7 +23,7 @@ from ..errors import (
     CoverageThresholdError,
     GdToolsError,
 )
-from ..json_envelope import set_data_payload
+from ..json_envelope import capture_error, set_data_payload
 from ..output import set_compact_mode
 
 
@@ -103,6 +103,7 @@ def report(report_format, format_alias, output_dir, html_open):
     try:
         config = load_config()
     except ConfigError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         set_data_payload(
             {
@@ -139,6 +140,7 @@ def report(report_format, format_alias, output_dir, html_open):
             except (OSError, webbrowser.Error) as e:
                 click.echo(f"Warning: could not open browser: {e}", err=True)
     except GdToolsError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(e.exit_code)
@@ -152,6 +154,7 @@ def merge(files, output):
     try:
         config = load_config()
     except ConfigError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(2)
@@ -169,6 +172,7 @@ def merge(files, output):
             }
         )
     except GdToolsError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(e.exit_code)
@@ -192,6 +196,7 @@ def show(min, min_branch, compact):
     try:
         config = load_config()
     except ConfigError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(2)
@@ -216,6 +221,7 @@ def show(min, min_branch, compact):
             summary_out=summary,
         )
     except CoverageThresholdError as e:
+        capture_error(e)
         set_data_payload(
             {
                 "min": min,
@@ -229,6 +235,18 @@ def show(min, min_branch, compact):
         ctx = click.get_current_context()
         ctx.exit(1)
     except GdToolsError as e:
+        capture_error(e)
+        # A generic GdToolsError still means the command failed; keep the
+        # payload status consistent with the non-zero exit code (F4).
+        set_data_payload(
+            {
+                "min": min,
+                "min_branch": min_branch,
+                "status": "error",
+                "summary": summary,
+                "uncovered": uncovered,
+            }
+        )
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(e.exit_code)
@@ -240,6 +258,7 @@ def save_baseline_cmd():
     try:
         config = load_config()
     except ConfigError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(2)
@@ -249,6 +268,7 @@ def save_baseline_cmd():
         set_data_payload({"baseline_path": str(baseline_path)})
         click.echo(f"Baseline saved to: {baseline_path}")
     except GdToolsError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(e.exit_code)
@@ -335,6 +355,7 @@ def diff_cmd(
     try:
         config = load_config()
     except ConfigError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(2)
@@ -372,6 +393,7 @@ def diff_cmd(
                 fail_on_regression=fail_on_regression,
             )
     except GdToolsError as e:
+        capture_error(e)
         set_data_payload({**diff_payload, "status": "error"})
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
@@ -413,6 +435,7 @@ def run(scene, timeout, min_percent, min_branch_percent, report_format):
     try:
         config = load_config()
     except ConfigError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(2)
@@ -455,6 +478,7 @@ def run(scene, timeout, min_percent, min_branch_percent, report_format):
             click.echo(annotations, nl=False)
         click.echo(f"Report written to: {result.output_path}")
     except CoverageThresholdError as e:
+        capture_error(e)
         set_data_payload(
             {
                 **run_payload,
@@ -476,10 +500,14 @@ def run(scene, timeout, min_percent, min_branch_percent, report_format):
         ctx = click.get_current_context()
         ctx.exit(e.exit_code)
     except CoveragePlaytestError as e:
+        capture_error(e)
+        set_data_payload({**run_payload, "status": "error"})
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(2)
     except GdToolsError as e:
+        capture_error(e)
+        set_data_payload({**run_payload, "status": "error"})
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(e.exit_code)
