@@ -62,3 +62,15 @@
 - F2 tests run on Windows CI because POSIX terminal modules and `os.name` are monkeypatched; the injected `terminal_setup` seam verifies setup/restore lifecycle without a real TTY.
 - All lint, format and test commands ran synchronously in the foreground. No push, merge, rebase, reset or checkout was performed.
 - `## Primary verification` is reserved for the primary to append.
+
+## Primary verification
+
+Independent primary verification on checkpoint `f8f7e9a6`:
+
+| Layer | Command | Exit | Result |
+| --- | --- | --- | --- |
+| static | `ruff check src/ tests/` | 0 | All checks passed! |
+| static | `black --check src/ tests/` | 0 | 213 files would be left unchanged. |
+| unit | `$env:CI='true'; pytest tests/unit/ -k "watch or changed or dep_graph" --no-cov -q` | 0 | 188 passed, 1904 deselected in 4.91s |
+
+Diff scope inspected (`10f18233..f8f7e9a6`): all changes within Phase R1 Touches. Verified F1 (`suite_filter` initialized from session `suite`; new unit tests), F2 (POSIX cbreak enabled once and restored in `finally`; Windows/CI behavior unchanged), F3 (`dep_graph` uses shared `resolve_watched_files`), F4 (root-only global config in scope/mapping), F5 (docstring narrowed), F6 (`--changed` help text updated). Full-suite re-verification run separately after review-fix acceptance and recorded in `verification/integrated.md`.

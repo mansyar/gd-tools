@@ -62,8 +62,11 @@
 - **Covers:** F1, F2, F3, F4, F5, F6
 - **Touches:** `src/gd_tools/watch/session.py`, `src/gd_tools/watch/loop.py`, `src/gd_tools/watch/dep_graph.py`, `src/gd_tools/watch/scope.py`, `src/gd_tools/watch/mapping.py`, `src/gd_tools/commands/test.py`, `tests/unit/**`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/ -k "watch or changed or dep_graph" --no-cov`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** f8f7e9a6
+- **Evidence:** conductor/tracks/20261215-dep-graph-changed-watch-v2/verification/phase-R1.md
 
-- [ ] **R1.T1: Resolve F1 — preserve `--suite` filter in watch full runs** — covers: F1
-- [ ] **R1.T2: Resolve F2 — POSIX cbreak single-key hotkey reading** — covers: F2
-- [ ] **R1.T3: Resolve F3-F6 — dedupe graph scan, root-only global config, docstring, `--changed` help** — covers: F3, F4, F5, F6
+- [x] **R1.T1: Resolve F1 — preserve `--suite` filter in watch full runs** — covers: F1
+- [x] **R1.T2: Resolve F2 — POSIX cbreak single-key hotkey reading** — covers: F2
+- [x] **R1.T3: Resolve F3-F6 — dedupe graph scan, root-only global config, docstring, `--changed` help** — covers: F3, F4, F5, F6
