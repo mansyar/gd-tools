@@ -2,13 +2,13 @@
   "id": "20261215-dep-graph-changed-watch-v2",
   "title": "Build GDScript/scene dependency graph for --changed and interactive --watch v2",
   "type": "feature",
-  "status": "in_progress",
+  "status": "complete",
   "priority": "medium",
   "depends_on": [
     "20261214-native-runtime-orchestrator-cache-bugs"
   ],
   "created_at": "2026-12-15T05:29:04Z",
-  "updated_at": "2026-12-15T19:30:00Z",
+  "updated_at": "2026-12-15T19:45:00Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "t3/implement-dep-graph-changed-watch-v2",
@@ -24,10 +24,10 @@
   "review_verdict": "PASS",
   "review_rounds": 2,
   "doc_sync": "updated",
-  "pr_url": null,
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/68",
   "reverted_at": null,
   "revert_commit": null,
   "revert_pr_url": null,
-  "archived_at": null,
-  "archive_path": null
+  "archived_at": "2026-12-15T19:45:00Z",
+  "archive_path": "conductor/archive/20261215-dep-graph-changed-watch-v2"
 }
