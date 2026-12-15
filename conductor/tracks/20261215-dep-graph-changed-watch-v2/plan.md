@@ -46,11 +46,11 @@
 - **Covers:** NFR-1, NFR-2, NFR-3, AC-5
 - **Touches:** `src/gd_tools/watch/**`, `src/gd_tools/native_test/command.py`, `tests/**`, `docs/**`, `README.md`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest`
-- **Status:** pending
-- **Result:** none
-- **Checkpoint:** none
-- **Evidence:** none
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** a61f4bae
+- **Evidence:** conductor/tracks/20261215-dep-graph-changed-watch-v2/verification/phase-3.md
 
-- [ ] **P3.T1: Polish `--changed` / `--watch` summary diagnostics and edge-case messaging** — covers: FR-2, FR-5
-- [ ] **P3.T2: Update documentation (`docs/` / `README.md`) describing dependency-graph `--changed` and interactive `--watch` v2** — covers: NFR-3
-- [ ] **P3.T3: Run full static checks and complete `CI=true pytest` verification suite** — covers: NFR-3, AC-5
+- [x] **P3.T1: Polish `--changed` / `--watch` summary diagnostics and edge-case messaging** — covers: FR-2, FR-5
+- [x] **P3.T2: Update documentation (`docs/` / `README.md`) describing dependency-graph `--changed` and interactive `--watch` v2** — covers: NFR-3
+- [x] **P3.T3: Run full static checks and complete `CI=true pytest` verification suite** — covers: NFR-3, AC-5

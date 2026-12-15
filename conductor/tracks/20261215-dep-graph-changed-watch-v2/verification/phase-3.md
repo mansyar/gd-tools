@@ -90,3 +90,15 @@ Full raw output: `C:\Users\Ansyar\AppData\Local\Temp\opencode\phase3-verify.log`
   (a suite preloads a helper that the test edits), so it was added rather
   than relying on Phase 2 unit/integration coverage alone.
 - The primary agent should append `## Primary verification` below.
+
+## Primary verification
+
+Independent primary verification on checkpoint `a61f4bae` (rework commit `97952ed9` changed only this evidence file; `git diff --name-only 06a15c20..HEAD -- . ':!conductor'` was empty before acceptance):
+
+| Layer | Command | Exit | Result |
+| --- | --- | --- | --- |
+| full | `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest` (via Git Bash) | 0 | `ruff` all checks passed; `black` 213 files unchanged; 2411 passed, 10 skipped in 1356.54s (0:22:36); total coverage 94.86% (gate 80%) |
+
+Full log: `C:\Users\Ansyar\AppData\Local\Temp\opencode\primary-phase3-verify.log`.
+
+Diff scope inspected across `ff3e3ca2..a61f4bae`: all changes within Phase 3 Touches except the recorded `src/gd_tools/commands/test.py` CLI `--watch` help-text deviation (smallest necessary change for P3.T1). No state or secret violations. Docs updates match implemented behavior; e2e `--changed` expectations updated and a transitive helper step added; full suite passes with coverage gate met.
