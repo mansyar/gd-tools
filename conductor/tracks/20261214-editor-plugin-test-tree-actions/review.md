@@ -3,173 +3,271 @@
 - **Track:** `20261214-editor-plugin-test-tree-actions`
 - **Type:** `feature`
 - **Branch:** `t3/editor-plugin-test-tree-actions`
-- **Range:** `b7f345ca0e566f8d522617165b77f5db73342776..54b65987ec443b97bdb034c90a6e577b0925b12c`
-- **Date:** `2026-12-15T00:33:42Z`
-- **Verdict:** `BLOCK`
+- **Range:** `b7f345ca0e566f8d522617165b77f5db73342776..HEAD` (code diff excludes `conductor/`)
+- **Date:** `2026-12-15`
+- **Verdict:** `PASS` (round 2) — round 1 was `BLOCK` with 2 High (F1, F2), 3 Medium (F3-F5), and 5 Low (F6-F10) findings; Phase R1 resolved all ten and the delta re-review found nothing new.
 
 ## Summary
 
-All static checks and 2388 pytest tests pass on Godot 4.7.2, and the headless
-probe exercises the pure helpers cleanly. Two high-severity integration contract
-mismatches block completion: Run File, single-file Lint/Format, and the Run
-Selected path fallback pass `res://` virtual paths that the `gd-tools` CLI does
-not resolve; and the tree model never reads real native suite script paths
-because real `artifacts.json` entries carry `manifest` rather than `script`.
-Three medium and five low findings cover tree clearing on lint/format, missing
-suite rollup counts in item text, path-prefix normalization, and polish/docs.
+Round 1 found two high-severity integration contract mismatches: Run File,
+single-file Lint/Format, and the Run Selected path fallback passed `res://`
+virtual paths that the `gd-tools` CLI does not resolve, and the tree model
+never read real native suite script paths because real `artifacts.json` entries
+carry `manifest` rather than `script`. Three medium and five low findings
+covered tree clearing on lint/format, missing suite rollup counts in item text,
+path-prefix normalization, and polish/docs.
+
+Phase R1 (checkpoint `480bee6a`) resolved all ten findings without regressions:
+CLI argument builders globalize `res://` through `ProjectSettings.globalize_path()`,
+suite scripts come from per-suite manifests (`NativeManifest.suites[0].path`)
+with preflight fallback, Lint/Format preserve the existing TestTree and reset
+run mode/cancel state correctly, suite rows show inline pass/fail/skip counts
+with the root hidden, sibling-prefix paths are rejected, suite results load once
+per completion, and docs/helper annotations were refreshed. Round 2 re-reviewed
+the `3bdf72e7..HEAD` delta and returned **PASS** with 0 Critical, 0 High,
+0 Medium, 0 Low findings; all FR/NFR/AC requirements are covered.
 
 ## Verification
 
-Checks were reused from `verification/integrated.md` (integrated commit
-`f87d78cb`; `git diff --name-only f87d78cb..HEAD -- . ':!conductor'` was empty
-at review time, and review added only `review.md`).
+Checks were reused from `verification/integrated.md` (updated commit `719572e8`;
+`git diff --name-only 480bee6a..HEAD -- . ':!conductor'` was empty at review
+time, and review added only `review.md`).
 
 | Layer | Command | Result | Evidence |
 | --- | --- | --- | --- |
-| lint | `ruff check src/ tests/` | pass | `verification/integrated.md` and `verification/phase-3.md` (`cf051b50`) |
-| format | `black --check src/ tests/` | pass (210 files unchanged) | `verification/phase-3.md` (`cf051b50`) |
-| test | `CI=true pytest` | pass — 2388 passed, 10 skipped | `verification/phase-3.md` (`cf051b50`) |
+| lint | `ruff check src/ tests/` | pass | `verification/integrated.md` and `verification/phase-R1.md` (`480bee6a`) |
+| format | `black --check src/ tests/` | pass (210 files unchanged) | `verification/integrated.md` and `verification/phase-R1.md` (`480bee6a`) |
+| test | `CI=true pytest` | pass — 2396 passed, 10 skipped | `verification/phase-R1.md` (`480bee6a`) |
+| integration | Full `pytest` (includes `tests/integration`) | pass | `verification/phase-R1.md` (`480bee6a`) |
+| e2e | Full `pytest` (includes 24 real-Godot editor-plugin tests) | pass | `verification/phase-R1.md` (`480bee6a`) |
 | coverage | Project coverage gate inside `CI=true pytest` | pass — 95.53% (line gate 80%, branch gate 70%) | `verification/integrated.md` |
-| e2e (plugin) | Targeted `pytest tests/e2e/test_editor_plugin.py ... --no-cov` | pass — 79 targeted plugin tests | `verification/phase-3.md` |
 
 ## Requirements
 
 | ID | Implemented by | Verified by | Status |
 | --- | --- | --- | --- |
-| FR-1 | P1.T1/P1.T2: `dock.gd` (`_build_test_tree_model`, `_populate_tree`, `_clear_tree`, `_tree_display`) | `tests/e2e/test_editor_plugin.py`, `tests/unit/test_editor_plugin_capture_polish.py` | partial |
-| FR-2 | P1.T1/P1.T2: `dock.gd` (`_parse_jump_target`, `_resolve_item_jump_target`, `_navigate_to_script`, `_on_tree_item_activated`) | `tests/e2e/test_editor_plugin.py`, `tests/unit/test_editor_plugin_capture_polish.py` (synthetic fixtures only) | partial |
-| FR-3 | P2.T1: `dock.gd` (`_build_test_file_arguments`, `_build_selected_arguments`, `_on_run_file_pressed`, `_on_run_selected_pressed`) | `tests/e2e/test_editor_plugin.py`, `tests/unit/test_editor_plugin_capture_polish.py` (assert `res://` arguments) | partial |
-| FR-4 | P2.T2: `dock.gd` (`RUN_MODE_*`, `_build_lint_arguments`, `_build_format_arguments`, `_render_non_test_finished`) | `tests/e2e/test_editor_plugin.py`, `tests/unit/test_editor_plugin_capture_polish.py` | partial |
-| FR-5 | P2.T2/P3.T1: `dock.gd`, `plugin.gd` | `tests/e2e/test_editor_plugin.py` (21 E2E tests), plugin unit tests | covered |
-| NFR-1 | P1.T1/P2.T1: headless-safe pure helpers and `_build_ui` | `tests/e2e/test_editor_plugin.py` SceneTree probe | covered |
-| NFR-2 | P2.T2/P3.T1: `_set_buttons_disabled`, GridContainer, tooltips, `plugin.gd` `_exit_tree` | `tests/e2e/test_editor_plugin.py` on Godot 4.7.2 + stable-API review for 4.5–4.7 | covered |
-| NFR-3 | P3.T2: tests | Full suite 2388 passed, 10 skipped; 79 targeted plugin tests | covered |
-| AC-1 | P1.T2/P1.T3: tree model and Tree rendering | `tests/e2e/test_editor_plugin.py`, `tests/unit/test_editor_plugin_capture_polish.py` | covered |
-| AC-2 | P1.T1/P1.T3: jump resolution, path normalization, method fallback | `tests/e2e/test_editor_plugin.py`, `tests/unit/test_editor_plugin_capture_polish.py` (synthetic fixtures only) | partial |
-| AC-3 | P2.T1/P2.T3: targeted run builders and graceful empty actions | `tests/e2e/test_editor_plugin.py`, `tests/unit/test_editor_plugin_capture_polish.py` (expect `res://` arguments) | partial |
-| AC-4 | P2.T2/P2.T3: non-test completion rendering | `tests/e2e/test_editor_plugin.py`, `tests/unit/test_editor_plugin_capture_polish.py` | covered |
-| AC-5 | P3.T2: full static and pytest verification | `verification/phase-3.md`, `verification/integrated.md` | covered |
+| FR-1 | `dock.gd` (`_load_suite_results`, `_build_test_tree_model`, `_populate_tree_from_index`, `_populate_tree`, `_tree_suite_display`, `_clear_tree`, `_build_ui` `hide_root`) | `tests/e2e/test_editor_plugin.py` (`test_tree_renders_items_styles_and_preselects_first_failure`, `test_dock_layout_and_tooltips_are_polished`) and `tests/unit/test_editor_plugin_capture_polish.py` | covered |
+| FR-2 | `dock.gd` (`_suite_script_from_manifest`, `_suite_scripts_from_artifacts`, `_parse_jump_target`, `_normalize_script_path`, `_resolve_item_jump_target`, `_navigate_to_script`, `_on_tree_item_activated`) | `tests/e2e/test_editor_plugin.py` (`test_real_artifacts_resolve_suite_scripts_and_fallbacks`, `test_jump_targets_resolve_message_diagnostic_and_fallback`, `test_jump_normalizes_paths_and_resolves_tree_item`) and `tests/unit/test_editor_plugin_capture_polish.py` | covered |
+| FR-3 | `dock.gd` (`_globalize_cli_path`, `_build_test_file_arguments`, `_build_selected_arguments`, `_on_run_file_pressed`, `_on_run_selected_pressed`, `_report_no_action`) | `tests/e2e/test_editor_plugin.py` (`test_run_file_and_selected_build_path_independent_args`, `test_cli_paths_are_real_files_the_discovery_can_scan`, `test_action_buttons_lock_and_no_action_is_graceful`) and `tests/unit/test_editor_plugin_capture_polish.py` | covered |
+| FR-4 | `dock.gd` (`RUN_MODE_*`, `_snapshot_launch`, `_build_lint_arguments`, `_build_format_arguments`, `_render_non_test_finished`, `_render_non_test_cancelled`) | `tests/e2e/test_editor_plugin.py` (`test_lint_and_format_use_non_destructive_check`, `test_non_test_finish_skips_artifact_path`, `test_non_test_runs_preserve_the_test_tree`) and `tests/unit/test_editor_plugin_capture_polish.py` | covered |
+| FR-5 | `dock.gd` (`_start_cli`, `_on_run_finished`, `_render_non_test_cancelled`, `_drain_pipes`, `_escape_bbcode`, `terminate_running_process`) and `plugin.gd` | 24 real-Godot E2E tests including cancellation and exit-127 mode resets; plugin unit tests | covered |
+| NFR-1 | `dock.gd` headless-safe pure helpers, `_globalize_cli_path` via `ProjectSettings`, `_build_ui` | `tests/e2e/test_editor_plugin.py` SceneTree probe on Godot 4.7.2 | covered |
+| NFR-2 | `dock.gd` (`_set_buttons_disabled`, GridContainer, tooltips, `Tree.hide_root` without removed `headers_visible`) and `plugin.gd` | `tests/e2e/test_editor_plugin.py` (`test_dock_layout_and_tooltips_are_polished`, `test_action_buttons_lock_and_no_action_is_graceful`) on Godot 4.7.2 + stable-API review for 4.5-4.7 | covered |
+| NFR-3 | `tests/e2e/test_editor_plugin.py`, `tests/unit/test_editor_plugin_capture_polish.py`, `tests/unit/test_editor_plugin_coverage_parity.py` | `verification/phase-R1.md` (2396 passed, 10 skipped, 95.53% coverage) | covered |
+| AC-1 | `dock.gd` tree model, rendering, rollups | `tests/e2e/test_editor_plugin.py` (`test_tree_model_builds_accurate_rollups_and_statuses`, `test_tree_renders_items_styles_and_preselects_first_failure`) and unit tests | covered |
+| AC-2 | `dock.gd` jump resolution, manifest paths, normalization, method fallback | `tests/e2e/test_editor_plugin.py` (`test_real_artifacts_resolve_suite_scripts_and_fallbacks`, `test_jump_targets_resolve_message_diagnostic_and_fallback`, `test_jump_normalizes_paths_and_resolves_tree_item`) and unit tests | covered |
+| AC-3 | `dock.gd` targeted run builders and graceful empty actions | `tests/e2e/test_editor_plugin.py` (`test_run_file_and_selected_build_path_independent_args`, `test_cli_paths_are_real_files_the_discovery_can_scan`, `test_action_buttons_lock_and_no_action_is_graceful`) and unit tests | covered |
+| AC-4 | `dock.gd` non-test completion rendering and tree preservation | `tests/e2e/test_editor_plugin.py` (`test_lint_and_format_use_non_destructive_check`, `test_non_test_finish_skips_artifact_path`, `test_non_test_runs_preserve_the_test_tree`) and unit tests | covered |
+| AC-5 | Full static and pytest verification | `verification/phase-R1.md`, `verification/integrated.md` | covered |
 
 ## Findings
 
 ### Critical
 
-- <none>
+- none
 
 ### High
 
-- **F1 — Run File, Lint, and Format pass `res://` virtual paths that the gd-tools CLI rejects or silently skips**
-  - **File:** `src/gd_tools/addons/gd-tools-editor/dock.gd:1138-1189`
-  - **What:** `_current_editor_script_path()` returns `script.resource_path` (e.g. `res://test/test_math.gd`), and `_build_test_file_arguments`, `_build_lint_arguments`, `_build_format_arguments`, and `_build_selected_arguments` (path fallback) pass that `res://` string directly to `gd-tools` via `OS.execute_with_pipe`.
-  - **Why:** `gd-tools test` resolves positional paths with `project_root / Path("res://...")` in `src/gd_tools/native_test/command.py:559-564` and raises `ConfigError`; `discover_gd_files` in `src/gd_tools/file_discovery.py:54-65` treats `res://...` as a missing filesystem path, so `lint` checks 0 files (reporting clean on broken scripts) and `format --check` prints `No .gd files found.` and exits 0.
-  - **Fix:** Convert `res://` paths to OS filesystem paths with `ProjectSettings.globalize_path(path)` inside `_build_test_file_arguments`, `_build_lint_arguments`, `_build_format_arguments`, and `_build_selected_arguments` (via a shared helper) so arguments work regardless of Godot's working directory; update tests to assert real filesystem paths and that the CLI accepts them.
-  - **Requirement:** FR-3
-  - **Test gap:** `tests/e2e/test_editor_plugin.py:984-1030` and `tests/unit/test_editor_plugin_capture_polish.py:1118-1157` only assert the argument list contains `res://test/test_math.gd` and never pass the generated arguments to `gd-tools test`, `lint`, or `format`.
+#### F1 — Run File, Lint, and Format pass `res://` virtual paths that the gd-tools CLI rejects or silently skips
 
-- **F2 — `_build_test_tree_model` never reads suite script paths from real native artifacts, breaking suite click-to-jump and method fallback**
-  - **File:** `src/gd_tools/addons/gd-tools-editor/dock.gd:554-556`
-  - **What:** `_build_test_tree_model` sets each suite's `script` field using `suite_entry.get("script", result.get("path", ""))`, and `_populate_tree_from_index` (`dock.gd:848-855`) only loads `suite_entry["result"]`.
-  - **Why:** Real native test runs write `artifacts.json` via `publish_artifact_index` (`src/gd_tools/native_test/artifacts.py:88-100,197`) with keys `suite`, `manifest`, `result`, `events`, `log` (no `script` key), and `suite-*.result.json` has no `path` key. The suite's `path` (`res://...gd`) lives in the manifest (`NativeManifest.suites[0].path`, written by `orchestrator.py:662-668`). Consequently `suite["script"]` is always `""` in real runs, so suite items do not jump and tests without inline/diagnostic locations cannot fall back to the suite script or `func <method_name>`.
-  - **Fix:** In `_populate_tree_from_index`, also read `suite_entry.get("manifest", "")` (loading its JSON, and fallback to the preflight result if needed) and derive the suite script path from `manifest.suites[0].path` (or `preflight.result` suites) when `suite_entry.get("script")` and `result.get("path")` are absent; pass that into `_build_test_tree_model`.
-  - **Requirement:** FR-2
-  - **Test gap:** `TREE_ARTIFACTS_INDEX` and `TREE_MATH_RESULT` in `tests/e2e/test_editor_plugin.py:86-130` (and `_TREE_INDEX`/`_TREE_RESULTS` in `tests/unit/test_editor_plugin_capture_polish.py:826-881`) inject synthetic `script` and `path` keys not emitted by the runtime; add real-shape fixtures with `manifest` files.
+- **File:** `src/gd_tools/addons/gd-tools-editor/dock.gd:1275-1333`
+- **What:** `_current_editor_script_path()` returns `script.resource_path` (e.g.
+  `res://test/test_math.gd`), and the CLI argument builders passed that `res://`
+  string directly to `gd-tools` via `OS.execute_with_pipe`.
+- **Why:** `gd-tools test` resolves positional paths with
+  `project_root / Path("res://...")` in `src/gd_tools/native_test/command.py`
+  and raises `ConfigError`; `discover_gd_files` in
+  `src/gd_tools/file_discovery.py` treats `res://...` as a missing filesystem
+  path, so `lint` checks 0 files and `format --check` exits 0 with no files.
+- **Fix:** Convert `res://` paths to OS filesystem paths with
+  `ProjectSettings.globalize_path(path)` inside `_build_test_file_arguments`,
+  `_build_lint_arguments`, `_build_format_arguments`, and
+  `_build_selected_arguments` (shared helper); update tests to assert real
+  filesystem paths accepted by CLI discovery.
+- **Requirement:** FR-3
+- **Test gap:** tests only asserted `res://test/test_math.gd` in arguments.
+- **Resolution (round 2):** fixed in `480bee6a` — `_globalize_cli_path()` uses
+  `ProjectSettings.globalize_path()` for `res://` paths and is applied in all
+  four builders. E2E and unit tests assert the globalized path exists and
+  `discover_gd_files(generated) == [generated]`; `test_dock_source_adds_actions_with_mode_aware_completion`
+  covers the wiring.
+
+#### F2 — `_build_test_tree_model` never reads suite script paths from real native artifacts
+
+- **File:** `src/gd_tools/addons/gd-tools-editor/dock.gd:562-672`
+- **What:** `_build_test_tree_model` set each suite's `script` field using
+  `suite_entry.get("script", result.get("path", ""))`, and
+  `_populate_tree_from_index` only loaded `suite_entry["result"]`.
+- **Why:** Real native test runs write `artifacts.json` via
+  `publish_artifact_index` with keys `suite`, `manifest`, `result`, `events`,
+  `log` (no `script` key), and `suite-*.result.json` has no `path` key. The
+  suite's `path` lives in the manifest (`NativeManifest.suites[0].path`).
+  Consequently `suite["script"]` was empty in real runs, breaking suite
+  click-to-jump and `func <method>` fallback.
+- **Fix:** Load `suite_entry.get("manifest", "")` (and preflight fallback),
+  derive the suite script path from `manifest.suites[0].path`, and pass it into
+  `_build_test_tree_model`.
+- **Requirement:** FR-2
+- **Test gap:** E2E/unit fixtures injected synthetic `script` and `path` keys.
+- **Resolution (round 2):** fixed in `480bee6a` — `_suite_script_from_manifest()`
+  and `_suite_scripts_from_artifacts()` read real per-suite manifest paths with
+  preflight fallback, passed into `_build_test_tree_model` through
+  `_populate_tree_from_index`; real-shape fixtures (index has `manifest`, no
+  `script`; result has no `path`) cover suite jumps and method fallback in E2E
+  and unit tests.
 
 ### Medium
 
-- **F3 — Running Lint or Format unconditionally clears the existing Suite → Test tree**
-  - **File:** `src/gd_tools/addons/gd-tools-editor/dock.gd:193-214` (called from `_start_cli` at line 268)
-  - **What:** `_start_cli` calls `_snapshot_launch()` for all modes, and `_snapshot_launch()` unconditionally calls `_clear_tree()`.
-  - **Why:** Spec scope states Lint and Format should execute without clearing test trees unnecessarily. Clearing `_tree` wipes the test navigation tree while a developer inspects failures and checks lint/format before re-running tests.
-  - **Fix:** Only clear the tree (and snapshot artifact/coverage mtimes) in `_snapshot_launch()` when `_run_mode == RUN_MODE_TEST`; add a test that running lint/format preserves a populated `TestTree`.
-  - **Requirement:** FR-4
-  - **Test gap:** No test verifies that `RUN_MODE_LINT` or `RUN_MODE_FORMAT` preserves an already-populated `TestTree`.
+#### F3 — Running Lint or Format unconditionally cleared the existing Suite > Test tree
 
-- **F4 — Suite rows in `TestTree` do not display aggregate pass/fail/skip counts**
-  - **File:** `src/gd_tools/addons/gd-tools-editor/dock.gd:868-876`
-  - **What:** `_populate_tree` renders suite items using `_tree_display(suite_status, name, duration)` (`[fail] MathSuite  (0.40s)`), omitting the `passed`/`failed`/`skipped` counts computed in `_build_test_tree_model`.
-  - **Why:** FR-1 specifies displaying per-suite aggregate status/counts in the Tree; currently counts exist only in item metadata and are not visible.
-  - **Fix:** Include rollup counts in suite item text (e.g. `%s %s (%d passed, %d failed, %d skipped)%s`) and assert the displayed text in `test_tree_renders_items_styles_and_preselects_first_failure`.
-  - **Requirement:** FR-1
-  - **Test gap:** The E2E test only asserts status labels in test item names and counts on the pure model dict, not on suite TreeItem text.
+- **File:** `src/gd_tools/addons/gd-tools-editor/dock.gd:199-222`
+- **What:** `_start_cli` called `_snapshot_launch()` for all modes, and
+  `_snapshot_launch()` unconditionally called `_clear_tree()`.
+- **Why:** Spec scope states Lint and Format should execute without clearing test
+  trees unnecessarily; clearing wiped test navigation while inspecting failures.
+- **Fix:** Only clear the tree and snapshot artifact/coverage mtimes when
+  `_run_mode == RUN_MODE_TEST`; add a test that lint/format preserves a
+  populated TestTree.
+- **Requirement:** FR-4
+- **Test gap:** no test verified TestTree preservation across lint/format.
+- **Resolution (round 2):** fixed in `480bee6a` — `_snapshot_launch()` resets
+  run-local output/cancel/stale state and returns before snapshotting/clearing
+  when `_run_mode != RUN_MODE_TEST`; E2E `test_non_test_runs_preserve_the_test_tree`
+  checks the populated tree survives Lint and Format.
 
-- **F5 — `_normalize_script_path` strips the project root prefix without a separator guard**
-  - **File:** `src/gd_tools/addons/gd-tools-editor/dock.gd:662-671`
-  - **What:** The `elif path.begins_with(root):` branch at lines 667-668 matches sibling directories whose names start with the project root folder name.
-  - **Why:** If the project root is `/tmp/proj` and a failure reports `/tmp/proj-other/test.gd`, `begins_with(root + "/")` is false but `begins_with(root)` is true, turning an out-of-project path into `res://-other/test.gd` instead of rejecting it with `""`.
-  - **Fix:** Remove the `elif path.begins_with(root):` branch so sibling paths fall through to the out-of-root rejection; add a sibling-prefix normalization test.
-  - **Requirement:** FR-2
-  - **Test gap:** `test_jump_path_normalization` only tests `C:/elsewhere/test.gd`, not a sibling path sharing the root prefix.
+#### F4 — Suite rows in TestTree did not display aggregate pass/fail/skip counts
+
+- **File:** `src/gd_tools/addons/gd-tools-editor/dock.gd:980-1044`
+- **What:** `_populate_tree` rendered suite items using
+  `_tree_display(suite_status, name, duration)`, omitting counts computed in
+  `_build_test_tree_model`.
+- **Why:** FR-1 specifies displaying per-suite aggregate status/counts in the
+  Tree; counts existed only in metadata and were not visible.
+- **Fix:** Include rollup counts in suite item text and assert displayed text in
+  E2E.
+- **Requirement:** FR-1
+- **Test gap:** E2E only asserted test item status labels, not suite text.
+- **Resolution (round 2):** fixed in `480bee6a` — `_tree_suite_display()`
+  renders `(N passed, N failed, N skipped)` on suite rows; E2E asserts exact
+  rendered suite text (`[fail] MathSuite (1 passed, 2 failed, 0 skipped)  (0.40s)`),
+  plus source guard in unit tests.
+
+#### F5 — `_normalize_script_path` stripped the project root prefix without a separator guard
+
+- **File:** `src/gd_tools/addons/gd-tools-editor/dock.gd:772-778`
+- **What:** The `elif path.begins_with(root):` branch matched sibling directories
+  whose names start with the project root folder name.
+- **Why:** For root `/tmp/proj`, a failure reporting `/tmp/proj-other/test.gd`
+  became `res://-other/test.gd` instead of being rejected with `""`.
+- **Fix:** Remove the `elif path.begins_with(root):` branch so sibling paths fall
+  through to out-of-root rejection; add a sibling-prefix test.
+- **Requirement:** FR-2
+- **Test gap:** path normalization test only covered `C:/elsewhere/test.gd`.
+- **Resolution (round 2):** fixed in `480bee6a` — branch removed; E2E and unit
+  tests cover sibling paths sharing the root prefix returning `""`.
 
 ### Low
 
-- **F6 — `TestTree` does not set `hide_root = true`, leaving a blank root row above suites**
-  - **File:** `src/gd_tools/addons/gd-tools-editor/dock.gd:1370-1376`
-  - **What:** `_build_ui` configures `_tree.headers_visible = false` but omits `_tree.hide_root = true`.
-  - **Why:** `Tree.hide_root` defaults to `false`, so `_populate_tree`'s `create_item()` renders an empty top-level root item above suite rows.
-  - **Fix:** Set `_tree.hide_root = true` in `_build_ui()` and cover it in the layout probe/test.
-  - **Requirement:** FR-1
-  - **Test gap:** Probe checks `tree.get_root().get_children()` rather than `tree.hide_root`.
+#### F6 — TestTree did not hide its root row
 
-- **F7 — `_populate_tree_from_index` re-parses every suite result JSON already loaded by `_read_test_summary`**
-  - **File:** `src/gd_tools/addons/gd-tools-editor/dock.gd:383-387`
-  - **What:** `_on_run_finished` calls `_read_test_summary(index, ...)` and then `_populate_tree_from_index(index)`, each reading and JSON-parsing every suite result file independently.
-  - **Why:** Duplicates disk I/O and JSON parsing on every test run completion.
-  - **Fix:** Load suite result JSONs once per run completion (and the manifests needed for suite paths) and pass the loaded dictionaries to both summary and tree building.
-  - **Requirement:** none
-  - **Test gap:** none.
+- **File:** `src/gd_tools/addons/gd-tools-editor/dock.gd:1515-1520`
+- **What:** `_build_ui` assigned removed property `_tree.headers_visible = false`
+  (Godot 4.7) and omitted `_tree.hide_root = true`.
+- **Why:** Blank root row and aborted UI setup on Godot 4.7.
+- **Fix:** Remove `headers_visible` assignment and set `_tree.hide_root = true`;
+  cover in probe/test.
+- **Requirement:** FR-1
+- **Test gap:** probe did not assert `hide_root`.
+- **Resolution (round 2):** fixed in `480bee6a` — `_tree.hide_root = true` set;
+  probe key `tree_hide_root` and unit source guard cover it.
 
-- **F8 — `_run_mode` is not reset on early launch/not-found errors and cancelling Lint/Format skips Stop status**
-  - **File:** `src/gd_tools/addons/gd-tools-editor/dock.gd:263-292,346-359`
-  - **What:** `_start_cli` sets `_run_mode = mode` before `_resolve_cli_executable()` / `OS.execute_with_pipe()`, and `_on_run_finished` checks `_run_mode != RUN_MODE_TEST` before `_run_cancelled`.
-  - **Why:** Cancelling an active Lint/Format run with Stop displays an exit code instead of `Run stopped by user`, and failed launches leave `_run_mode` set to lint/format until the next `_start_cli`.
-  - **Fix:** Reset `_run_mode = RUN_MODE_TEST` on early return paths in `_start_cli` and `EXIT_NOT_FOUND`, and handle `_run_cancelled` before `_render_non_test_finished`; add a cancellation test.
-  - **Requirement:** FR-5
-  - **Test gap:** No test exercises cancelling a Lint/Format run with `_run_cancelled = true`.
+#### F7 — `_populate_tree_from_index` re-parsed suite result JSON already loaded by `_read_test_summary`
 
-- **F9 — `USER_GUIDE.md` §7.2 omits click-to-jump navigation and misstates Run Selected empty behavior**
-  - **File:** `docs/USER_GUIDE.md:2799-2801`
-  - **What:** Section 7.2 states Run Selected "does nothing" when nothing is selected and does not document double-click/Enter click-to-jump on tree items.
-  - **Why:** `dock.gd:1219` actually displays guidance in StatusLabel/ResultsLabel (`Run Selected: select a suite or test in the tree first.`), and click-to-jump is a primary new workflow.
-  - **Fix:** Update `docs/USER_GUIDE.md` §7.2 to document double-clicking/activating tree items to jump to source lines and note that Run Selected shows a guidance message when nothing is selected.
-  - **Requirement:** none
-  - **Test gap:** none.
+- **File:** `src/gd_tools/addons/gd-tools-editor/dock.gd:401-409,549-556,957-966`
+- **What:** `_on_run_finished` called `_read_test_summary` then
+  `_populate_tree_from_index`, each reading and parsing every suite result file.
+- **Why:** Duplicate disk I/O and parsing on every test completion.
+- **Fix:** Load suite result JSONs once per completion and share dictionaries.
+- **Requirement:** none
+- **Test gap:** none.
+- **Resolution (round 2):** fixed in `480bee6a` — `_load_suite_results(index)`
+  runs once in `_on_run_finished` and is passed to both summary and tree
+  builders; source guards verify single shared load.
 
-- **F10 — Python test helper `gd_location_from_diagnostics` lacks type annotations and module docstring is stale**
-  - **File:** `tests/unit/test_editor_plugin_capture_polish.py:341` (and docstring lines 1-10)
-  - **What:** `gd_location_from_diagnostics(value)` omits parameter/return type annotations, and the module docstring still refers only to RM-5 Phase 2/3.
-  - **Why:** Minor style/documentation consistency against `conductor/code_styleguides/python.md`.
-  - **Fix:** Add `value: object` and `-> dict` annotations and refresh the module docstring.
-  - **Requirement:** none
-  - **Test gap:** none.
+#### F8 — `_run_mode` was not reset on early errors and canceling Lint/Format skipped Stop status
+
+- **File:** `src/gd_tools/addons/gd-tools-editor/dock.gd:279,297,361,368-375,430-438`
+- **What:** `_start_cli` set `_run_mode = mode` before executable resolution/pipe
+  launch and did not reset on failure; `_on_run_finished` checked non-test mode
+  before `_run_cancelled`.
+- **Why:** Cancelling Lint/Format showed an exit code instead of
+  `Run stopped by user`, and failed launches left `_run_mode` set.
+- **Fix:** Reset `_run_mode = RUN_MODE_TEST` on early returns and
+  `EXIT_NOT_FOUND`; handle `_run_cancelled` before non-test finished; add tests.
+- **Requirement:** FR-5
+- **Test gap:** no cancellation test for lint/format.
+- **Resolution (round 2):** fixed in `480bee6a` — resets added on missing CLI,
+  pipe failure, and exit 127; `_render_non_test_cancelled()` handles cancelled
+  quality runs; E2E/unit tests cover mode resets and cancelled non-test status.
+
+#### F9 — USER_GUIDE.md §7.2 omitted click-to-jump and misstated Run Selected empty behavior
+
+- **File:** `docs/USER_GUIDE.md:2799-2811`
+- **What:** Section stated Run Selected "does nothing" with no selection and did
+  not document double-click/Enter click-to-jump.
+- **Why:** `dock.gd` shows guidance `Run Selected: select a suite or test in the
+  tree first.` and click-to-jump is a primary workflow.
+- **Fix:** Update §7.2 to document activation jump, suite counts, and guidance.
+- **Requirement:** none
+- **Test gap:** none.
+- **Resolution (round 2):** fixed in `480bee6a` — USER_GUIDE §7.2 now documents
+  empty-selection guidance, inline suite counts, double-click/Enter jump
+  (diagnostic `path:line` preference and `func <method>` fallback), and
+  TestTree preservation during Lint/Format.
+
+#### F10 — Test helper lacked type annotations and module docstring was stale
+
+- **File:** `tests/unit/test_editor_plugin_capture_polish.py:11-15,394-395`
+- **What:** `gd_location_from_diagnostics(value)` omitted parameter/return type
+  annotations; module docstring referred only to RM-5 Phase 2/3.
+- **Why:** Minor style/documentation consistency.
+- **Fix:** Add `value: object` and `-> dict` annotations and refresh docstring.
+- **Requirement:** none
+- **Test gap:** none.
+- **Resolution (round 2):** fixed in `480bee6a` — annotations added, module
+  docstring and dock header refreshed.
 
 ## Overrides
 
-- <none>
+- none
 
 ## Plan compliance
 
-All 3 phases in `plan.md` are marked verified with checkpoints (`b7ded84b`,
-`a5f91923`, `cf051b50`) and evidence (`phase-1.md`, `phase-2.md`,
-`phase-3.md`, `integrated.md`), and all 8 tasks (`P1.T1`–`P3.T2`) are checked.
-The code diff `b7f345ca..HEAD -- . ':!conductor'` touches exactly 5 files within
-the union of Touches (`dock.gd`, `plugin.gd`, `test_editor_plugin.py`,
+All 3 phases plus review-fix phase R1 in `plan.md` are marked verified with
+checkpoints (`b7ded84b`, `a5f91923`, `cf051b50`, `480bee6a`) and evidence
+(`phase-1.md`, `phase-2.md`, `phase-3.md`, `phase-R1.md`, `integrated.md`), and
+all tasks (`P1.T1`-`P3.T2`, `R1.T1`-`R1.T5`) are checked. The code diff
+`b7f345ca..HEAD -- . ':!conductor'` touches exactly 5 files within the union of
+Touches (`dock.gd`, `plugin.gd`, `test_editor_plugin.py`,
 `test_editor_plugin_capture_polish.py`, `docs/USER_GUIDE.md`), with no
-non-conductor changes after `cf051b50`.
+non-conductor changes after the R1 checkpoint `480bee6a` (state/integrated
+commits `5e4421e8` and `719572e8` only).
 
 ## Out of scope
 
-- <none>
+- none
 
 ## Debt
 
-- <none>
+- none
 
 ## Doc sync
 
-`pending` — post-review sync runs after review fixes.
+`pending` — post-review sync runs after the review record.
 
 ## History
 
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | BLOCK | 0 | 2 | 3 | 5 | 0 |
+| 2 | PASS | 0 | 0 | 0 | 0 | F1-F10 |
