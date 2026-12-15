@@ -546,7 +546,27 @@ func _initialize() -> void:
 \t\t"No test artifacts found" not in str(action_results.text)
 \t)
 \t_out["non_test_mode_reset"] = dock._run_mode == "test"
-
+ 
+\t# Phase 3 (FR-5/NFR-2): verify the polished layout headlessly through the
+\t# real widget tree. _ready() sets the minimum size and builds the UI; it
+\t# does not touch EditorInterface, so it is safe in a SceneTree probe.
+\tvar ui_dock = dock_script.new()
+\tui_dock._ready()
+\tvar buttons_node: GridContainer = ui_dock.get_node("Margin/Layout/Buttons") as GridContainer
+\t_out["button_grid_columns"] = buttons_node.columns
+\t_out["button_grid_class"] = buttons_node.get_class()
+\t_out["dock_min_width"] = ui_dock.custom_minimum_size.x
+\tvar action_buttons: Array[Dictionary] = []
+\tfor child in buttons_node.get_children():
+\t\taction_buttons.append({
+\t\t\t"name": child.name,
+\t\t\t"text": child.text,
+\t\t\t"tooltip": child.tooltip_text,
+\t\t\t"disabled": child.disabled,
+\t\t})
+\t_out["action_buttons"] = action_buttons
+\tui_dock.free()
+ 
 \taction_run_file.free()
 \taction_run_selected.free()
 \taction_lint.free()
@@ -1035,3 +1055,34 @@ def test_action_buttons_lock_and_no_action_is_graceful(probe_output):
     assert out["buttons_idle"] == [False] * 6
     assert out["run_file_no_script_status"].startswith("Run File:")
     assert out["run_selected_no_selection_status"].startswith("Run Selected:")
+
+
+@pytest.mark.slow
+def test_dock_layout_and_tooltips_are_polished(probe_output):
+    """FR-5/NFR-2: the real-Godot dock wraps actions and documents buttons."""
+    out, _ = probe_output
+    assert out["button_grid_class"] == "GridContainer"
+    assert out["button_grid_columns"] == 2
+    assert out["dock_min_width"] == 320.0
+    buttons = {item["name"]: item for item in out["action_buttons"]}
+    assert list(buttons) == [
+        "RunTestsButton",
+        "RunCoverageButton",
+        "RunFileButton",
+        "RunSelectedButton",
+        "LintButton",
+        "FormatButton",
+        "StopButton",
+    ]
+    for name, item in buttons.items():
+        assert item["tooltip"], f"missing tooltip for {name}"
+    assert "--check" in buttons["FormatButton"]["tooltip"]
+    assert "rewriting" in buttons["FormatButton"]["tooltip"]
+    # Stop starts disabled so it cannot cancel a run that is not active;
+    # every launch button starts enabled.
+    assert buttons["StopButton"]["disabled"] is True
+    assert all(
+        item["disabled"] is False
+        for name, item in buttons.items()
+        if name != "StopButton"
+    )

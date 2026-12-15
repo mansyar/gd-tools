@@ -1284,49 +1284,73 @@ func _build_ui() -> void:
 	layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	margin.add_child(layout)
 
-	var buttons := HBoxContainer.new()
+	# Seven actions do not fit on one row of a narrow dock. A two-column
+	# grid wraps them into logical pairs. This is a plain container tree,
+	# so the layout stays headless-buildable in a SceneTree probe.
+	var buttons := GridContainer.new()
 	buttons.name = "Buttons"
+	buttons.columns = 2
 	layout.add_child(buttons)
 
 	_run_button = Button.new()
 	_run_button.name = "RunTestsButton"
 	_run_button.text = "Run Tests"
+	_run_button.tooltip_text = "Run the full test suite (gd-tools test)"
 	_run_button.pressed.connect(_on_run_tests_pressed)
 	buttons.add_child(_run_button)
 
 	_coverage_button = Button.new()
 	_coverage_button.name = "RunCoverageButton"
 	_coverage_button.text = "Run Coverage"
+	_coverage_button.tooltip_text = (
+		"Run tests with coverage and refresh the heatmap "
+		+ "(gd-tools test --coverage)"
+	)
 	_coverage_button.pressed.connect(_on_run_coverage_pressed)
 	buttons.add_child(_coverage_button)
 
 	_run_file_button = Button.new()
 	_run_file_button.name = "RunFileButton"
 	_run_file_button.text = "Run File"
+	_run_file_button.tooltip_text = (
+		"Run tests in the script currently open in the Script Editor"
+	)
 	_run_file_button.pressed.connect(_on_run_file_pressed)
 	buttons.add_child(_run_file_button)
 
 	_run_selected_button = Button.new()
 	_run_selected_button.name = "RunSelectedButton"
 	_run_selected_button.text = "Run Selected"
+	_run_selected_button.tooltip_text = (
+		"Run the suite or test selected in the test tree"
+	)
 	_run_selected_button.pressed.connect(_on_run_selected_pressed)
 	buttons.add_child(_run_selected_button)
 
 	_lint_button = Button.new()
 	_lint_button.name = "LintButton"
 	_lint_button.text = "Lint"
+	_lint_button.tooltip_text = (
+		"Lint the current script, or the whole project when no script is open"
+	)
 	_lint_button.pressed.connect(_on_lint_pressed)
 	buttons.add_child(_lint_button)
 
 	_format_button = Button.new()
 	_format_button.name = "FormatButton"
 	_format_button.text = "Format"
+	# Non-destructive by default: --check reports issues without rewriting.
+	_format_button.tooltip_text = (
+		"Check formatting without rewriting files "
+		+ "(gd-tools format --check)"
+	)
 	_format_button.pressed.connect(_on_format_pressed)
 	buttons.add_child(_format_button)
 
 	_stop_button = Button.new()
 	_stop_button.name = "StopButton"
 	_stop_button.text = "Stop"
+	_stop_button.tooltip_text = "Cancel the running gd-tools process"
 	_stop_button.disabled = true
 	_stop_button.pressed.connect(_on_stop_pressed)
 	buttons.add_child(_stop_button)

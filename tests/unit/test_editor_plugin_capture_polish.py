@@ -1245,3 +1245,50 @@ def test_dock_source_adds_actions_with_mode_aware_completion():
     )[0]
     assert '"--check"' in format_args
     assert '"--diff"' not in format_args
+
+
+# ---------------------------------------------------------------------------
+# Phase 3 / FR-5, NFR-2: dock layout, tooltips and defensive plugin teardown
+# ---------------------------------------------------------------------------
+
+
+def test_dock_source_wraps_actions_and_documents_tooltips():
+    """Seven actions wrap into two columns and each carries a tooltip."""
+    source = DOCK.read_text(encoding="utf-8")
+    ui = source.split("func _build_ui() -> void:")[1].split("\n\nfunc ")[0]
+    # A two-column grid keeps every button inside the narrow dock, and the
+    # layout stays headless-buildable (no EditorInterface in this path).
+    assert "GridContainer.new()" in ui
+    assert "buttons.columns = 2" in ui
+    assert "HBoxContainer.new()" not in ui
+    assert "EditorInterface" not in ui
+    for name in (
+        "_run_button",
+        "_coverage_button",
+        "_run_file_button",
+        "_run_selected_button",
+        "_lint_button",
+        "_format_button",
+        "_stop_button",
+    ):
+        assert f"{name}.tooltip_text" in ui
+    # Format advertises its non-destructive --check behaviour explicitly.
+    format_ui = ui.split("_format_button.tooltip_text")[1].split(
+        "_format_button.pressed"
+    )[0]
+    assert "--check" in format_ui
+    assert "--diff" not in format_ui
+
+
+def test_plugin_exit_teardown_is_null_safe():
+    """The coverage signal disconnect guards both ends of the link."""
+    plugin = PLUGIN.read_text(encoding="utf-8")
+    exit_fn = plugin.split("func _exit_tree() -> void:")[1].split("\n\nfunc ")[
+        0
+    ]
+    assert "if _dock and _overlay" in exit_fn
+    assert "_dock.coverage_updated.is_connected(" in exit_fn
+    assert "_dock.coverage_updated.disconnect(" in exit_fn
+    # Cleanup still terminates the child and frees both nodes (AC-3).
+    assert "terminate_running_process" in exit_fn
+    assert "queue_free" in exit_fn
