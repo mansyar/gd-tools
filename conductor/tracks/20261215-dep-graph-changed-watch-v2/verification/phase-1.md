@@ -58,3 +58,16 @@ test behavior are unchanged.
 - No timing assertions were added (avoids flaky performance tests); the
   scanner performs one filesystem walk plus regex passes and launches no
   external process.
+
+## Primary verification
+
+Independent primary verification on checkpoint `38687890`:
+
+| Layer | Command | Exit | Result |
+| --- | --- | --- | --- |
+| static | `ruff check src/ tests/` | 0 | All checks passed! |
+| static | `black --check src/ tests/` | 0 | 212 files would be left unchanged. |
+| unit | `$env:CI='true'; pytest tests/unit/ -k "dep_graph or watch" --no-cov -q` | 0 | 103 passed, 1939 deselected in 2.52s |
+| unit (targeted) | `$env:CI='true'; pytest tests/unit/test_dep_graph.py --no-cov -q` | 0 | 19 passed |
+
+Diff scope inspected: only `src/gd_tools/watch/dep_graph.py`, `src/gd_tools/watch/__init__.py`, `tests/unit/test_dep_graph.py`, and this evidence file changed. No state or secret violations. AC-1 evidence confirmed in `tests/unit/test_dep_graph.py` (multi-hop `.gd -> .gd -> test`, `.gd -> .tscn -> test`, `.tres -> .tscn -> test`, `class_name`, autoloads, cycles, malformed tolerance, path normalization, deleted paths).

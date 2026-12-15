@@ -14,14 +14,14 @@
 - **Covers:** FR-1, NFR-1, NFR-2, AC-1
 - **Touches:** `src/gd_tools/watch/dep_graph.py`, `src/gd_tools/watch/__init__.py`, `tests/unit/**`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/ -k "dep_graph or watch" --no-cov`
-- **Status:** pending
-- **Result:** none
-- **Checkpoint:** none
-- **Evidence:** none
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 38687890
+- **Evidence:** conductor/tracks/20261215-dep-graph-changed-watch-v2/verification/phase-1.md
 
-- [ ] **P1.T1: Parse static GDScript dependency edges (`preload`, `load`, `extends`, `class_name` references) into normalized `res://` graph nodes** — covers: FR-1, NFR-1, NFR-2
-- [ ] **P1.T2: Parse `.tscn`/`.tres` `ext_resource` references and `project.godot` autoloads, plus cycle-safe transitive reverse-dependent queries** — covers: FR-1, NFR-1
-- [ ] **P1.T3: Add unit tests for multi-hop GDScript/scene/resource/autoload impact, malformed tolerance, and cycle termination** — covers: AC-1
+- [x] **P1.T1: Parse static GDScript dependency edges (`preload`, `load`, `extends`, `class_name` references) into normalized `res://` graph nodes** — covers: FR-1, NFR-1, NFR-2
+- [x] **P1.T2: Parse `.tscn`/`.tres` `ext_resource` references and `project.godot` autoloads, plus cycle-safe transitive reverse-dependent queries** — covers: FR-1, NFR-1
+- [x] **P1.T3: Add unit tests for multi-hop GDScript/scene/resource/autoload impact, malformed tolerance, and cycle termination** — covers: AC-1
 
 ## Phase 2: `--changed` Integration & Watch v2 Pipeline
 
