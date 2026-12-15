@@ -398,3 +398,5 @@ _Archived tracks live in `./archive/`._
 - [x] **Track: Upgrade assertions, Doubler, and snapshot serializer for Godot types & CI check mode** — [20261214-assertions-doubler-snapshots-godot-types](./archive/20261214-assertions-doubler-snapshots-godot-types/index.md) — feature — high
 
 - [x] **Track: Fix pre-existing E2E failures: use_parameters case preflight and after_each error-status classification** — [20261214-use-parameters-after-each-e2e](./archive/20261214-use-parameters-after-each-e2e/index.md) — bug — high
+
+- [ ] **Track: Add universal --json CLI envelope, strict stdout/stderr hygiene, and compact agent failure & uncovered-coverage output** — [20261215-universal-json-envelope-agent-output](./tracks/20261215-universal-json-envelope-agent-output/index.md) — feature — high
