@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from gd_tools.file_discovery import discover_gd_files
+
 pytestmark = [
     pytest.mark.e2e,
     pytest.mark.usefixtures("godot_bin"),
@@ -146,6 +148,58 @@ MATH_SCRIPT = (
     "func test_divide():\n\tassert(true)\n\n"
     "func test_item(param):\n\tassert(true)\n"
 )
+
+# F2 real-shape native artifacts: the index carries "manifest" but no
+# "script", the suite result carries no "path", and the suite script lives in
+# the per-suite manifest (NativeManifest.suites[0].path).
+REAL_ARTIFACTS_INDEX = {
+    "status": "failed",
+    "suites": [
+        {
+            "suite": "RealSuite",
+            "manifest": "res://real-fixtures/suite.manifest.json",
+            "result": "res://real-fixtures/suite.result.json",
+            "events": "res://real-fixtures/suite.events.ndjson",
+            "log": "res://real-fixtures/suite.log",
+        },
+    ],
+}
+REAL_SUITE_MANIFEST = {
+    "protocol_version": 4,
+    "project_root": ".",
+    "runtime": "native",
+    "suites": [
+        {"name": "RealSuite", "path": "res://test/test_math.gd", "tests": []},
+    ],
+    "coverage": {},
+}
+REAL_SUITE_RESULT = {
+    "suite": "RealSuite",
+    "tests": [
+        {
+            "suite": "RealSuite",
+            "name": "test_divide",
+            "status": "failed",
+            "message": "res://test/test_math.gd:42 - expected 2 but got 3",
+            "duration_seconds": 0.2,
+        },
+        {
+            "suite": "RealSuite",
+            "name": "test_item[beta]",
+            "status": "failed",
+            "message": "assertion failed",
+            "duration_seconds": 0.05,
+        },
+    ],
+}
+REAL_PREFLIGHT_RESULT = {
+    "protocol_version": 4,
+    "status": "ok",
+    "suites": [
+        {"name": "RealSuite", "path": "res://test/test_math.gd", "tests": []},
+    ],
+    "error": None,
+}
 
 PROBE_GDSCRIPT = """extends SceneTree
 ## Headless probe for the bundled gd-tools editor plugin.
@@ -382,6 +436,29 @@ func _initialize() -> void:
 \ttree.free()
 \tdock._tree = null
 
+\t# R1 F3: only a test launch clears the tree; lint/format preserve it.
+\tvar preserve_tree := Tree.new()
+\tdock._tree = preserve_tree
+\tdock._populate_tree(model)
+\t_out["tree_before_lint"] = preserve_tree.get_root().get_child_count()
+\tdock._run_mode = "lint"
+\tdock._snapshot_launch()
+\t_out["tree_after_lint"] = (
+\t\tpreserve_tree.get_root().get_child_count()
+\t\tif preserve_tree.get_root() != null
+\t\telse 0
+\t)
+\tdock._run_mode = "test"
+\tdock._snapshot_launch()
+\t_out["tree_after_test"] = (
+\t\tpreserve_tree.get_root().get_child_count()
+\t\tif preserve_tree.get_root() != null
+\t\telse 0
+\t)
+\tpreserve_tree.free()
+\tdock._tree = null
+\tdock._run_mode = "test"
+
 \t# Phase 1 AC-2: jump-target resolution without live EditorInterface.
 \tvar math_source := _read_text("res://test/test_math.gd")
 \t_out["jump_message_line"] = dock._parse_jump_target(
@@ -427,8 +504,63 @@ func _initialize() -> void:
 \t_out["item_jump"] = dock._resolve_and_jump(jump_data, false)
 \t_out["jump_none"] = dock._parse_jump_target({})
 
+\t# R1 F5: a sibling directory sharing only the project-root prefix is
+\t# outside the project and must not normalize to a res:// script.
+\tvar project_root := ProjectSettings.globalize_path(
+\t\t"res://"
+\t).replace("\\\\", "/").trim_suffix("/")
+\t_out["jump_sibling_path"] = dock._normalize_script_path(
+\t\tproject_root + "-other/test.gd"
+\t)
+
+\t# R1 F2: derive suite scripts from real native artifacts. The index has
+\t# "manifest" but no "script", and the result has no "path".
+\tvar real_index := _read_json("res://real-fixtures/artifacts.json")
+\tvar real_scripts: Dictionary = (
+\t\tdock._suite_scripts_from_artifacts(real_index)
+\t)
+\t_out["real_suite_scripts"] = real_scripts
+\tvar real_results: Dictionary = dock._load_suite_results(real_index)
+\tvar real_model: Array = dock._build_test_tree_model(
+\t\treal_index, real_results, real_scripts
+\t)
+\t_out["real_tree_model"] = real_model
+\tvar real_suite_jump: Dictionary = {
+\t\t"kind": "suite",
+\t\t"script": real_model[0]["script"],
+\t}
+\t_out["real_suite_jump"] = dock._resolve_and_jump(real_suite_jump, false)
+\t_out["real_test_jumps"] = []
+\tfor real_test: Dictionary in real_model[0]["tests"]:
+\t\tvar real_data: Dictionary = real_test.duplicate()
+\t\treal_data["kind"] = "test"
+\t\treal_data["script"] = real_model[0]["script"]
+\t\t_out["real_test_jumps"].append(
+\t\t\tdock._resolve_and_jump(real_data, false)
+\t\t)
+\t# Preflight result is an optional fallback when the manifest lacks a path.
+\tvar preflight_index := {
+\t\t"suites": [
+\t\t\t{
+\t\t\t\t"suite": "RealSuite",
+\t\t\t\t"manifest": "",
+\t\t\t\t"result": "res://real-fixtures/suite.result.json",
+\t\t\t},
+\t\t],
+\t\t"preflight": {"result": "res://real-fixtures/preflight.result.json"},
+\t}
+\t_out["preflight_suite_scripts"] = (
+\t\tdock._suite_scripts_from_artifacts(preflight_index)
+\t)
+
 \t# Phase 2 (FR-3/FR-4/FR-5): action argument builders are path-independent
 \t# and gracefully empty when there is no script or tree selection.
+\t# R1 F1: res:// is virtual; the CLI receives a real filesystem path.
+\tvar globalized_math := ProjectSettings.globalize_path(
+\t\t"res://test/test_math.gd"
+\t)
+\t_out["globalized_math_path"] = globalized_math
+\t_out["globalized_math_exists"] = FileAccess.file_exists(globalized_math)
 \t_out["run_file_args"] = dock._build_test_file_arguments(
 \t\t"res://test/test_math.gd", "extends GdToolsTest\\n"
 \t)
@@ -546,12 +678,28 @@ func _initialize() -> void:
 \t\t"No test artifacts found" not in str(action_results.text)
 \t)
 \t_out["non_test_mode_reset"] = dock._run_mode == "test"
- 
+
+\t# R1 F8: a cancelled lint/format finish shows Stop status, not an exit
+\t# code; EXIT_NOT_FOUND resets the mode to test as well.
+\tdock._captured_output = ""
+\tdock._run_cancelled = true
+\tdock._run_mode = "format"
+\tdock._on_run_finished(2)
+\t_out["cancelled_non_test_status"] = action_status.text
+\t_out["cancelled_non_test_results"] = action_results.text
+\t_out["cancelled_non_test_mode_reset"] = dock._run_mode == "test"
+\tdock._run_cancelled = false
+\tdock._run_mode = "format"
+\tdock._on_run_finished(127)
+\t_out["not_found_status"] = action_status.text
+\t_out["not_found_mode_reset"] = dock._run_mode == "test"
+
 \t# Phase 3 (FR-5/NFR-2): verify the polished layout headlessly through the
 \t# real widget tree. _ready() sets the minimum size and builds the UI; it
 \t# does not touch EditorInterface, so it is safe in a SceneTree probe.
 \tvar ui_dock = dock_script.new()
 \tui_dock._ready()
+\t_out["tree_hide_root"] = ui_dock._tree.hide_root
 \tvar buttons_node: GridContainer = ui_dock.get_node("Margin/Layout/Buttons") as GridContainer
 \t_out["button_grid_columns"] = buttons_node.columns
 \t_out["button_grid_class"] = buttons_node.get_class()
@@ -693,6 +841,16 @@ def _write_project(project: Path) -> Path:
     _write_json(tree_dir / "artifacts.json", TREE_ARTIFACTS_INDEX)
     _write_json(tree_dir / "math.json", TREE_MATH_RESULT)
     _write_json(tree_dir / "string.json", TREE_STRING_RESULT)
+    real_dir = project / "real-fixtures"
+    real_dir.mkdir(parents=True, exist_ok=True)
+    _write_json(real_dir / "artifacts.json", REAL_ARTIFACTS_INDEX)
+    _write_json(real_dir / "suite.manifest.json", REAL_SUITE_MANIFEST)
+    _write_json(real_dir / "suite.result.json", REAL_SUITE_RESULT)
+    _write_json(real_dir / "preflight.result.json", REAL_PREFLIGHT_RESULT)
+    (real_dir / "suite.events.ndjson").write_text(
+        "", encoding="utf-8", newline="\n"
+    )
+    (real_dir / "suite.log").write_text("", encoding="utf-8", newline="\n")
     test_dir = project / "test"
     test_dir.mkdir(parents=True, exist_ok=True)
     (test_dir / "test_math.gd").write_text(
@@ -927,6 +1085,11 @@ def test_tree_renders_items_styles_and_preselects_first_failure(probe_output):
         for name in out["tree_test_names"]
     )
     assert out["tree_suite_statuses"] == ["failed", "skipped"]
+    # F4: suite rows carry the aggregate pass/fail/skip rollup.
+    assert out["tree_suite_names"] == [
+        "[fail] MathSuite (1 passed, 2 failed, 0 skipped)  (0.40s)",
+        "[skip] StringSuite (0 passed, 0 failed, 1 skipped)",
+    ]
     assert out["tree_test_statuses"] == [
         "passed",
         "failed",
@@ -978,17 +1141,24 @@ def test_jump_normalizes_paths_and_resolves_tree_item(probe_output):
         "line": 42,
         "source": "diagnostic",
     }
+    # F5: a sibling directory sharing the root prefix is out of project.
+    assert out["jump_sibling_path"] == ""
 
 
 @pytest.mark.slow
 def test_run_file_and_selected_build_path_independent_args(probe_output):
     """FR-3: Run File scopes by path; Run Selected uses --suite/--test."""
-    out, _ = probe_output
-    assert out["run_file_args"] == ["test", "res://test/test_math.gd"]
-    assert out["run_file_args_by_name"] == [
-        "test",
-        "res://test/test_math.gd",
-    ]
+    out, project = probe_output
+    # F1: the CLI gets an OS path that really exists on disk, not res://.
+    generated = out["globalized_math_path"]
+    assert generated.startswith("res://") is False
+    assert out["globalized_math_exists"] is True
+    assert (
+        Path(generated).resolve() == (project / "test/test_math.gd").resolve()
+    )
+    assert Path(generated).is_file() is True
+    assert out["run_file_args"] == ["test", generated]
+    assert out["run_file_args_by_name"] == ["test", generated]
     assert out["run_file_args_empty"] == []
     assert out["run_file_args_non_test"] == []
     assert out["selected_suite_args"] == [
@@ -1001,7 +1171,7 @@ def test_run_file_and_selected_build_path_independent_args(probe_output):
         "--test",
         "test_divide",
     ]
-    assert out["selected_path_args"] == ["test", "res://test/test_math.gd"]
+    assert out["selected_path_args"] == ["test", generated]
     assert out["selected_empty_args"] == []
     assert out["selected_tree_data"] == {
         "kind": "suite",
@@ -1020,12 +1190,12 @@ def test_run_file_and_selected_build_path_independent_args(probe_output):
 def test_lint_and_format_use_non_destructive_check(probe_output):
     """FR-4/FR-5: lint is path-scoped; format defaults to --check."""
     out, _ = probe_output
-    assert out["lint_args"] == ["lint", "res://test/test_math.gd"]
+    assert out["lint_args"] == ["lint", out["globalized_math_path"]]
     assert out["lint_args_project"] == ["lint"]
     assert out["format_args"] == [
         "format",
         "--check",
-        "res://test/test_math.gd",
+        out["globalized_math_path"],
     ]
     assert out["format_args_project"] == ["format", "--check"]
 
@@ -1044,6 +1214,12 @@ def test_non_test_finish_skips_artifact_path(probe_output):
     assert "lint clean" in out["non_test_finish_results"]
     assert out["non_test_no_artifact_alarm"] is True
     assert out["non_test_mode_reset"] is True
+    # F8: cancellation shows the Stop message; exit 127 resets the mode.
+    assert out["cancelled_non_test_status"] == "Run stopped by user"
+    assert "Run stopped by user" in out["cancelled_non_test_results"]
+    assert out["cancelled_non_test_mode_reset"] is True
+    assert out["not_found_status"] == "gd-tools not found"
+    assert out["not_found_mode_reset"] is True
 
 
 @pytest.mark.slow
@@ -1064,6 +1240,7 @@ def test_dock_layout_and_tooltips_are_polished(probe_output):
     assert out["button_grid_class"] == "GridContainer"
     assert out["button_grid_columns"] == 2
     assert out["dock_min_width"] == 320.0
+    assert out["tree_hide_root"] is True
     buttons = {item["name"]: item for item in out["action_buttons"]}
     assert list(buttons) == [
         "RunTestsButton",
@@ -1086,3 +1263,56 @@ def test_dock_layout_and_tooltips_are_polished(probe_output):
         for name, item in buttons.items()
         if name != "StopButton"
     )
+
+
+@pytest.mark.slow
+def test_cli_paths_are_real_files_the_discovery_can_scan(probe_output):
+    """F1: a globalized res:// path is an on-disk .gd file the CLI scans."""
+    out, project = probe_output
+    generated = out["globalized_math_path"]
+    assert (
+        Path(generated).resolve() == (project / "test/test_math.gd").resolve()
+    )
+    assert discover_gd_files(generated) == [generated]
+    assert out["globalized_math_exists"] is True
+
+
+@pytest.mark.slow
+def test_real_artifacts_resolve_suite_scripts_and_fallbacks(probe_output):
+    """F2: real suite entries have no script/path; derive from manifest."""
+    out, _ = probe_output
+    assert out["real_suite_scripts"] == {"RealSuite": "res://test/test_math.gd"}
+    assert len(out["real_tree_model"]) == 1
+    suite = out["real_tree_model"][0]
+    assert suite["name"] == "RealSuite"
+    assert suite["script"] == "res://test/test_math.gd"
+    assert (suite["passed"], suite["failed"], suite["skipped"]) == (0, 2, 0)
+    assert out["real_suite_jump"] == {
+        "script": "res://test/test_math.gd",
+        "line": 1,
+        "source": "suite",
+    }
+    assert out["real_test_jumps"] == [
+        {
+            "script": "res://test/test_math.gd",
+            "line": 42,
+            "source": "diagnostic",
+        },
+        {
+            "script": "res://test/test_math.gd",
+            "line": 9,
+            "source": "fallback",
+        },
+    ]
+    assert out["preflight_suite_scripts"] == {
+        "RealSuite": "res://test/test_math.gd"
+    }
+
+
+@pytest.mark.slow
+def test_non_test_runs_preserve_the_test_tree(probe_output):
+    """F3: lint/format completion keeps the populated TestTree intact."""
+    out, _ = probe_output
+    assert out["tree_before_lint"] == 2
+    assert out["tree_after_lint"] == 2
+    assert out["tree_after_test"] == 0

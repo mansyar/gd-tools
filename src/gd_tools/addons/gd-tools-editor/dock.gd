@@ -9,6 +9,10 @@ extends Panel
 ## calculated with the CLI reporter's schema v10 semantics. The CLI is spawned
 ## with OS.execute_with_pipe() and drained non-blockingly from _process(), so
 ## the editor stays responsive and output is never lost on a fast failure.
+## Test results appear in an interactive Suite > Test tree with per-suite
+## pass/fail/skip counts; activating a row jumps the Script Editor to its
+## source line using diagnostics or a `func <method>` fallback. Lint and
+## format completion preserves that tree.
 
 const CLI_NAME := "gd-tools"
 ## Run modes distinguish test invocations (which produce artifacts.json) from
@@ -190,7 +194,17 @@ func _escape_bbcode(text: String) -> String:
 
 
 ## Records what existed before a launch so freshness can be decided later.
+## Only a test run owns artifacts or a Suite > Test tree: lint/format keep the
+## developer's current test navigation intact (F3).
 func _snapshot_launch() -> void:
+	_run_cancelled = false
+	_captured_output = ""
+	_stream_partials = {"stdout": "", "stderr": ""}
+	if _log_label != null:
+		_log_label.text = ""
+	set_stale_indicator(false)
+	if _run_mode != RUN_MODE_TEST:
+		return
 	_launch_index_path = _latest_artifact_index()
 	_launch_index_mtime = 0
 	if not _launch_index_path.is_empty():
@@ -203,15 +217,9 @@ func _snapshot_launch() -> void:
 		_launch_coverage_mtime = FileAccess.get_modified_time(
 			coverage_path
 		)
-	_run_cancelled = false
-	_captured_output = ""
-	_stream_partials = {"stdout": "", "stderr": ""}
-	if _log_label != null:
-		_log_label.text = ""
-	# A new launch must never leave the previous run's Suite > Test tree
+	# A new test launch must never leave the previous run's Suite > Test tree
 	# visible (empty run / CLI config error edge case).
 	_clear_tree()
-	set_stale_indicator(false)
 
 
 ## Resolves the CLI across three sources, in order: EditorSettings override,
@@ -268,6 +276,7 @@ func _start_cli(
 	_snapshot_launch()
 	var executable := _resolve_cli_executable()
 	if executable.is_empty():
+		_run_mode = RUN_MODE_TEST
 		_set_buttons_disabled(false)
 		_status_label.text = "gd-tools not found"
 		_results_label.text = MISSING_CLI_MESSAGE
@@ -285,6 +294,7 @@ func _start_cli(
 	# Non-blocking mode keeps the editor responsive while the CLI runs (F1).
 	var pipe: Dictionary = OS.execute_with_pipe(executable, args, false)
 	if pipe.is_empty() or not pipe.has("pid") or int(pipe["pid"]) <= 0:
+		_run_mode = RUN_MODE_TEST
 		_set_buttons_disabled(false)
 		_stop_button.disabled = true
 		_status_label.text = "gd-tools not found"
@@ -348,6 +358,7 @@ func _on_run_finished(exit_code: int) -> void:
 	_stop_button.disabled = true
 	var log_text := _captured_output.strip_edges()
 	if exit_code == EXIT_NOT_FOUND:
+		_run_mode = RUN_MODE_TEST
 		_status_label.text = "gd-tools not found"
 		_results_label.text = MISSING_CLI_MESSAGE
 		return
@@ -355,7 +366,12 @@ func _on_run_finished(exit_code: int) -> void:
 	# run the freshness/artifact path, which would emit a false
 	# "No test artifacts found" failure banner (FR-4 / AC-4).
 	if _run_mode != RUN_MODE_TEST:
-		_render_non_test_finished(exit_code)
+		# A cancelled quality command still shows Stop status rather than an
+		# exit code, and must not clear the test tree (F8 / F3).
+		if _run_cancelled:
+			_render_non_test_cancelled()
+		else:
+			_render_non_test_finished(exit_code)
 		return
 	var fresh := _artifacts_are_fresh()
 	var index: Dictionary = {}
@@ -380,11 +396,17 @@ func _on_run_finished(exit_code: int) -> void:
 		coverage_results = _read_coverage_summary()
 	_pending_coverage = false
 	coverage_updated.emit()
-	var summary := _read_test_summary(index, _latest_artifact_index())
+	# Load every suite result once and reuse the parsed dictionaries for both
+	# the summary and the tree, instead of re-reading each JSON twice (F7).
+	var suite_results := _load_suite_results(index)
+	var suite_scripts := _suite_scripts_from_artifacts(index)
+	var summary := _read_test_summary(
+		index, _latest_artifact_index(), suite_results
+	)
 	# Populate the interactive Suite > Test tree from the same fresh artifacts
 	# the summary came from (FR-1). A fresh run with no readable suites yields
 	# an empty tree rather than stale items from a prior run.
-	_populate_tree_from_index(index)
+	_populate_tree_from_index(index, suite_results, suite_scripts)
 	_render_results(summary, coverage_results, exit_code, diagnostics)
 
 
@@ -398,6 +420,20 @@ func _render_non_test_finished(exit_code: int) -> void:
 		_escape_bbcode(log_text)
 		if not log_text.is_empty()
 		else _non_test_result_text(_run_mode, exit_code)
+	)
+	_run_mode = RUN_MODE_TEST
+
+
+## Completion path for a cancelled lint/format run. The Stop action must read
+## "Run stopped by user" rather than an exit code, and the test tree is left
+## untouched (F8 / F3).
+func _render_non_test_cancelled() -> void:
+	_status_label.text = "Run stopped by user"
+	var log_text := _captured_output.strip_edges()
+	_results_label.text = (
+		_escape_bbcode(log_text)
+		if not log_text.is_empty()
+		else "[color=#ffb300]Run stopped by user.[/color]"
 	)
 	_run_mode = RUN_MODE_TEST
 
@@ -445,9 +481,17 @@ func _render_failure(
 	_results_label.text = "\n".join(lines)
 
 
-func _read_test_summary(index: Dictionary, index_path: String) -> Dictionary:
+func _read_test_summary(
+	index: Dictionary,
+	index_path: String,
+	suite_results: Dictionary = {},
+) -> Dictionary:
 	if index.is_empty():
 		return {}
+	# A completion passes freshly parsed results in; a direct headless call may
+	# omit them and let the helper load them once (F7, NFR-1).
+	if suite_results.is_empty():
+		suite_results = _load_suite_results(index)
 	var totals := {"passed": 0, "failed": 0, "skipped": 0}
 	var total_duration := 0.0
 	var failures: Array = []
@@ -455,7 +499,7 @@ func _read_test_summary(index: Dictionary, index_path: String) -> Dictionary:
 		var result_path: String = suite_entry.get("result", "")
 		if result_path.is_empty():
 			continue
-		var suite_result := _load_json(result_path)
+		var suite_result: Dictionary = suite_results.get(result_path, {})
 		if suite_result.is_empty():
 			continue
 		for test: Dictionary in suite_result.get("tests", []):
@@ -500,13 +544,74 @@ func _status_bucket(status: String) -> String:
 	return ""
 
 
+## Loads each suite result JSON exactly once per run completion so the summary
+## and the tree share the parsed dictionaries (F7).
+func _load_suite_results(index: Dictionary) -> Dictionary:
+	var suite_results := {}
+	for suite_entry: Dictionary in index.get("suites", []):
+		var result_path := str(suite_entry.get("result", ""))
+		if result_path.is_empty():
+			continue
+		suite_results[result_path] = _load_json(result_path)
+	return suite_results
+
+
+## Reads the suite script path from a real native manifest or preflight result.
+## NativeManifest.suites[0].path is where orchestrator.py records the
+## ``res://...gd`` suite script (F2).
+func _suite_script_from_manifest(
+	manifest: Dictionary,
+	suite_name: String,
+) -> String:
+	for suite: Variant in manifest.get("suites", []):
+		if typeof(suite) != TYPE_DICTIONARY:
+			continue
+		var script := str((suite as Dictionary).get("path", ""))
+		if script.is_empty():
+			continue
+		if (
+			suite_name.is_empty()
+			or str((suite as Dictionary).get("name", "")) == suite_name
+		):
+			return script
+	return ""
+
+
+## Derives each suite's click-to-jump script from its real artifacts. Real
+## artifacts.json entries carry ``manifest`` but no ``script``, and suite
+## result JSONs carry no ``path``; the per-suite manifest is authoritative,
+## with the preflight result as a fallback (F2).
+func _suite_scripts_from_artifacts(index: Dictionary) -> Dictionary:
+	var scripts := {}
+	var preflight: Variant = index.get("preflight", {})
+	var preflight_result := {}
+	if typeof(preflight) == TYPE_DICTIONARY:
+		var preflight_path := str((preflight as Dictionary).get("result", ""))
+		if not preflight_path.is_empty():
+			preflight_result = _load_json(preflight_path)
+	for suite_entry: Dictionary in index.get("suites", []):
+		var suite_name := str(suite_entry.get("suite", ""))
+		var script := str(suite_entry.get("script", ""))
+		if script.is_empty():
+			script = _suite_script_from_manifest(
+				_load_json(str(suite_entry.get("manifest", ""))), suite_name
+			)
+		if script.is_empty():
+			script = _suite_script_from_manifest(preflight_result, suite_name)
+		if not script.is_empty():
+			scripts[suite_name] = script
+	return scripts
+
+
 ## Pure builder for the Suite > Test tree model (FR-1, NFR-1). ``index`` is
 ## the artifacts.json dictionary; ``suite_results`` maps each suite's result
-## path to its parsed result dictionary. No EditorInterface is used, so this
-## runs unchanged inside a headless SceneTree probe.
+## path to its parsed result dictionary and ``suite_scripts`` holds scripts
+## derived from real manifests. No EditorInterface is used, so this runs
+## unchanged inside a headless SceneTree probe.
 func _build_test_tree_model(
 	index: Dictionary,
 	suite_results: Dictionary,
+	suite_scripts: Dictionary = {},
 ) -> Array[Dictionary]:
 	var model: Array[Dictionary] = []
 	for suite_entry: Dictionary in index.get("suites", []):
@@ -546,14 +651,16 @@ func _build_test_tree_model(
 			suite_status = "passed"
 		elif int(counts["skipped"]) > 0:
 			suite_status = "skipped"
+		var suite_name := str(
+			suite_entry.get("suite", result.get("suite", "?"))
+		)
+		var script := str(suite_entry.get("script", result.get("path", "")))
+		if script.is_empty():
+			script = str(suite_scripts.get(suite_name, ""))
 		model.append(
 			{
-				"name": str(
-					suite_entry.get("suite", result.get("suite", "?"))
-				),
-				"script": str(
-					suite_entry.get("script", result.get("path", ""))
-				),
+				"name": suite_name,
+				"script": script,
 				"status": suite_status,
 				"passed": counts["passed"],
 				"failed": counts["failed"],
@@ -664,10 +771,10 @@ func _normalize_script_path(raw: String) -> String:
 	).trim_suffix("/")
 	if path.begins_with(root + "/"):
 		path = path.substr(root.length() + 1)
-	elif path.begins_with(root):
-		path = path.substr(root.length()).trim_prefix("/")
 	elif path.begins_with("/") or (path.length() >= 3 and path[1] == ":"):
 		# An absolute path outside the project root cannot be edited here.
+		# A sibling sharing only the root prefix (e.g. /proj-other/x.gd for
+		# root /proj) must not be mistaken for an in-project path (F5).
 		return ""
 	return "res://" + path.trim_prefix("./")
 
@@ -844,15 +951,19 @@ func _clear_tree() -> void:
 		_tree.clear()
 
 
-## Loads each suite result JSON and rebuilds the tree from the artifact index.
-func _populate_tree_from_index(index: Dictionary) -> void:
-	var suite_results := {}
-	for suite_entry: Dictionary in index.get("suites", []):
-		var result_path := str(suite_entry.get("result", ""))
-		if result_path.is_empty():
-			continue
-		suite_results[result_path] = _load_json(result_path)
-	_populate_tree(_build_test_tree_model(index, suite_results))
+## Rebuilds the tree from the artifact index. Parsed ``suite_results`` and
+## manifest-derived ``suite_scripts`` are passed in by the completion handler
+## so result JSON is not read twice (F7); direct headless calls may omit them.
+func _populate_tree_from_index(
+	index: Dictionary,
+	suite_results: Dictionary = {},
+	suite_scripts: Dictionary = {},
+) -> void:
+	if suite_results.is_empty():
+		suite_results = _load_suite_results(index)
+	if suite_scripts.is_empty():
+		suite_scripts = _suite_scripts_from_artifacts(index)
+	_populate_tree(_build_test_tree_model(index, suite_results, suite_scripts))
 
 
 ## Renders the pure model into the Tree control with per-status styling and
@@ -868,9 +979,12 @@ func _populate_tree(model: Array[Dictionary]) -> void:
 		var suite_item := _tree.create_item(root)
 		suite_item.set_text(
 			0,
-			_tree_display(
+			_tree_suite_display(
 				suite_status,
 				str(suite.get("name", "?")),
+				int(suite.get("passed", 0)),
+				int(suite.get("failed", 0)),
+				int(suite.get("skipped", 0)),
 				float(suite.get("duration", 0.0))
 			)
 		)
@@ -907,6 +1021,26 @@ func _tree_display(status: String, name: String, duration: float) -> String:
 	var label := str(TREE_STATUS_LABELS.get(status, "[?]"))
 	var timing := "  (%.2fs)" % duration if duration > 0.0 else ""
 	return "%s %s%s" % [label, name, timing]
+
+
+## Suite rows show the aggregate pass/fail/skip rollup alongside status and
+## duration so counts are visible without expanding the suite (F4).
+func _tree_suite_display(
+	status: String,
+	name: String,
+	passed: int,
+	failed: int,
+	skipped: int,
+	duration: float,
+) -> String:
+	var label := str(TREE_STATUS_LABELS.get(status, "[?]"))
+	var counts := "(%d passed, %d failed, %d skipped)" % [
+		passed,
+		failed,
+		skipped,
+	]
+	var timing := "  (%.2fs)" % duration if duration > 0.0 else ""
+	return "%s %s %s%s" % [label, name, counts, timing]
 
 
 func _apply_tree_status(item: TreeItem, status: String) -> void:
@@ -1133,6 +1267,17 @@ func _is_test_script(
 	return script_path.get_file().begins_with("test_")
 
 
+## Converts a Godot resource path into the OS filesystem path the CLI needs.
+## A ``res://`` path is virtual: ``gd-tools test`` joins positional paths to
+## the project root and lint/format discovery treats it as missing (silently
+## scanning zero files). globalize_path() works headlessly, so pure argument
+## builders stay safe in a SceneTree probe (F1).
+func _globalize_cli_path(path: String) -> String:
+	if path.is_empty() or not path.begins_with("res://"):
+		return path
+	return ProjectSettings.globalize_path(path)
+
+
 ## Run File scopes a test run to the active script via the positional path
 ## argument. An empty result means there is nothing runnable.
 func _build_test_file_arguments(
@@ -1141,7 +1286,7 @@ func _build_test_file_arguments(
 ) -> Array:
 	if not _is_test_script(script_path, script_source):
 		return []
-	return ["test", script_path]
+	return ["test", _globalize_cli_path(script_path)]
 
 
 ## Metadata of the currently selected Suite > Test tree item.
@@ -1168,7 +1313,7 @@ func _build_selected_arguments(data: Dictionary) -> Array:
 	if kind == "test" and not name.is_empty():
 		return ["test", "--test", name]
 	if not script_path.is_empty():
-		return ["test", script_path]
+		return ["test", _globalize_cli_path(script_path)]
 	return []
 
 
@@ -1176,7 +1321,7 @@ func _build_selected_arguments(data: Dictionary) -> Array:
 func _build_lint_arguments(path: String) -> Array:
 	var args := ["lint"]
 	if not path.is_empty():
-		args.append(path)
+		args.append(_globalize_cli_path(path))
 	return args
 
 
@@ -1185,7 +1330,7 @@ func _build_lint_arguments(path: String) -> Array:
 func _build_format_arguments(path: String) -> Array:
 	var args := ["format", "--check"]
 	if not path.is_empty():
-		args.append(path)
+		args.append(_globalize_cli_path(path))
 	return args
 
 
@@ -1369,7 +1514,9 @@ func _build_ui() -> void:
 
 	_tree = Tree.new()
 	_tree.name = "TestTree"
-	_tree.headers_visible = false
+	# Tree.headers_visible was removed in Godot 4.7; there are no columns, so
+	# there is no header to hide. Assigning it aborted the rest of _build_ui().
+	_tree.hide_root = true
 	_tree.custom_minimum_size = Vector2(0.0, 140.0)
 	_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_tree.item_activated.connect(_on_tree_item_activated)

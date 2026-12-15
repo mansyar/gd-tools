@@ -2798,7 +2798,17 @@ display as written.
   situation gracefully instead of starting a run.
 - **Run Selected** — runs the suite or single test selected in the test
   tree, using `--suite`/`--test` selectors so the choice does not depend
-  on the current working directory. With no selection it does nothing.
+  on the current working directory. With no selection it shows a short
+  guidance message asking you to pick a suite or test first; no run is
+  started.
+
+The test tree groups results by suite and shows each suite's aggregate
+pass/fail/skip counts inline. Double-click a suite or test (or select it
+and press Enter) to jump the Script Editor to its source location: an
+explicit `path:line` in the failure message or diagnostics is preferred,
+otherwise the dock falls back to the `func <method>` line of the suite
+script. A **Lint** or **Format** run leaves this tree intact so your
+current navigation is preserved.
 - **Lint** — runs `gd-tools lint` on the current script, or on the whole
   project when no script is open.
 - **Format** — runs `gd-tools format --check`: it reports what would
