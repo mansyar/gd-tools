@@ -285,6 +285,25 @@ def test_affected_suites_filters_by_impacted_nodes(tmp_path):
     ]
 
 
+def test_build_uses_the_shared_watch_scope(monkeypatch, tmp_path):
+    """Graph enumeration delegates to the shared watched-file resolver."""
+    _write_files(tmp_path, {"src/enemy.gd": "class_name Enemy\n"})
+    seen: list[Path] = []
+
+    def fake_resolve(root: Path) -> list[str]:
+        seen.append(root)
+        return ["src/enemy.gd"]
+
+    monkeypatch.setattr(
+        "gd_tools.watch.dep_graph.resolve_watched_files", fake_resolve
+    )
+
+    graph = build_dependency_graph(tmp_path)
+
+    assert seen == [tmp_path]
+    assert "res://src/enemy.gd" in graph.nodes
+
+
 def test_refresh_updates_changed_and_deleted_files(tmp_path):
     """Incremental refresh reparses edits and drops removed files."""
     _write_files(

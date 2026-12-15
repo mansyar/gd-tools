@@ -67,9 +67,7 @@ def is_watched_path(relative_posix_path: str) -> bool:
     normalized = relative_posix_path.replace("\\", "/")
     lower = normalized.lower()
     is_source = lower.endswith(_WATCHED_SUFFIXES)
-    is_config = lower == _PROJECT_CONFIG or lower.endswith(
-        "/" + _PROJECT_CONFIG
-    )
+    is_config = lower == _PROJECT_CONFIG
     if not (is_source or is_config):
         return False
     parts = normalized.split("/")

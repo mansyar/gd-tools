@@ -85,11 +85,48 @@ def is_interactive() -> bool:
         return False
 
 
+def _posix_cbreak() -> Callable[[], None] | None:
+    """Enable cbreak on POSIX stdin for an interactive watch session.
+
+    Cbreak lets single keypresses arrive without Enter while keeping
+    Ctrl+C as SIGINT. The returned callback restores the original termios
+    attributes; ``None`` means hotkeys degrade to safe reads (no TTY,
+    non-POSIX, or any setup failure).
+
+    Returns:
+        A restore callback when cbreak was enabled, otherwise ``None``.
+    """
+    if os.name == "nt":
+        return None
+    try:
+        if not sys.stdin.isatty():
+            return None
+        import termios
+        import tty
+
+        descriptor = sys.stdin.fileno()
+        original = termios.tcgetattr(descriptor)
+        tty.setcbreak(descriptor)
+    except Exception:  # noqa: BLE001 - never let terminal access crash watch
+        return None
+
+    def restore() -> None:
+        try:
+            termios.tcsetattr(descriptor, termios.TCSADRAIN, original)
+        except Exception:  # noqa: BLE001 - restore must never crash watch
+            pass
+
+    return restore
+
+
 def _read_key() -> str | None:
     """Poll one key without blocking, degrading to ``None`` on failure.
 
-    Uses ``msvcrt`` on Windows and a non-blocking select plus temporary raw
-    mode on POSIX. Any terminal setup failure simply disables hotkeys.
+    Uses ``msvcrt`` on Windows. On POSIX, cbreak is enabled once for the
+    whole interactive session by :func:`_posix_cbreak`, so a non-blocking
+    select plus a single-character read is enough here; no per-keypress
+    terminal mode toggling is needed. Any terminal access failure simply
+    disables hotkeys.
     """
     try:
         if os.name == "nt":
@@ -103,18 +140,10 @@ def _read_key() -> str | None:
                 return None
             return key
         import select
-        import termios
-        import tty
 
         if not select.select([sys.stdin], [], [], 0)[0]:
             return None
-        descriptor = sys.stdin.fileno()
-        previous = termios.tcgetattr(descriptor)
-        try:
-            tty.setraw(descriptor)
-            return sys.stdin.read(1)
-        finally:
-            termios.tcsetattr(descriptor, termios.TCSADRAIN, previous)
+        return sys.stdin.read(1)
     except Exception:  # noqa: BLE001 - never let terminal access crash watch
         return None
 
@@ -154,6 +183,7 @@ def watch_loop(
     output: Callable[[str], None] = print,
     interactive: bool | None = None,
     key_source: Callable[[], str | None] | None = None,
+    terminal_setup: Callable[[], Callable[[], None] | None] | None = None,
 ) -> int:
     """Run the watch session until interrupted or quit.
 
@@ -162,7 +192,9 @@ def watch_loop(
     suite when a global config or unmapped runtime change requires it. In
     interactive TTY sessions, ``a``/``f``/``r``/Enter/``q`` dispatch the
     matching command; hotkeys are never polled under ``CI=true`` or a
-    non-TTY stdin. The session ends on Ctrl+C, ``q``, or source shutdown.
+    non-TTY stdin. On POSIX, an interactive session enables cbreak once
+    and restores the original terminal attributes on exit. The session
+    ends on Ctrl+C, ``q``, or source shutdown.
 
     Args:
         project_root: Godot project root.
@@ -179,6 +211,8 @@ def watch_loop(
         interactive: Enable hotkey polling; ``None`` auto-detects a real
             terminal (disabled under ``CI=true``).
         key_source: Injectable key poll callback for deterministic tests.
+        terminal_setup: Injectable cbreak setup returning a restore
+            callback; ``None`` uses :func:`_posix_cbreak`.
 
     Returns:
         The process exit code: always ``0`` for a watch session.
@@ -207,6 +241,11 @@ def watch_loop(
 
     if interactive:
         output(KEYS_HINT)
+        if terminal_setup is None:
+            terminal_setup = _posix_cbreak
+        restore_terminal = terminal_setup()
+    else:
+        restore_terminal = None
     try:
         run(discover())
         event_stream: Iterator[FileEvent | None] = event_source.events()
@@ -259,5 +298,9 @@ def watch_loop(
     except KeyboardInterrupt:
         pass
     finally:
-        event_source.stop()
+        try:
+            event_source.stop()
+        finally:
+            if restore_terminal is not None:
+                restore_terminal()
     return 0

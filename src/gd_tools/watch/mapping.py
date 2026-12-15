@@ -116,11 +116,15 @@ def classify_changed_paths(
 ) -> tuple[list[str], list[str], list[str]]:
     """Partition changed paths into runtime, global-config, and ignored.
 
-    Runtime files are ``.gd``/``.tscn``/``.tres``; ``project.godot`` and
-    ``gd-tools.toml`` are global config; everything else is ignored.
+    Runtime files are ``.gd``/``.tscn``/``.tres``; only the root
+    ``project.godot`` and ``gd-tools.toml`` are global config (nested copies
+    are ignored); everything else is ignored.
 
     Args:
-        changed: Changed paths in any form (relative, absolute, ``res://``).
+        changed: Changed paths as project-relative POSIX strings (also
+            accepting ``res://``, ``./`` and Windows-separator variants).
+            Absolute paths are not supported because they cannot be mapped
+            back to a project root by this helper.
 
     Returns:
         A ``(runtime, global_config, ignored)`` tuple of sorted, normalized
@@ -132,7 +136,7 @@ def classify_changed_paths(
     for raw in sorted(changed):
         relative = _normalize_relative(raw)
         name = relative.rsplit("/", 1)[-1].lower()
-        if name in _GLOBAL_CONFIG_NAMES:
+        if name in _GLOBAL_CONFIG_NAMES and "/" not in relative:
             global_config.append(relative)
         elif name.endswith(_RUNTIME_SUFFIXES):
             runtime.append(relative)
@@ -177,7 +181,8 @@ def select_for_changes(
     fall back to a full run without silently narrowing.
 
     Args:
-        changed: Changed project paths in any form.
+        changed: Changed project-relative paths (``res://``, ``./`` and
+            Windows-separator variants are also accepted).
         project_root: Root of the Godot project containing ``project.godot``.
         suites: Currently selected native suites from discovery.
         graph: Optional prebuilt dependency graph. Callers that also render

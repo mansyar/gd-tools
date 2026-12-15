@@ -172,8 +172,12 @@ def _validate_shard(
 @click.option(
     "--changed",
     is_flag=True,
-    help="Run only the suites mapped from git-changed files (uncommitted "
-    "vs HEAD). A change that maps to no suite runs the full suite.",
+    help="Run only suites selected from git-changed files (uncommitted vs "
+    "HEAD) through the static GDScript/scene/resource dependency graph: "
+    "editing a helper, scene, or .tres resource runs every transitively "
+    "dependent suite. Root global config (project.godot, gd-tools.toml) "
+    "runs all suites; non-runtime changes are ignored, and a genuinely "
+    "unmapped runtime file falls back to the full suite.",
 )
 @click.option(
     "--base",

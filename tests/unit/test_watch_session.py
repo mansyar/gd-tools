@@ -89,6 +89,7 @@ def _run_watch(
     seed=None,
     strict_orphans=None,
     snapshot_check=None,
+    suite=None,
 ):
     with (
         patch(
@@ -117,6 +118,8 @@ def _run_watch(
             extra["strict_orphans"] = strict_orphans
         if snapshot_check is not None:
             extra["snapshot_check"] = snapshot_check
+        if suite is not None:
+            extra["suite"] = suite
         code = run_watch_mode(
             config,
             event_source=FakeEventSource(events),
@@ -474,6 +477,63 @@ def test_fallback_full_run_has_no_suite_filter(tmp_path):
     assert mock_native.call_args_list[0].kwargs.get("suite") is None
     assert mock_native.call_args_list[1].kwargs.get("suite") is None
     assert any("full suite" in line for line in output)
+
+
+def test_watch_preserves_suite_filter_on_initial_full_run(tmp_path):
+    """A configured --suite survives the initial run's is_full shortcut."""
+    _project(tmp_path)
+    output = []
+    clock = FakeClock()
+    fake_native = MagicMock(side_effect=KeyboardInterrupt)
+    with patch(
+        "gd_tools.watch.session.discover_native_suites",
+        return_value=_suites(),
+    ):
+        code, mock_native = _run_watch(
+            tmp_path,
+            _config(tmp_path),
+            fake_native,
+            [],
+            output,
+            clock,
+            suite="EnemySuite",
+        )
+    assert code == 0
+    mock_native.assert_called_once()
+    assert mock_native.call_args.kwargs["suite"] == "EnemySuite"
+    assert mock_native.call_args.kwargs["suite_paths"] is None
+
+
+def test_watch_preserves_suite_filter_on_global_config_fallback(tmp_path):
+    """A global-config full run stays inside the configured --suite."""
+    _project(tmp_path)
+    output = []
+    clock = FakeClock()
+    calls = []
+
+    def fake_native(*args, **kwargs):
+        calls.append(kwargs)
+        if len(calls) >= 2:
+            raise KeyboardInterrupt
+        return MagicMock()
+
+    with patch(
+        "gd_tools.watch.session.discover_native_suites",
+        return_value=_suites(),
+    ):
+        code, mock_native = _run_watch(
+            tmp_path,
+            _config(tmp_path),
+            fake_native,
+            [("project.godot", "modified")],
+            output,
+            clock,
+            suite="EnemySuite",
+        )
+    assert code == 0
+    assert len(calls) == 2
+    assert all(call["suite"] == "EnemySuite" for call in calls)
+    assert all(call["suite_paths"] is None for call in calls)
 
 
 def test_debounce_seconds_is_forwarded_to_the_loop(tmp_path):

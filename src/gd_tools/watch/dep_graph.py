@@ -9,7 +9,6 @@ longer exist on disk.
 
 from __future__ import annotations
 
-import os
 import posixpath
 import re
 from collections.abc import Iterable, Sequence
@@ -17,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from gd_tools.native_test.protocol import NativeSuite
-from gd_tools.watch.scope import WATCH_EXCLUDES
+from gd_tools.watch.scope import resolve_watched_files
 
 _PROJECT_CONFIG = "project.godot"
 
@@ -547,28 +546,14 @@ class DependencyGraph:
         return self.project_root / node[len("res://") :]
 
 
-def _excluded_prefix(relative_dir: str, prefixes: list[str]) -> bool:
-    """Return whether a relative directory matches an exclude prefix.
-
-    Args:
-        relative_dir: Directory relative to the project root.
-        prefixes: Normalized path-prefix excludes.
-
-    Returns:
-        True when the directory is inside an excluded prefix.
-    """
-    for prefix in prefixes:
-        if relative_dir == prefix or relative_dir.startswith(prefix + "/"):
-            return True
-    return False
-
-
 def build_dependency_graph(project_root: Path) -> DependencyGraph:
     """Build a dependency graph by statically scanning ``project_root``.
 
-    Scanning uses the watch-mode excludes (aligned with
-    :data:`gd_tools.watch.scope.WATCH_EXCLUDES`) and never launches Godot.
-    Malformed or unreadable files are skipped without raising.
+    Enumeration is delegated to
+    :func:`gd_tools.watch.scope.resolve_watched_files`, so the graph shares
+    one scan policy with watch mode: watched suffixes, standard excludes,
+    and the root-only ``project.godot`` config. Godot is never launched,
+    and malformed or unreadable files are skipped without raising.
 
     Args:
         project_root: Root directory of the Godot project.
@@ -581,39 +566,11 @@ def build_dependency_graph(project_root: Path) -> DependencyGraph:
     if not root.is_dir():
         return graph
 
-    bare_excludes = {
-        entry
-        for entry in WATCH_EXCLUDES
-        if "/" not in entry and "\\" not in entry
-    }
-    path_excludes = [
-        entry.replace("\\", "/").strip("/")
-        for entry in WATCH_EXCLUDES
-        if "/" in entry or "\\" in entry
-    ]
-
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [name for name in dirnames if name not in bare_excludes]
-        relative_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
-        if relative_dir == ".":
-            relative_dir = ""
-        if _excluded_prefix(relative_dir, path_excludes):
-            dirnames[:] = []
-            continue
-        for filename in filenames:
-            lower = filename.lower()
-            is_source = lower.endswith(".gd")
-            is_scene = lower.endswith((".tscn", ".tres"))
-            is_config = lower == _PROJECT_CONFIG and relative_dir == ""
-            if not (is_source or is_scene or is_config):
-                continue
-            relative = (
-                f"{relative_dir}/{filename}" if relative_dir else filename
-            )
-            node = "res://" + _clean(relative)
-            parsed = _parse_file(Path(dirpath) / filename, node)
-            if parsed is not None:
-                graph._parsed[node] = parsed
+    for relative in resolve_watched_files(root):
+        node = "res://" + _clean(relative)
+        parsed = _parse_file(root / relative, node)
+        if parsed is not None:
+            graph._parsed[node] = parsed
 
     graph._recompute()
     return graph

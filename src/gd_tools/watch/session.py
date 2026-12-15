@@ -198,14 +198,18 @@ def run_watch_mode(
         A single narrowed suite uses the exact ``suite`` filter (existing
         convention); a multi-suite narrowed selection passes the exact
         ``suite_paths`` so only those suites execute instead of degrading to
-        a full run. Full runs pass no narrowing filter at all. The native
-        run's per-test breakdown is carried back so the loop can report test
-        counts and track failed suites for the ``f`` hotkey.
+        a full run. Full runs preserve the caller's configured ``--suite``
+        (``discover()`` already applies it) and otherwise pass no narrowing
+        filter at all. The native run's per-test breakdown is carried back
+        so the loop can report test counts and track failed suites for the
+        ``f`` hotkey.
         """
         selected_paths = {selected.path for selected in suites}
         all_paths = {found.path for found in last_discovered}
         is_full = bool(selected_paths) and selected_paths == all_paths
-        suite_filter: str | None = None
+        # discover() already applied the configured --suite, so the
+        # full-run shortcut must not drop it.
+        suite_filter: str | None = suite
         suite_paths: list[str] | None = None
         if not is_full:
             if len(suites) == 1:

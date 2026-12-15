@@ -86,6 +86,13 @@ def test_is_watched_path_ignores_non_runtime_files():
     assert is_watched_path("gd-tools.toml") is False
 
 
+def test_is_watched_path_rejects_nested_project_config():
+    """Only the root project.godot is watched; nested copies are ignored."""
+    assert is_watched_path("project.godot") is True
+    assert is_watched_path("sub/project.godot") is False
+    assert is_watched_path("addons/my_addon/project.godot") is False
+
+
 def test_resolves_scenes_resources_and_project_config(tmp_path):
     """Watch scope includes .tscn/.tres and the root project.godot only."""
     _write(tmp_path, "src/enemy.gd")

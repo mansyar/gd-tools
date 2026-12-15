@@ -321,6 +321,33 @@ class TestChangeSelectionPolicy:
         assert global_config == ["project.godot"]
         assert ignored == ["docs/readme.md"]
 
+    def test_nested_config_paths_are_not_global(self):
+        """Only root config forces a full run; nested configs are ignored."""
+        runtime, global_config, ignored = classify_changed_paths(
+            ["sub/project.godot", "sub/gd-tools.toml"]
+        )
+
+        assert runtime == []
+        assert global_config == []
+        assert ignored == ["sub/gd-tools.toml", "sub/project.godot"]
+
+        runtime, global_config, ignored = classify_changed_paths(
+            ["project.godot", "sub/project.godot", "src/enemy.gd"]
+        )
+        assert global_config == ["project.godot"]
+        assert runtime == ["src/enemy.gd"]
+        assert ignored == ["sub/project.godot"]
+
+    def test_nested_config_does_not_force_full_run(self, tmp_path):
+        """A nested config edit is ignored rather than selecting every suite."""
+        suites = _graph_project(tmp_path)
+
+        selection = select_for_changes(["sub/project.godot"], tmp_path, suites)
+
+        assert selection.selected == []
+        assert selection.global_change is False
+        assert selection.should_run is False
+
     def test_change_selection_properties(self):
         """Selection properties express run/fallback decisions."""
         suite = _suite("res://tests/test_enemy.gd")

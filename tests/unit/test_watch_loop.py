@@ -1,8 +1,10 @@
 """Unit tests for the watch loop orchestration."""
 
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from gd_tools.native_test.protocol import (
@@ -15,6 +17,8 @@ from gd_tools.watch.loop import (
     KEYS_HINT,
     WatchCommand,
     _failed_suites,
+    _posix_cbreak,
+    _read_key,
     dispatch_watch_key,
     is_interactive,
     watch_loop,
@@ -490,3 +494,109 @@ def test_failed_suites_run_level_fallback():
         )
         == []
     )
+
+
+class _FakeTTY:
+    """Fake termios/tty modules for platform-safe cbreak lifecycle tests."""
+
+    def __init__(self, *, fail_setcbreak: bool = False) -> None:
+        self.cbreak_calls: list[int] = []
+        self.restore_calls: list[tuple[int, int, object]] = []
+        self.fail_setcbreak = fail_setcbreak
+        self.termios = SimpleNamespace(
+            TCSADRAIN=2,
+            tcgetattr=self._tcgetattr,
+            tcsetattr=self._tcsetattr,
+        )
+        self.tty = SimpleNamespace(setcbreak=self._setcbreak)
+
+    def _tcgetattr(self, descriptor: int):
+        return ("original", descriptor)
+
+    def _tcsetattr(self, descriptor: int, when: int, attributes) -> None:
+        self.restore_calls.append((descriptor, when, attributes))
+
+    def _setcbreak(self, descriptor: int) -> None:
+        if self.fail_setcbreak:
+            raise OSError("no terminal")
+        self.cbreak_calls.append(descriptor)
+
+
+def _patch_posix_terminal(monkeypatch, fake: _FakeTTY, *, isatty: bool = True):
+    monkeypatch.setattr(os, "name", "posix")
+    monkeypatch.setitem(sys.modules, "termios", fake.termios)
+    monkeypatch.setitem(sys.modules, "tty", fake.tty)
+    monkeypatch.setattr(
+        sys,
+        "stdin",
+        SimpleNamespace(isatty=lambda: isatty, fileno=lambda: 7),
+    )
+
+
+def test_posix_cbreak_enables_and_restores(monkeypatch):
+    """POSIX setup enables cbreak once and restores the original attributes."""
+    fake = _FakeTTY()
+    _patch_posix_terminal(monkeypatch, fake)
+
+    restore = _posix_cbreak()
+
+    assert fake.cbreak_calls == [7]
+    restore()
+    assert fake.restore_calls == [(7, 2, ("original", 7))]
+
+
+def test_posix_cbreak_degrades_without_a_tty(monkeypatch):
+    """Non-TTY stdin and setup failures disable hotkeys without crashing."""
+    fake = _FakeTTY()
+    _patch_posix_terminal(monkeypatch, fake, isatty=False)
+    assert _posix_cbreak() is None
+    assert fake.cbreak_calls == []
+
+    failing = _FakeTTY(fail_setcbreak=True)
+    _patch_posix_terminal(monkeypatch, failing)
+    assert _posix_cbreak() is None
+
+    monkeypatch.setattr(os, "name", "nt")
+    assert _posix_cbreak() is None
+
+
+def test_read_key_posix_relies_on_session_cbreak(monkeypatch):
+    """A POSIX key read does not toggle raw mode per keypress."""
+    fake = _FakeTTY()
+    _patch_posix_terminal(monkeypatch, fake)
+    monkeypatch.setitem(
+        sys.modules,
+        "select",
+        SimpleNamespace(select=lambda *args: ([sys.stdin], [], [])),
+    )
+    monkeypatch.setattr(sys.stdin, "read", lambda size: "r", raising=False)
+
+    assert _read_key() == "r"
+    assert fake.cbreak_calls == []
+    assert fake.restore_calls == []
+
+
+def test_interactive_watch_loop_restores_terminal(monkeypatch):
+    """An interactive session restores the terminal even after quitting."""
+    source = FakeEventSource()
+    output: list[str] = []
+    restore = MagicMock()
+    setup = MagicMock(return_value=restore)
+    runner = FakeRunner(lambda n: source.stop() if n >= 2 else None)
+
+    watch_loop(
+        Path(".").resolve(),
+        discover=lambda: [SUITE],
+        runner=runner,
+        event_source=source,
+        clock=FakeClock(),
+        sleep=lambda _seconds: None,
+        output=output.append,
+        interactive=True,
+        key_source=ScriptedKeys("q"),
+        terminal_setup=setup,
+    )
+
+    setup.assert_called_once_with()
+    restore.assert_called_once_with()
+    assert source.stopped is True
