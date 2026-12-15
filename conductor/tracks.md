@@ -398,3 +398,5 @@ _Archived tracks live in `./archive/`._
 - [x] **Track: Upgrade assertions, Doubler, and snapshot serializer for Godot types & CI check mode** — [20261214-assertions-doubler-snapshots-godot-types](./archive/20261214-assertions-doubler-snapshots-godot-types/index.md) — feature — high
 
 - [x] **Track: Fix pre-existing E2E failures: use_parameters case preflight and after_each error-status classification** — [20261214-use-parameters-after-each-e2e](./archive/20261214-use-parameters-after-each-e2e/index.md) — bug — high
+
+- [ ] **Track: Build GDScript/scene dependency graph for --changed and interactive --watch v2** — [20261215-dep-graph-changed-watch-v2](./tracks/20261215-dep-graph-changed-watch-v2/index.md) — feature — medium
