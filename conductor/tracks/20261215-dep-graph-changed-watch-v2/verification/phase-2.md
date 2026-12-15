@@ -80,3 +80,16 @@ run in the foreground because source files were touched.
   event source for a clean exit 0.
 - No `tests/e2e`, conductor state, spec/plan, or product-doc files were
   modified. Temporary faulthandler artifacts were removed.
+
+## Primary verification
+
+Independent primary verification on checkpoint `fd82021b`:
+
+| Layer | Command | Exit | Result |
+| --- | --- | --- | --- |
+| static | `ruff check src/ tests/` | 0 | All checks passed! |
+| static | `black --check src/ tests/` | 0 | 213 files would be left unchanged. |
+| unit | `$env:CI='true'; pytest tests/unit/ -k "watch or changed" --no-cov -q` | 0 | 157 passed, 1922 deselected in 5.56s |
+| integration | `$env:CI='true'; pytest tests/integration/ --no-cov -q` | 0 | 139 passed in 56.25s |
+
+Diff scope inspected: only the seven Touches source files, the listed unit/integration tests, and this evidence file changed. No state or secret violations. Reviewed the mapping policy (global config -> all suites, non-runtime ignored, unmapped runtime fallback, graph + stem selection), scope/observer extensions, session multi-suite `suite_paths` narrowing and `min_branch_percent` forwarding, and loop hotkey dispatch/CI-non-TTY bypass; behavior matches AC-2/AC-3/AC-4.

@@ -30,14 +30,14 @@
 - **Covers:** FR-2, FR-3, FR-4, FR-5, AC-2, AC-3, AC-4
 - **Touches:** `src/gd_tools/watch/mapping.py`, `src/gd_tools/watch/scope.py`, `src/gd_tools/watch/observer.py`, `src/gd_tools/watch/session.py`, `src/gd_tools/watch/loop.py`, `src/gd_tools/native_test/command.py`, `src/gd_tools/commands/test.py`, `tests/unit/**`, `tests/integration/**`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/ -k "watch or changed" --no-cov`
-- **Status:** pending
-- **Result:** none
-- **Checkpoint:** none
-- **Evidence:** none
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** fd82021b
+- **Evidence:** conductor/tracks/20261215-dep-graph-changed-watch-v2/verification/phase-2.md
 
-- [ ] **P2.T1: Upgrade `watch/mapping.py` and `--changed` narrowing (`native_test/command.py`) to resolve transitive dependents and policy-correct global/non-runtime changes** — covers: FR-2
-- [ ] **P2.T2: Upgrade `watch/scope.py`, `observer.py`, `session.py`, `loop.py`, and `commands/test.py` for `.tscn`/`.tres`/`project.godot`, `moved` events, multi-file narrowing, `--min-branch`, and interactive TTY hotkeys (`a`/`f`/`r`/`q`)** — covers: FR-3, FR-4, FR-5
-- [ ] **P2.T3: Add unit & integration tests covering `--changed` graph narrowing, `moved` atomic saves, multi-file watch batches, `--min-branch`, and interactive key dispatch** — covers: AC-2, AC-3, AC-4
+- [x] **P2.T1: Upgrade `watch/mapping.py` and `--changed` narrowing (`native_test/command.py`) to resolve transitive dependents and policy-correct global/non-runtime changes** — covers: FR-2
+- [x] **P2.T2: Upgrade `watch/scope.py`, `observer.py`, `session.py`, `loop.py`, and `commands/test.py` for `.tscn`/`.tres`/`project.godot`, `moved` events, multi-file narrowing, `--min-branch`, and interactive TTY hotkeys (`a`/`f`/`r`/`q`)** — covers: FR-3, FR-4, FR-5
+- [x] **P2.T3: Add unit & integration tests covering `--changed` graph narrowing, `moved` atomic saves, multi-file watch batches, `--min-branch`, and interactive key dispatch** — covers: AC-2, AC-3, AC-4
 
 ## Phase 3: Polish, Docs Sync & Full Verification
 

@@ -8,7 +8,7 @@
     "20261214-native-runtime-orchestrator-cache-bugs"
   ],
   "created_at": "2026-12-15T05:29:04Z",
-  "updated_at": "2026-12-15T16:38:00Z",
+  "updated_at": "2026-12-15T17:00:00Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "t3/implement-dep-graph-changed-watch-v2",
@@ -16,11 +16,11 @@
   "base_sha": "71f67f7c904b3dbffae4c917b641c22f3adbb6eb",
   "progress": {
     "phases_total": 3,
-    "phases_verified": 1,
+    "phases_verified": 2,
     "tasks_total": 9,
-    "tasks_done": 3
+    "tasks_done": 6
   },
-  "last_checkpoint": "38687890",
+  "last_checkpoint": "fd82021b",
   "review_verdict": null,
   "review_rounds": 0,
   "doc_sync": "pending",
