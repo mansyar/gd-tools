@@ -338,3 +338,48 @@ def test_print_always_renders_when_default(capsys):
     print_always("visible")
     captured = capsys.readouterr()
     assert "visible" in captured.out
+
+
+# --- JSON mode: routes human output to stderr, captures warnings ---
+
+
+def test_json_mode_routes_messages_to_stderr(capsys):
+    """FR-2: no human-readable text reaches stdout in JSON mode."""
+    from gd_tools.json_envelope import set_json_mode
+
+    set_json_mode(True)
+    print_success("done")
+    print_error("failed")
+    print_warning("stale")
+    print_info("fyi")
+    print_summary("pass", "5 passed")
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    for text in ("[OK] done", "[FAIL] failed", "stale", "fyi", "5 passed"):
+        assert text in captured.err
+    assert "\x1b[" not in captured.err
+
+
+def test_json_mode_captures_warnings(capsys):
+    """Warnings are both written to stderr and stored for the envelope."""
+    from gd_tools.json_envelope import drain_warnings, set_json_mode
+
+    set_json_mode(True)
+    print_warning("stale addon")
+    print_info("a note")
+    assert "stale addon" in capsys.readouterr().err
+    assert drain_warnings() == ["stale addon", "a note"]
+
+
+def test_json_mode_skips_table(capsys):
+    """Rich tables are human-only and are not rendered in JSON mode."""
+    from gd_tools.json_envelope import set_json_mode
+
+    set_json_mode(True)
+    table = Table(title="Test")
+    table.add_column("Name")
+    table.add_row("Alice")
+    print_table(table)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""

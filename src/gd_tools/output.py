@@ -18,15 +18,32 @@ Markers (per product-guidelines.md §7, ASCII-only):
 
 from __future__ import annotations
 
+import click
 from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
+from .json_envelope import capture_warning, is_json_mode
 from .verbosity import Verbosity, get_verbosity
 
 # Shared Console instance — auto-detects terminal capabilities
 # (no ANSI codes when stdout is piped).
 console = Console()
+
+
+def _render_text(text: Text) -> None:
+    """Render a styled message on the appropriate stream.
+
+    In JSON mode stdout is reserved for the single envelope, so the
+    plain text goes to stderr instead (FR-2, NFR-2).
+
+    Args:
+        text: The styled Rich text to render.
+    """
+    if is_json_mode():
+        click.echo(text.plain, err=True)
+        return
+    console.print(text)
 
 
 def print_success(message: str) -> None:
@@ -35,7 +52,7 @@ def print_success(message: str) -> None:
     Args:
         message: The success message to display.
     """
-    console.print(Text.assemble(("[OK] ", "green"), (message, "green")))
+    _render_text(Text.assemble(("[OK] ", "green"), (message, "green")))
 
 
 def print_error(message: str) -> None:
@@ -44,7 +61,7 @@ def print_error(message: str) -> None:
     Args:
         message: The error message to display.
     """
-    console.print(Text.assemble(("[FAIL] ", "red"), (message, "red")))
+    _render_text(Text.assemble(("[FAIL] ", "red"), (message, "red")))
 
 
 def print_warning(message: str) -> None:
@@ -57,7 +74,8 @@ def print_warning(message: str) -> None:
     """
     if get_verbosity() == Verbosity.QUIET:
         return
-    console.print(Text(message, style="yellow"))
+    capture_warning(message)
+    _render_text(Text(message, style="yellow"))
 
 
 def print_info(message: str) -> None:
@@ -70,7 +88,8 @@ def print_info(message: str) -> None:
     """
     if get_verbosity() == Verbosity.QUIET:
         return
-    console.print(Text(message, style="cyan"))
+    capture_warning(message)
+    _render_text(Text(message, style="cyan"))
 
 
 def print_always(message: str) -> None:
@@ -84,7 +103,7 @@ def print_always(message: str) -> None:
     Args:
         message: The message to display.
     """
-    console.print(Text(message, style="cyan"))
+    _render_text(Text(message, style="cyan"))
 
 
 def print_verbose(message: str) -> None:
@@ -98,7 +117,7 @@ def print_verbose(message: str) -> None:
     """
     if get_verbosity() != Verbosity.VERBOSE:
         return
-    console.print(Text(message, style="dim"))
+    _render_text(Text(message, style="dim"))
 
 
 def print_summary(
@@ -134,7 +153,7 @@ def print_summary(
 
     color_map = {"pass": "green", "fail": "red", "warning": "yellow"}
     color = color_map.get(status, "white")
-    console.print(Text(text, style=color))
+    _render_text(Text(text, style=color))
 
 
 def print_table(table: Table) -> None:
@@ -143,4 +162,6 @@ def print_table(table: Table) -> None:
     Args:
         table: The :class:`rich.table.Table` to render.
     """
+    if is_json_mode():
+        return
     console.print(table)

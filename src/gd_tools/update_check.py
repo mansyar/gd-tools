@@ -16,6 +16,7 @@ import requests
 from packaging.version import parse as parse_version
 
 from gd_tools import __version__
+from gd_tools.json_envelope import is_json_mode
 
 PYPI_URL = "https://pypi.org/pypi/gd-tools-cli/json"
 REQUEST_TIMEOUT = 3
@@ -35,6 +36,10 @@ def check_for_update() -> Optional[str]:
         The latest version string from PyPI if an update is
         available, or ``None``.
     """
+    # FR-2: JSON mode suppresses the network update check entirely.
+    if is_json_mode():
+        return None
+
     # FR4.1: Environment variable disables check entirely.
     if os.environ.get("GD_TOOLS_NO_UPDATE_CHECK") == "1":
         return None

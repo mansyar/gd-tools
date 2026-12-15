@@ -1,0 +1,169 @@
+"""Universal JSON envelope for machine-readable CLI output.
+
+When ``--json`` is active, a command emits exactly one JSON object on
+stdout; all human-readable output is routed to stderr.  The state is
+module-level (mirroring :mod:`gd_tools.verbosity`) so any helper can
+check it without threading a parameter through every call site.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import click
+
+from .errors import structured_error
+
+SCHEMA_VERSION = 1
+
+_json_mode = False
+_warnings: list[str] = []
+
+
+def set_json_mode(enabled: bool) -> None:
+    """Enable or disable JSON output mode.
+
+    Args:
+        enabled: True to route human output to stderr and collect
+            warnings for the envelope.
+    """
+    global _json_mode
+    _json_mode = enabled
+
+
+def is_json_mode() -> bool:
+    """Return whether JSON output mode is active.
+
+    Returns:
+        True when ``--json`` was passed to the root command.
+    """
+    return _json_mode
+
+
+def reset_json_mode() -> None:
+    """Disable JSON mode and clear any collected warnings."""
+    global _json_mode
+    _json_mode = False
+    _warnings.clear()
+
+
+def capture_warning(message: str) -> None:
+    """Store a warning for inclusion in the envelope.
+
+    No-op outside JSON mode.  The message is captured *in addition* to
+    being written to stderr, so machine consumers see it in ``warnings``
+    while humans still see it on the terminal.
+
+    Args:
+        message: The warning text to record.
+    """
+    if _json_mode:
+        _warnings.append(message)
+
+
+def drain_warnings() -> list[str]:
+    """Return and clear all captured warnings.
+
+    Returns:
+        A fresh list of warning strings collected since the last drain.
+    """
+    drained = list(_warnings)
+    _warnings.clear()
+    return drained
+
+
+def build_envelope(
+    command: str,
+    *,
+    exit_code: int = 0,
+    data: dict[str, Any] | None = None,
+    warnings: list[str] | None = None,
+    errors: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build the single JSON object emitted on stdout.
+
+    Args:
+        command: Name of the subcommand that produced the envelope.
+        exit_code: Process exit code; zero marks success.
+        data: Command-specific payload (typed in later phases).
+        warnings: Non-fatal messages collected during the run.
+        errors: Structured error objects (empty on success).
+
+    Returns:
+        A fresh mapping with the seven universal envelope fields.
+    """
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "command": command,
+        "ok": exit_code == 0,
+        "exit_code": exit_code,
+        "data": {} if data is None else data,
+        "warnings": [] if warnings is None else warnings,
+        "errors": [] if errors is None else errors,
+    }
+
+
+def error_entry(
+    code: str,
+    message: str,
+    hint: str | None = None,
+) -> dict[str, Any]:
+    """Build a single structured error object.
+
+    Args:
+        code: Stable machine-readable error identifier.
+        message: Human-readable description of the failure.
+        hint: Optional remediation advice.
+
+    Returns:
+        The ``{code, message, hint}`` mapping.
+    """
+    return {"code": code, "message": message, "hint": hint}
+
+
+def error_from_exception(exc: BaseException) -> dict[str, Any]:
+    """Convert an exception into a structured error object.
+
+    Args:
+        exc: The exception that caused the failure.
+
+    Returns:
+        A ``{code, message, hint}`` mapping.  ``code`` is the exception
+        class name, which keeps codes stable without a central registry.
+    """
+    structured = structured_error(exc)
+    return error_entry(
+        structured["code"],
+        structured["message"],
+        structured["hint"],
+    )
+
+
+def exit_code_from_exception(exc: BaseException) -> int:
+    """Map an exception to the process exit code it should produce.
+
+    Args:
+        exc: The exception that caused the failure.
+
+    Returns:
+        2 for usage/configuration errors, 1 for runtime failures.
+    """
+    from .errors import GdToolsError
+
+    if isinstance(exc, GdToolsError):
+        return exc.exit_code
+    if isinstance(exc, (click.UsageError, NotImplementedError)):
+        return 2
+    if isinstance(exc, click.ClickException):
+        return 1
+    return 1
+
+
+def emit_envelope(envelope: dict[str, Any]) -> None:
+    """Write the envelope as exactly one JSON line on stdout.
+
+    Args:
+        envelope: The mapping produced by :func:`build_envelope`.
+    """
+    click.echo(json.dumps(envelope, ensure_ascii=False))

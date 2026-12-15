@@ -134,3 +134,24 @@ class NativeInterruptError(GdToolsError):
     """
 
     exit_code: int = 130
+
+
+def structured_error(error: BaseException) -> dict[str, str | None]:
+    """Convert an exception into a structured ``{code, message, hint}``.
+
+    Used by the JSON envelope so machine consumers get a stable code
+    (the exception class name) and an optional remediation hint instead
+    of an unstructured stderr string.
+
+    Args:
+        error: The exception to describe.
+
+    Returns:
+        A mapping with the exception class name, its message, and any
+        ``hint`` attribute the exception carries (``None`` otherwise).
+    """
+    return {
+        "code": type(error).__name__,
+        "message": str(error),
+        "hint": getattr(error, "hint", None),
+    }

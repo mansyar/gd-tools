@@ -1,6 +1,7 @@
 """CLI entry point for gd-tools."""
 
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,15 @@ from .commands.migrate import migrate
 from .commands.test import test
 from .commands.version import version
 from .config import set_explicit_project_root
+from .json_envelope import (
+    build_envelope,
+    drain_warnings,
+    emit_envelope,
+    error_entry,
+    error_from_exception,
+    exit_code_from_exception,
+    set_json_mode,
+)
 from .update_check import check_for_update
 from .verbosity import Verbosity, set_verbosity
 
@@ -101,6 +111,22 @@ class PowerShellComplete(BashComplete):
 add_completion_class(PowerShellComplete)
 
 
+def _coerce_exit_code(code: Any) -> int:
+    """Normalize a ``SystemExit`` code to an integer exit status.
+
+    Args:
+        code: The value carried by ``SystemExit.code``.
+
+    Returns:
+        The integer code, or 1 when Click passed a message string.
+    """
+    if code is None:
+        return 0
+    if isinstance(code, int):
+        return code
+    return 1
+
+
 class GdToolsGroup(click.Group):
     """Custom Click group that converts NotImplementedError to exit code 2.
 
@@ -110,15 +136,16 @@ class GdToolsGroup(click.Group):
     error convention.
     """
 
-    def invoke(self, ctx) -> Any:
-        """Invoke the group, catching NotImplementedError as exit code 2.
+    def invoke(self, ctx: click.Context) -> Any:
+        """Invoke the group, optionally wrapping output in a JSON envelope.
 
-        Performs an update check before dispatching to the subcommand.
-        If a newer version is available, a notification is printed to
-        stderr. The check fails silently and never blocks execution.
+        Performs an update check before dispatching to the subcommand,
+        unless quiet mode or JSON mode is active. In JSON mode stdout is
+        reserved for one envelope: all subcommand output is redirected to
+        stderr and the envelope is emitted after the command finishes.
 
-        In quiet mode (``--quiet``/``-q``), both the update check and
-        the addon version check are skipped entirely.
+        ``--help`` is always passed through unwrapped so the readable help
+        text still lands on stdout.
 
         Args:
             ctx: The Click context for this invocation.
@@ -127,14 +154,16 @@ class GdToolsGroup(click.Group):
             The result of the underlying command invocation.
 
         Raises:
-            SystemExit: With code 2 if a command raises
-                NotImplementedError.
+            SystemExit: With the command's exit code, preserving failure
+                status for machine consumers.
         """
         # Use raw ctx.params here — set_verbosity() runs inside the group
         # callback (invoked by super().invoke below), so get_verbosity()
         # is not yet set at this point.
-        quiet = ctx.params.get("quiet", False)
-        if not quiet:
+        json_mode = bool(ctx.params.get("json_mode", False))
+        set_json_mode(json_mode)
+        quiet = bool(ctx.params.get("quiet", False))
+        if not quiet and not json_mode:
             latest = check_for_update()
             if latest is not None:
                 click.echo(
@@ -144,14 +173,66 @@ class GdToolsGroup(click.Group):
                     err=True,
                 )
             check_addon_version()
-        try:
-            return super().invoke(ctx)
-        except NotImplementedError:
-            click.echo(
-                "Error: This command is not yet implemented.",
-                err=True,
+
+        help_requested = any(arg in ("-h", "--help") for arg in ctx.args)
+        if not json_mode or help_requested:
+            try:
+                return super().invoke(ctx)
+            except NotImplementedError:
+                click.echo(
+                    "Error: This command is not yet implemented.",
+                    err=True,
+                )
+                ctx.exit(2)
+
+        failure: BaseException | None = None
+        command_exit_code: int | None = None
+        with redirect_stdout(sys.stderr):
+            try:
+                super().invoke(ctx)
+            except click.exceptions.Exit as exc:
+                command_exit_code = _coerce_exit_code(exc.exit_code)
+            except SystemExit as exc:
+                command_exit_code = _coerce_exit_code(exc.code)
+            except NotImplementedError as exc:
+                failure = exc
+            except Exception as exc:
+                failure = exc
+
+        command = ctx.invoked_subcommand or ctx.info_name or "cli"
+
+        if failure is not None:
+            exit_code = exit_code_from_exception(failure)
+            emit_envelope(
+                build_envelope(
+                    command,
+                    exit_code=exit_code,
+                    warnings=drain_warnings(),
+                    errors=[error_from_exception(failure)],
+                )
             )
-            ctx.exit(2)
+            ctx.exit(exit_code)
+
+        exit_code = command_exit_code if command_exit_code is not None else 0
+        errors: list[dict[str, Any]] = []
+        if exit_code != 0:
+            errors.append(
+                error_entry(
+                    "CommandError",
+                    f"Command '{command}' exited with status {exit_code}.",
+                )
+            )
+        emit_envelope(
+            build_envelope(
+                command,
+                exit_code=exit_code,
+                warnings=drain_warnings(),
+                errors=errors,
+            )
+        )
+        if command_exit_code is not None:
+            raise SystemExit(exit_code)
+        return None
 
 
 @click.group(cls=GdToolsGroup)
@@ -183,7 +264,19 @@ class GdToolsGroup(click.Group):
     help="Path to the Godot project root. Defaults to discovery from "
     "the current working directory.",
 )
-def cli(verbose: bool, quiet: bool, project_path: Path | None):
+@click.option(
+    "--json",
+    "json_mode",
+    is_flag=True,
+    default=False,
+    help="Emit one JSON envelope on stdout; send human output to stderr.",
+)
+def cli(
+    verbose: bool,
+    quiet: bool,
+    project_path: Path | None,
+    json_mode: bool,
+):
     """gd-tools: A modern development workflow CLI for GDScript."""
     set_explicit_project_root(project_path)
     if verbose and quiet:
