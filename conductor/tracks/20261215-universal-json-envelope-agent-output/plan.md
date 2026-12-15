@@ -54,3 +54,19 @@
 - [x] **P3.T1: Implement compact test-failure formatter and uncovered-line/branch range coalescing (`12-15, 22 [branch 28]`) for JSON `data` and `--compact` terminal mode** — covers: FR-4
 - [x] **P3.T2: Add regression unit/integration tests for compact failures, uncovered ranges, and unchanged default output** — covers: AC-3, NFR-1
 - [x] **P3.T3: Update CLI reference docs for `--json` / compact flags and run full static, unit, integration, and E2E verification** — covers: NFR-3, AC-4
+
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings F1, F2, F3, F4, F5, F6, F7.
+- **Depends on:** Phase 3
+- **Covers:** F1, F2, F3, F4, F5, F6, F7
+- **Touches:** `src/gd_tools/cli.py`, `src/gd_tools/json_envelope.py`, `src/gd_tools/commands/**`, `src/gd_tools/native_test/command.py`, `src/gd_tools/coverage/reporter.py`, `tests/unit/**`
+- **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest`
+- **Status:** pending
+
+- [ ] **R1.T1: Resolve F1 and F5 — root pre-body `--json` parse errors emit envelopes and `--help` handling matches supported help flags** — covers: F1, F5
+- [ ] **R1.T2: Resolve F2 — preserve executed test results and coverage threshold/uncovered details on `test --coverage --min` failure** — covers: F2
+- [ ] **R1.T3: Resolve F3 — preserve structured error code/message/hint from subcommands in the JSON envelope** — covers: F3
+- [ ] **R1.T4: Resolve F4 — set `data.status` to `error` on `coverage show`/`coverage run` failure paths** — covers: F4
+- [ ] **R1.T5: Resolve F6 — keep uncovered branch entries aligned when branch types are missing** — covers: F6
+- [ ] **R1.T6: Resolve F7 — use list-typed diffs and assert `data["diffs"]` in the format JSON test** — covers: F7
