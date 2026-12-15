@@ -63,3 +63,15 @@ def test_failure_errors_exit_code_1(exception_class):
     error = exception_class("test")
     assert error.exit_code == 1
     assert issubclass(exception_class, GdToolsError)
+
+
+def test_structured_error_fields():
+    """FR-5: exceptions map to {code, message, hint}."""
+    from gd_tools.errors import structured_error
+
+    error = ConfigError("bad config")
+    assert structured_error(error) == {
+        "code": "ConfigError",
+        "message": "bad config",
+        "hint": None,
+    }

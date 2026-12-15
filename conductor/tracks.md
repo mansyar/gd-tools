@@ -402,3 +402,5 @@ _Archived tracks live in `./archive/`._
 - [x] **Track: Upgrade Godot Editor Plugin with test tree, click-to-jump, and lint/format actions** — [20261214-editor-plugin-test-tree-actions](./archive/20261214-editor-plugin-test-tree-actions/index.md) — feature — medium
 
 - [x] **Track: Build GDScript/scene dependency graph for --changed and interactive --watch v2** — [20261215-dep-graph-changed-watch-v2](./archive/20261215-dep-graph-changed-watch-v2/index.md) — feature — medium
+
+- [x] **Track: Add universal --json CLI envelope, strict stdout/stderr hygiene, and compact agent failure & uncovered-coverage output** — [20261215-universal-json-envelope-agent-output](./archive/20261215-universal-json-envelope-agent-output/index.md) — feature — high

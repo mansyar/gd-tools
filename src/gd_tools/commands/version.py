@@ -6,6 +6,7 @@ import click
 from rich.console import Console
 from rich.table import Table
 
+from ..json_envelope import set_data_payload
 from ..version import collect_versions
 
 
@@ -16,6 +17,7 @@ from ..version import collect_versions
 def version(as_json):
     """Display version information for all components."""
     versions = collect_versions()
+    set_data_payload({"versions": dict(versions)})
     if as_json:
         click.echo(json.dumps(versions))
     else:

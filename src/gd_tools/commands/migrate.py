@@ -7,6 +7,7 @@ import click
 
 from .. import output
 from ..config import ConfigError, find_project_root, load_config
+from ..json_envelope import capture_error, set_data_payload
 from ..migration.apply import apply_migration, plan_rewrites
 from ..migration.gutconfig import translate_gutconfig
 from ..migration.reporter import render_migration_report
@@ -53,7 +54,17 @@ def migrate(path, apply, config_only):
         )
         report = build_migration_report(project_root, suites)
     except (ConfigError, MigrationScanError) as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
+        set_data_payload(
+            {
+                "suites": 0,
+                "gutconfig_present": False,
+                "has_findings": False,
+                "applied": False,
+                "config_only": bool(config_only),
+            }
+        )
         ctx.exit(2)
 
     options: dict[str, object] = {}
@@ -75,6 +86,14 @@ def migrate(path, apply, config_only):
         translation = translate_gutconfig(options)
 
     findings = bool(report.suites) or report.gutconfig_path is not None
+    payload = {
+        "suites": len(report.suites),
+        "gutconfig_present": report.gutconfig_path is not None,
+        "has_findings": findings,
+        "applied": False,
+        "config_only": bool(config_only),
+    }
+    set_data_payload(payload)
     if not findings:
         output.print_success(
             "Nothing to migrate: no GUT suites and no .gutconfig.json found."
@@ -134,4 +153,5 @@ def migrate(path, apply, config_only):
     for flag, value in result.cli_flags:
         output.print_info(f"Suggested flag: {flag} {value}")
 
+    set_data_payload({**payload, "applied": True})
     ctx.exit(0)

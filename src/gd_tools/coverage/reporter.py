@@ -12,6 +12,7 @@ Python reporting).
 
 from __future__ import annotations
 
+import itertools
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -570,11 +571,34 @@ _BRANCH_TYPE_DISPLAY: dict[str, str] = {
 }
 
 
-def _format_line_ranges(lines: list[int]) -> str:
-    """Format a list of line numbers as a human-readable range string.
+def _line_range_tokens(lines: list[int]) -> list[str]:
+    """Coalesce line numbers into sorted, individual range tokens.
 
-    Consecutive numbers are grouped into ranges (e.g., ``[1, 2, 3, 5, 6]``
-    becomes ``"1-3, 5-6"``).
+    Consecutive numbers are grouped (e.g., ``[1, 2, 3, 5, 6]`` becomes
+    ``["1-3", "5-6"]``). Duplicate line numbers are collapsed.
+    """
+    sorted_lines = sorted(set(lines))
+    if not sorted_lines:
+        return []
+
+    tokens: list[str] = []
+    start = sorted_lines[0]
+    end = sorted_lines[0]
+
+    for num in sorted_lines[1:]:
+        if num == end + 1:
+            end = num
+        else:
+            tokens.append(str(start) if start == end else f"{start}-{end}")
+            start = num
+            end = num
+
+    tokens.append(str(start) if start == end else f"{start}-{end}")
+    return tokens
+
+
+def _format_line_ranges(lines: list[int]) -> str:
+    """Format line numbers as a human-readable range string.
 
     Args:
         lines: List of line numbers (need not be sorted).
@@ -583,31 +607,62 @@ def _format_line_ranges(lines: list[int]) -> str:
         A comma-separated string of individual numbers and ranges,
         or an empty string if *lines* is empty.
     """
-    if not lines:
-        return ""
+    return ", ".join(_line_range_tokens(lines))
 
-    sorted_lines = sorted(lines)
-    ranges: list[str] = []
-    start = sorted_lines[0]
-    end = sorted_lines[0]
 
-    for num in sorted_lines[1:]:
-        if num == end + 1:
-            end = num
-        else:
-            if start == end:
-                ranges.append(str(start))
-            else:
-                ranges.append(f"{start}-{end}")
-            start = num
-            end = num
+def build_uncovered_summary(fs: FileSummary) -> dict[str, Any]:
+    """Build one JSON-safe uncovered-code summary for a file.
 
-    if start == end:
-        ranges.append(str(start))
-    else:
-        ranges.append(f"{start}-{end}")
+    The ``summary`` field is the compact terminal form (``path: ranges
+    [branch ...]``); the other fields let consumers build their own
+    rendering without re-parsing it. Files with no uncovered lines or
+    branches still produce a summary so callers can handle them uniformly;
+    :func:`build_uncovered_summaries` filters them out.
+    """
+    ranges = _line_range_tokens(fs.uncovered_lines)
+    branch_lines = sorted(set(fs.uncovered_branches))
+    annotation = (
+        "[branch " + ", ".join(str(line) for line in branch_lines) + "]"
+        if branch_lines
+        else ""
+    )
+    summary = f"{fs.path}: {', '.join(ranges)}" if ranges else fs.path
+    if annotation:
+        summary = f"{summary} {annotation}"
+    return {
+        "path": fs.path,
+        "uncovered_lines": ", ".join(ranges),
+        "uncovered_line_ranges": ranges,
+        "uncovered_branches": [
+            {
+                "line": line,
+                "type": _BRANCH_TYPE_DISPLAY.get(arm_type, arm_type),
+            }
+            for line, arm_type in itertools.zip_longest(
+                fs.uncovered_branches,
+                fs.uncovered_branch_types,
+                fillvalue="unknown",
+            )
+        ],
+        "branch_annotation": annotation,
+        "summary": summary,
+    }
 
-    return ", ".join(ranges)
+
+def build_uncovered_summaries(
+    file_summaries: list[FileSummary],
+) -> list[dict[str, Any]]:
+    """Build compact uncovered summaries, sorted by path.
+
+    Fully covered files are omitted. The result is deterministic for a
+    given set of summaries, so it is safe to compare across runs.
+    """
+    summaries = [
+        build_uncovered_summary(fs)
+        for fs in file_summaries
+        if fs.uncovered_lines or fs.uncovered_branches
+    ]
+    return sorted(summaries, key=lambda item: item["path"])
 
 
 def render_uncovered_panels(

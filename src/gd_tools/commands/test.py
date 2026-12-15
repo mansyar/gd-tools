@@ -1,15 +1,100 @@
 """The ``test`` command: run GDScript tests with the native runtime."""
 
 import os
+from dataclasses import asdict
 
 import click
 
 from ..addon_check import check_coverage_addon_gate
 from ..config import ConfigError, load_config
-from ..errors import GdToolsError, TestFailureError
+from ..coverage import reporter
+from ..errors import (
+    CoverageThresholdError,
+    GdToolsError,
+    TestFailureError,
+)
+from ..json_envelope import capture_error, set_data_payload
 from ..native_test.command import run_native_test_command
+from ..output import set_compact_mode
+from ..test_results import build_compact_failures
 from ..watch.session import run_watch_mode
 from .test_validation import FlagState, RuleStage, validate_test_flags
+
+
+def _result_payload(result, *, status: str | None = None) -> dict:
+    """Build a JSON-safe payload from a :class:`TestResult`."""
+    failed = getattr(result, "failed", 0)
+    return {
+        "status": status or ("failed" if failed else "passed"),
+        "total": result.total,
+        "passed": result.passed,
+        "failed": failed,
+        "skipped": result.skipped,
+        "duration": result.duration,
+        "junit_xml_path": (
+            str(result.junit_xml_path) if result.junit_xml_path else None
+        ),
+        "coverage_data_path": (
+            str(result.coverage_data_path)
+            if result.coverage_data_path
+            else None
+        ),
+        "artifact_index_path": (
+            str(result.artifact_index_path)
+            if result.artifact_index_path
+            else None
+        ),
+        "failures": build_compact_failures(
+            getattr(result, "test_details", None) or []
+        ),
+    }
+
+
+def _threshold_payload(error: CoverageThresholdError) -> dict:
+    """Build the payload for a coverage-threshold failure after a run.
+
+    The error carries both the aggregated :class:`TestResult` and the
+    :class:`ReportResult` computed before the threshold check failed, so a
+    gated run still reports its totals and coverage details.
+
+    Args:
+        error: The threshold error re-raised by the native runner.
+
+    Returns:
+        A JSON-safe payload with the test breakdown and coverage details.
+    """
+    result = getattr(error, "result", None)
+    payload = (
+        _result_payload(result, status="failed")
+        if result is not None
+        else _error_payload("failed")
+    )
+    report = getattr(error, "report_result", None)
+    summary = getattr(report, "summary", None)
+    payload["coverage"] = {
+        "status": "failed",
+        "output_path": (
+            str(report.output_path) if report is not None else None
+        ),
+        "summary": asdict(summary) if summary is not None else {},
+        "uncovered": reporter.build_uncovered_summaries(
+            getattr(report, "file_summaries", None) or []
+        ),
+    }
+    return payload
+
+
+def _error_payload(status: str) -> dict:
+    """Build a payload for exits that happen before a run completes."""
+    return {
+        "status": status,
+        "total": 0,
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0,
+        "duration": 0.0,
+        "failures": [],
+    }
 
 
 def _reject_legacy_runtime(source: str) -> None:
@@ -20,6 +105,7 @@ def _reject_legacy_runtime(source: str) -> None:
         "docs/gut-migration.md.",
         err=True,
     )
+    set_data_payload(_error_payload("error"))
     ctx = click.get_current_context()
     ctx.exit(2)
 
@@ -235,6 +321,12 @@ def _validate_shard(
     "unless [test] strict_orphans enables it; --no-strict-orphans "
     "restores warning-only mode for one run.",
 )
+@click.option(
+    "--compact",
+    is_flag=True,
+    help="Print one short line per failing test instead of the verbose "
+    "failure dump and Godot process output.",
+)
 def test(
     paths,
     runtime,
@@ -262,12 +354,14 @@ def test(
     random_order,
     seed,
     strict_orphans,
+    compact,
 ):
     """Run GDScript tests with the native runtime.
 
     The GUT compatibility bridge was removed in v0.6.0; ``--runtime gut``
     and ``test.runtime = "gut"`` are rejected (see docs/gut-migration.md).
     """
+    set_compact_mode(compact)
     if runtime == "gut":
         _reject_legacy_runtime("--runtime gut")
     flags = FlagState(
@@ -286,7 +380,9 @@ def test(
     try:
         config = load_config()
     except ConfigError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
+        set_data_payload(_error_payload("error"))
         ctx = click.get_current_context()
         ctx.exit(2)
 
@@ -337,11 +433,13 @@ def test(
         refusal = check_coverage_addon_gate()
         if refusal is not None:
             click.echo(refusal, err=True)
+            set_data_payload(_error_payload("error"))
             ctx = click.get_current_context()
             ctx.exit(2)
 
     try:
         if watch:
+            set_data_payload({**_error_payload("watch"), "watch": True})
             ctx = click.get_current_context()
             ctx.exit(
                 run_watch_mode(
@@ -368,7 +466,7 @@ def test(
                 )
             )
         if selected_runtime == "native":
-            run_native_test_command(
+            test_result = run_native_test_command(
                 config,
                 coverage=coverage,
                 min_percent=min,
@@ -395,17 +493,34 @@ def test(
                 seed=effective_seed,
                 strict_orphans=effective_strict_orphans,
             )
+            set_data_payload(_result_payload(test_result))
     except TestFailureError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
+        failed_result = getattr(e, "result", None)
+        set_data_payload(
+            _result_payload(failed_result, status="failed")
+            if failed_result is not None
+            else _error_payload("failed")
+        )
         ctx = click.get_current_context()
         ctx.exit(1)
     except KeyboardInterrupt:
         # The command layer already reported the interrupted run; exit with
         # the conventional SIGINT code instead of a traceback.
+        set_data_payload(_error_payload("interrupted"))
         ctx = click.get_current_context()
         ctx.exit(130)
-    except GdToolsError as e:
+    except CoverageThresholdError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
+        set_data_payload(_threshold_payload(e))
+        ctx = click.get_current_context()
+        ctx.exit(e.exit_code)
+    except GdToolsError as e:
+        capture_error(e)
+        click.echo(f"Error: {e}", err=True)
+        set_data_payload(_error_payload("error"))
         ctx = click.get_current_context()
         ctx.exit(e.exit_code)
 

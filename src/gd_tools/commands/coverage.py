@@ -8,6 +8,7 @@ import click
 
 from ..addon_check import check_coverage_addon_gate
 from ..config import ConfigError, load_config
+from ..coverage import reporter
 from ..coverage.orchestrator import (
     diff_coverage,
     diff_coverage_patch,
@@ -22,6 +23,8 @@ from ..errors import (
     CoverageThresholdError,
     GdToolsError,
 )
+from ..json_envelope import capture_error, set_data_payload
+from ..output import set_compact_mode
 
 
 def _is_interactive() -> bool:
@@ -31,6 +34,16 @@ def _is_interactive() -> bool:
         ``True`` when ``sys.stdout`` reports a TTY.
     """
     return sys.stdout.isatty()
+
+
+def _uncovered_from(result) -> list[dict]:
+    """Build uncovered summaries from a coverage result, if available."""
+    if result is None:
+        return []
+    file_summaries = getattr(result, "file_summaries", None)
+    if not file_summaries:
+        return []
+    return reporter.build_uncovered_summaries(file_summaries)
 
 
 @click.group()
@@ -90,7 +103,15 @@ def report(report_format, format_alias, output_dir, html_open):
     try:
         config = load_config()
     except ConfigError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
+        set_data_payload(
+            {
+                "format": format,
+                "output_path": None,
+                "status": "error",
+            }
+        )
         ctx = click.get_current_context()
         ctx.exit(2)
 
@@ -106,6 +127,9 @@ def report(report_format, format_alias, output_dir, html_open):
             ),
         )
         effective = format if format is not None else config.coverage.format
+        set_data_payload(
+            {"format": effective, "output_path": str(result.output_path)}
+        )
         if effective == "github-actions":
             annotations = Path(result.output_path).read_text(encoding="utf-8")
             click.echo(annotations, nl=False)
@@ -116,6 +140,7 @@ def report(report_format, format_alias, output_dir, html_open):
             except (OSError, webbrowser.Error) as e:
                 click.echo(f"Warning: could not open browser: {e}", err=True)
     except GdToolsError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(e.exit_code)
@@ -129,6 +154,7 @@ def merge(files, output):
     try:
         config = load_config()
     except ConfigError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(2)
@@ -139,7 +165,14 @@ def merge(files, output):
             Path(output) if output else None,
             config=config,
         )
+        set_data_payload(
+            {
+                "files": [str(f) for f in files],
+                "output": str(Path(output)) if output else None,
+            }
+        )
     except GdToolsError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(e.exit_code)
@@ -152,24 +185,68 @@ def merge(files, output):
     type=int,
     help="Minimum branch coverage threshold.",
 )
-def show(min, min_branch):
+@click.option(
+    "--compact",
+    is_flag=True,
+    help="Print one compact line per uncovered file instead of tables.",
+)
+def show(min, min_branch, compact):
     """Show coverage summary."""
+    set_compact_mode(compact)
     try:
         config = load_config()
     except ConfigError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(2)
 
     try:
+        uncovered: list[dict] = []
+        summary: dict = {}
+        set_data_payload(
+            {
+                "min": min,
+                "min_branch": min_branch,
+                "status": "ok",
+                "summary": summary,
+                "uncovered": uncovered,
+            }
+        )
         show_coverage_summary(
-            config, min_percent=min, min_branch_percent=min_branch
+            config,
+            min_percent=min,
+            min_branch_percent=min_branch,
+            uncovered_out=uncovered,
+            summary_out=summary,
         )
     except CoverageThresholdError as e:
+        capture_error(e)
+        set_data_payload(
+            {
+                "min": min,
+                "min_branch": min_branch,
+                "status": "failed",
+                "summary": summary,
+                "uncovered": uncovered,
+            }
+        )
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(1)
     except GdToolsError as e:
+        capture_error(e)
+        # A generic GdToolsError still means the command failed; keep the
+        # payload status consistent with the non-zero exit code (F4).
+        set_data_payload(
+            {
+                "min": min,
+                "min_branch": min_branch,
+                "status": "error",
+                "summary": summary,
+                "uncovered": uncovered,
+            }
+        )
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(e.exit_code)
@@ -181,14 +258,17 @@ def save_baseline_cmd():
     try:
         config = load_config()
     except ConfigError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(2)
 
     try:
         baseline_path = save_coverage_baseline(config)
+        set_data_payload({"baseline_path": str(baseline_path)})
         click.echo(f"Baseline saved to: {baseline_path}")
     except GdToolsError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(e.exit_code)
@@ -275,10 +355,21 @@ def diff_cmd(
     try:
         config = load_config()
     except ConfigError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(2)
 
+    diff_payload = {
+        "base": base,
+        "report_format": report_format.lower(),
+        "patch": patch,
+        "show_lines": show_lines,
+        "fail_on_regression": fail_on_regression,
+        "patch_fail_under": patch_fail_under,
+        "status": "ok",
+    }
+    set_data_payload(diff_payload)
     try:
         if patch:
             diff_coverage_patch(
@@ -302,6 +393,8 @@ def diff_cmd(
                 fail_on_regression=fail_on_regression,
             )
     except GdToolsError as e:
+        capture_error(e)
+        set_data_payload({**diff_payload, "status": "error"})
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(e.exit_code)
@@ -342,6 +435,7 @@ def run(scene, timeout, min_percent, min_branch_percent, report_format):
     try:
         config = load_config()
     except ConfigError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(2)
@@ -353,6 +447,16 @@ def run(scene, timeout, min_percent, min_branch_percent, report_format):
         ctx.exit(2)
 
     fmt = report_format if report_format is not None else config.coverage.format
+    run_payload = {
+        "scene": scene,
+        "timeout": timeout,
+        "min_percent": min_percent,
+        "min_branch_percent": min_branch_percent,
+        "report_format": fmt,
+        "status": "ok",
+        "uncovered": [],
+    }
+    set_data_payload(run_payload)
     try:
         result = run_playtest_coverage(
             config,
@@ -362,11 +466,31 @@ def run(scene, timeout, min_percent, min_branch_percent, report_format):
             min_branch_percent=min_branch_percent,
             report_format=fmt,
         )
+        set_data_payload(
+            {
+                **run_payload,
+                "output_path": str(result.output_path),
+                "uncovered": _uncovered_from(result),
+            }
+        )
         if fmt == "github-actions":
             annotations = Path(result.output_path).read_text(encoding="utf-8")
             click.echo(annotations, nl=False)
         click.echo(f"Report written to: {result.output_path}")
     except CoverageThresholdError as e:
+        capture_error(e)
+        set_data_payload(
+            {
+                **run_payload,
+                "status": "failed",
+                "output_path": (
+                    str(e.report_result.output_path)
+                    if e.report_result is not None
+                    else None
+                ),
+                "uncovered": _uncovered_from(e.report_result),
+            }
+        )
         if fmt == "github-actions" and e.report_result is not None:
             annotations = Path(e.report_result.output_path).read_text(
                 encoding="utf-8"
@@ -376,10 +500,14 @@ def run(scene, timeout, min_percent, min_branch_percent, report_format):
         ctx = click.get_current_context()
         ctx.exit(e.exit_code)
     except CoveragePlaytestError as e:
+        capture_error(e)
+        set_data_payload({**run_payload, "status": "error"})
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(2)
     except GdToolsError as e:
+        capture_error(e)
+        set_data_payload({**run_payload, "status": "error"})
         click.echo(f"Error: {e}", err=True)
         ctx = click.get_current_context()
         ctx.exit(e.exit_code)

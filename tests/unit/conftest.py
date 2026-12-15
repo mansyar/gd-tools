@@ -135,3 +135,21 @@ def _reset_verbosity():
     from gd_tools.verbosity import Verbosity, set_verbosity
 
     set_verbosity(Verbosity.DEFAULT)
+
+
+@pytest.fixture(autouse=True)
+def _reset_json_mode():
+    """Reset JSON mode and its warning buffer after each unit test."""
+    yield
+    from gd_tools.json_envelope import reset_json_mode
+
+    reset_json_mode()
+
+
+@pytest.fixture(autouse=True)
+def _reset_compact_mode():
+    """Reset compact output mode after each unit test."""
+    yield
+    from gd_tools.output import reset_compact_mode
+
+    reset_compact_mode()

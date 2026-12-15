@@ -14,6 +14,7 @@ from packaging.version import parse as parse_version
 
 from gd_tools import __version__
 from gd_tools.config import find_project_root
+from gd_tools.json_envelope import is_json_mode
 
 ADDON_VERSION_FILENAME = "_version.txt"
 COVERAGE_ADDON_DIR = "gd-tools-coverage"
@@ -156,6 +157,10 @@ def check_addon_version() -> None:
     FR4: Uses packaging.version.parse() for comparison.
     FR5: Both the gd-tools-coverage and gd-tools-test addons are checked.
     """
+    # FR-2: JSON mode suppresses advisory addon warnings entirely.
+    if is_json_mode():
+        return
+
     # FR3.1: Environment variable disables check entirely.
     if os.environ.get("GD_TOOLS_NO_UPDATE_CHECK") == "1":
         return

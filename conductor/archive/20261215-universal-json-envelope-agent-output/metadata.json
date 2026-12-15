@@ -1,0 +1,33 @@
+{
+  "id": "20261215-universal-json-envelope-agent-output",
+  "title": "Add universal --json CLI envelope, strict stdout/stderr hygiene, and compact agent failure & uncovered-coverage output",
+  "type": "feature",
+  "status": "complete",
+  "priority": "high",
+  "depends_on": [
+    "20261214-coverage-accuracy-report-fixes"
+  ],
+  "created_at": "2026-12-15T05:27:54Z",
+  "updated_at": "2026-12-15T08:48:00Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "feat/20261215-universal-json-envelope-agent-output",
+  "base_branch": "main",
+  "base_sha": "71f67f7c904b3dbffae4c917b641c22f3adbb6eb",
+  "progress": {
+    "phases_total": 3,
+    "phases_verified": 3,
+    "tasks_total": 9,
+    "tasks_done": 9
+  },
+  "last_checkpoint": "42bab157",
+  "review_verdict": "PASS WITH FINDINGS",
+  "review_rounds": 2,
+  "doc_sync": "updated",
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/69",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-15T08:48:00Z",
+  "archive_path": "conductor/archive/20261215-universal-json-envelope-agent-output"
+}

@@ -253,6 +253,115 @@ def _collapse_message(message: str, limit: int = 120) -> str:
     return first_line
 
 
+# Compact failure output (FR-4, NFR-1). A failure entry is a small,
+# machine-readable dict; the same entry renders as one terminal line.
+COMPACT_MESSAGE_LIMIT = 120
+COMPACT_SNIPPET_MAX_LINES = 3
+COMPACT_SNIPPET_LIMIT = 200
+
+_FAILURE_FILE_KEYS = ("file", "filename", "path", "source_file", "file_path")
+_FAILURE_LINE_KEYS = ("line", "line_number", "source_line")
+
+
+def _failure_location(diagnostics: dict[str, Any]) -> str | None:
+    """Return a compact ``file:line`` location from diagnostics, or None.
+
+    Runners disagree on diagnostic keys, so the common file/line spellings
+    are checked, with a nested ``location`` value taking precedence for
+    the keys it provides. Values that are not usable locations are ignored
+    rather than rendered as noise.
+    """
+    if not isinstance(diagnostics, dict) or not diagnostics:
+        return None
+    source = dict(diagnostics)
+    nested = diagnostics.get("location")
+    if isinstance(nested, dict):
+        source.update(nested)
+    elif isinstance(nested, str) and nested.strip():
+        return nested.strip()
+
+    file_value = None
+    for key in _FAILURE_FILE_KEYS:
+        value = source.get(key)
+        if isinstance(value, str) and value.strip():
+            file_value = value.strip()
+            break
+
+    line_value = None
+    for key in _FAILURE_LINE_KEYS:
+        value = source.get(key)
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, int) and value > 0:
+            line_value = value
+            break
+        if isinstance(value, str) and value.strip().isdigit():
+            line_value = int(value.strip())
+            break
+
+    if file_value and line_value is not None:
+        return f"{file_value}:{line_value}"
+    if file_value:
+        return file_value
+    if line_value is not None:
+        return f"line {line_value}"
+    return None
+
+
+def _failure_snippet(message: str) -> str:
+    """Return a capped single-line snippet of a multi-line failure."""
+    lines = [line.strip() for line in message.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    snippet = " | ".join(lines[:COMPACT_SNIPPET_MAX_LINES])
+    if len(snippet) > COMPACT_SNIPPET_LIMIT:
+        return snippet[: COMPACT_SNIPPET_LIMIT - 1] + "\u2026"
+    return snippet
+
+
+def build_compact_failure(detail: TestDetail) -> dict[str, Any]:
+    """Build one compact, JSON-safe failure entry from a test detail."""
+    entry: dict[str, Any] = {
+        "suite": detail.suite,
+        "test": detail.name,
+        "message": _collapse_message(detail.message, COMPACT_MESSAGE_LIMIT),
+    }
+    location = _failure_location(detail.diagnostics)
+    if location:
+        entry["location"] = location
+    snippet = _failure_snippet(detail.message)
+    if snippet:
+        entry["snippet"] = snippet
+    return entry
+
+
+def build_compact_failures(
+    details: list[TestDetail],
+) -> list[dict[str, Any]]:
+    """Build compact entries for every failed detail, in run order."""
+    return [
+        build_compact_failure(detail)
+        for detail in details
+        if detail.status == "fail"
+    ]
+
+
+def format_compact_failure(entry: dict[str, Any]) -> str:
+    """Render one compact failure entry as a single terminal line."""
+    label = f"{entry.get('suite', '')}.{entry.get('test', '')}"
+    location = entry.get("location")
+    if location:
+        label = f"{label} ({location})"
+    message = entry.get("message", "")
+    return f"{label}: {message}".rstrip()
+
+
+def print_compact_failures(result: TestResult) -> None:
+    """Print the failing tests of ``result`` as compact lines."""
+    for entry in build_compact_failures(result.test_details):
+        output.print_compact(format_compact_failure(entry))
+
+
 def _print_flaky_panel(test_details: list[TestDetail]) -> None:
     """Print the flaky-test panel when the run had flaky tests.
 
@@ -333,7 +442,9 @@ def format_test_results(
     skipped tests separately rather than folding them into the passed
     total. When tests fail, prints per-test failure details and the
     test runner's stdout and stderr for debugging context (truncated to
-    5000 characters if longer), followed by a summary footer.
+    5000 characters if longer), followed by a summary footer. In compact
+    mode the table and verbose failure dump are replaced by a one-line
+    count and one line per failure; the footer is unchanged.
 
     Args:
         result: The :class:`TestResult` to format and print.
@@ -342,20 +453,27 @@ def format_test_results(
             fail, before the success line otherwise); 0 lists every
             executed test, None disables the durations report.
     """
-    table = Table(title="Test Results")
-    table.add_column("Total", justify="right")
-    table.add_column("Passed", justify="right", style="green")
-    table.add_column("Failed", justify="right", style="red")
-    table.add_column("Skipped", justify="right", style="yellow")
-    table.add_column("Duration", justify="right")
-    table.add_row(
-        str(result.total),
-        str(result.passed),
-        str(result.failed),
-        str(result.skipped),
-        f"{result.duration:.2f}s",
-    )
-    output.print_table(table)
+    if output.is_compact_mode():
+        output.print_compact(
+            f"Tests: {result.total} total, {result.passed} passed, "
+            f"{result.failed} failed, {result.skipped} skipped, "
+            f"{result.duration:.2f}s"
+        )
+    else:
+        table = Table(title="Test Results")
+        table.add_column("Total", justify="right")
+        table.add_column("Passed", justify="right", style="green")
+        table.add_column("Failed", justify="right", style="red")
+        table.add_column("Skipped", justify="right", style="yellow")
+        table.add_column("Duration", justify="right")
+        table.add_row(
+            str(result.total),
+            str(result.passed),
+            str(result.failed),
+            str(result.skipped),
+            f"{result.duration:.2f}s",
+        )
+        output.print_table(table)
 
     if result.artifact_index_path is not None:
         output.console.print(
@@ -383,38 +501,41 @@ def format_test_results(
             output.print_success(f"All {result.total} test(s) passed.")
         return
 
-    # Print per-test failure details.
-    for detail in result.test_details:
-        if detail.status == "fail":
-            parts = [
-                ("✗ ", "red"),
-                (f"{detail.suite}.{detail.name}", ""),
-            ]
-            if detail.message:
-                parts.append((f": {detail.message}", ""))
-            if detail.diagnostics:
-                parts.append(
-                    (
-                        "\nDiagnostics: "
-                        + json.dumps(detail.diagnostics, sort_keys=True),
-                        "dim",
+    if output.is_compact_mode():
+        print_compact_failures(result)
+    else:
+        # Print per-test failure details.
+        for detail in result.test_details:
+            if detail.status == "fail":
+                parts = [
+                    ("✗ ", "red"),
+                    (f"{detail.suite}.{detail.name}", ""),
+                ]
+                if detail.message:
+                    parts.append((f": {detail.message}", ""))
+                if detail.diagnostics:
+                    parts.append(
+                        (
+                            "\nDiagnostics: "
+                            + json.dumps(detail.diagnostics, sort_keys=True),
+                            "dim",
+                        )
                     )
-                )
-            output.console.print(Text.assemble(*parts))
+                output.console.print(Text.assemble(*parts))
 
-    # Surface the Godot process output for debugging.
-    if result.stdout:
-        output.console.print("\n--- Godot stdout ---")
-        stdout_text = result.stdout
-        if len(stdout_text) > 5000:
-            stdout_text = stdout_text[:5000] + "\n... (truncated)"
-        output.console.print(stdout_text, markup=False)
-    if result.stderr:
-        output.console.print("\n--- Godot stderr ---")
-        stderr_text = result.stderr
-        if len(stderr_text) > 5000:
-            stderr_text = stderr_text[:5000] + "\n... (truncated)"
-        output.console.print(stderr_text, markup=False)
+        # Surface the Godot process output for debugging.
+        if result.stdout:
+            output.console.print("\n--- Godot stdout ---")
+            stdout_text = result.stdout
+            if len(stdout_text) > 5000:
+                stdout_text = stdout_text[:5000] + "\n... (truncated)"
+            output.console.print(stdout_text, markup=False)
+        if result.stderr:
+            output.console.print("\n--- Godot stderr ---")
+            stderr_text = result.stderr
+            if len(stderr_text) > 5000:
+                stderr_text = stderr_text[:5000] + "\n... (truncated)"
+            output.console.print(stderr_text, markup=False)
 
     # Durations report comes after failure details, before the footer.
     if durations is not None:

@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from rich.table import Table
 from rich.text import Text
@@ -388,13 +388,16 @@ def show_coverage_summary(
     config: GdToolsConfig,
     min_percent: int | None = None,
     min_branch_percent: int | None = None,
+    uncovered_out: list[dict[str, Any]] | None = None,
+    summary_out: dict[str, Any] | None = None,
 ) -> CoverageSummary:
     """Display a terminal summary table of coverage results.
 
     Reads existing ``plan.json`` and ``coverage.json``, computes a
     summary, prints a Rich table, and optionally enforces a minimum
     threshold.  Per-file uncovered detail panels are always printed
-    below the summary when coverage is below 100%.
+    below the summary when coverage is below 100%. In compact mode the
+    table, footer, and panels are replaced by plain per-file lines.
 
     Args:
         config: Project configuration.
@@ -404,6 +407,11 @@ def show_coverage_summary(
         min_branch_percent: Minimum branch coverage percentage (0-100).
             If set and branch coverage is below this, raises
             :class:`CoverageThresholdError`.
+        uncovered_out: Optional list filled with compact per-file
+            uncovered summaries before threshold checks, so callers can
+            include them in a JSON envelope even when a threshold fails.
+        summary_out: Optional dict filled with the computed coverage
+            totals before threshold checks, for JSON envelope payloads.
 
     Returns:
         The :class:`CoverageSummary`.
@@ -437,16 +445,41 @@ def show_coverage_summary(
             reporter.compute_file_summary(file_plan, file_data)
         )
 
-    # Print Rich terminal table with color-coded rates.
-    print_coverage_table(summary, min_percent)
+    # Compact uncovered summaries are collected before any threshold
+    # check so callers can report them on both success and failure.
+    uncovered = reporter.build_uncovered_summaries(file_summaries)
+    if uncovered_out is not None:
+        uncovered_out.extend(uncovered)
+    if summary_out is not None:
+        summary_out.update(
+            {
+                "line_rate": summary.line_rate,
+                "branch_rate": summary.branch_rate,
+                "covered_lines": summary.covered_lines,
+                "total_lines": summary.total_lines,
+                "covered_branches": summary.covered_branches,
+                "total_branches": summary.total_branches,
+            }
+        )
 
-    # Print summary footer with threshold status.
-    print_threshold_footer(summary, min_percent, min_branch_percent)
+    if output.is_compact_mode():
+        output.print_compact(
+            f"Coverage: {summary.line_rate * 100:.1f}% lines, "
+            f"{summary.branch_rate * 100:.1f}% branches"
+        )
+        for item in uncovered:
+            output.print_compact(item["summary"])
+    else:
+        # Print Rich terminal table with color-coded rates.
+        print_coverage_table(summary, min_percent)
 
-    # Print uncovered detail panels (always shown for coverage show).
-    panels = reporter.render_uncovered_panels(file_summaries, plan)
-    if panels is not None:
-        output.console.print(panels)
+        # Print summary footer with threshold status.
+        print_threshold_footer(summary, min_percent, min_branch_percent)
+
+        # Print uncovered detail panels (always shown for coverage show).
+        panels = reporter.render_uncovered_panels(file_summaries, plan)
+        if panels is not None:
+            output.console.print(panels)
 
     # Threshold check.
     if min_percent is not None and summary.line_rate * 100 < min_percent:
