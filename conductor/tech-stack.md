@@ -97,6 +97,8 @@
 - **Native GDScript side** (native test runtime + coverage addon): Activates coverage for native tests, instruments scripts via Godot's Script API, tracks execution, and writes coverage data (JSON).
 - **Python side** (reporter): Reads coverage data, generates reports (HTML, LCOV, Cobertura, terminal).
 
+> **Note (2026-12-15):** The CLI now supports a universal root `--json` flag emitting a single versioned envelope (`schema_version: 1`, `command`, `ok`, `exit_code`, `data`, `warnings`, `errors`) on stdout, with output routed to stderr and network update/addon checks suppressed in JSON mode. JSON concerns live in the new `src/gd_tools/json_envelope.py` module and are wired through `cli.py` and each subcommand; `output.py` routes human text to stderr and provides opt-in compact rendering. Test failures and coverage uncovered ranges surface as compact JSON fields and `--compact` terminal flags (`test`, `coverage show`), keeping default human output and `--report-format` artifacts unchanged. No new Python runtime dependency or configuration key was introduced.
+
 ---
 
 ## 7. Configuration
