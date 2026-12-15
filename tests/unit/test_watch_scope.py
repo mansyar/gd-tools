@@ -5,6 +5,7 @@ import pytest
 from gd_tools.watch.scope import (
     WatchAction,
     classify_event,
+    is_watched_path,
     resolve_watched_files,
 )
 
@@ -69,13 +70,49 @@ def test_newly_created_files_are_picked_up(tmp_path):
     assert len(files) == 2
 
 
+def test_is_watched_path_accepts_godot_files_and_config():
+    """Scripts, scenes, resources, and project config are watched."""
+    assert is_watched_path("src/enemy.gd") is True
+    assert is_watched_path("scenes/enemy.tscn") is True
+    assert is_watched_path("data/stats.tres") is True
+    assert is_watched_path("project.godot") is True
+
+
+def test_is_watched_path_ignores_non_runtime_files():
+    """Docs, images, and other non-Godot files stay out of scope."""
+    assert is_watched_path("README.md") is False
+    assert is_watched_path("docs/guide.txt") is False
+    assert is_watched_path("art/icon.png") is False
+    assert is_watched_path("gd-tools.toml") is False
+
+
+def test_resolves_scenes_resources_and_project_config(tmp_path):
+    """Watch scope includes .tscn/.tres and the root project.godot only."""
+    _write(tmp_path, "src/enemy.gd")
+    (tmp_path / "scenes").mkdir()
+    (tmp_path / "scenes" / "enemy.tscn").write_text("[gd_scene]\n")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "stats.tres").write_text("[gd_resource]\n")
+    (tmp_path / "project.godot").write_text("[application]\n")
+    (tmp_path / "README.md").write_text("docs\n")
+
+    files = resolve_watched_files(tmp_path)
+
+    assert sorted(files) == [
+        "data/stats.tres",
+        "project.godot",
+        "scenes/enemy.tscn",
+        "src/enemy.gd",
+    ]
+
+
 @pytest.mark.parametrize(
     ("event_type", "expected"),
     [
         ("modified", WatchAction.RUN),
         ("created", WatchAction.RUN),
         ("deleted", WatchAction.IGNORE),
-        ("moved", WatchAction.IGNORE),
+        ("moved", WatchAction.RUN),
         ("unknown-event", WatchAction.IGNORE),
     ],
 )

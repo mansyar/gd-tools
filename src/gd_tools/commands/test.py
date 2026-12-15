@@ -342,6 +342,7 @@ def test(
                     config=config,
                     coverage=coverage,
                     min_percent=min,
+                    min_branch_percent=min_branch,
                     suite=suite,
                     test_name=test,
                     junit_xml=junit_xml,

@@ -63,6 +63,7 @@ def run_watch_mode(
     *,
     coverage: bool = False,
     min_percent: int | None = None,
+    min_branch_percent: int | None = None,
     suite: str | None = None,
     test_name: str | None = None,
     junit_xml: str | None = None,
@@ -84,6 +85,8 @@ def run_watch_mode(
     sleep: Callable[[float], None] = time.sleep,
     debounce_seconds: float = DEFAULT_DEBOUNCE_SECONDS,
     output: Callable[[str], None] = click.echo,
+    interactive: bool | None = None,
+    key_source: Callable[[], str | None] | None = None,
 ) -> int:
     """Run the interactive watch session and return the process exit code.
 
@@ -97,6 +100,8 @@ def run_watch_mode(
         config: Project configuration.
         coverage: Collect and report coverage on every run.
         min_percent: Optional coverage threshold.
+        min_branch_percent: Optional branch coverage threshold, forwarded
+            to every watch re-run.
         suite: Optional exact suite filter applied on every run.
         test_name: Optional exact test filter applied on every run.
         junit_xml: Optional JUnit XML output path per run.
@@ -124,6 +129,10 @@ def run_watch_mode(
         debounce_seconds: Quiet period after the latest change before a
             run becomes due; injectable for tests and fast e2e.
         output: Injectable output sink (defaults to ``click.echo``).
+        interactive: Enable the TTY hotkey loop; ``None`` auto-detects a
+            real terminal and disables it under ``CI=true``.
+        key_source: Injectable poll callback returning the pressed key (or
+            ``None``); used by tests to drive hotkeys deterministically.
 
     Returns:
         The process exit code (0 after a clean Ctrl+C shutdown).
@@ -156,10 +165,13 @@ def run_watch_mode(
     test_dirs = list(config.test.test_dirs)
     retries = config.test.retries
 
+    last_discovered: list[NativeSuite] = []
+
     def discover() -> list[NativeSuite]:
         """Resolve the current suites; transient discovery gaps yield none."""
+        nonlocal last_discovered
         try:
-            return discover_native_suites(
+            last_discovered = discover_native_suites(
                 project_root,
                 test_dirs,
                 suite=suite,
@@ -169,18 +181,29 @@ def run_watch_mode(
                 retries=retries,
             )
         except NativeDiscoveryError:
-            return []
+            last_discovered = []
+        return last_discovered
 
     def runner(suites: list[NativeSuite]) -> NativeRunResult:
         """Execute one run through the existing native command pipeline.
 
-        When the loop narrowed the selection to a single suite (a mapped
-        re-run), that suite's name is passed as the exact suite filter so
-        only the affected suite executes. Full runs pass every discovered
-        suite and therefore no extra filter. The native run's per-test
-        breakdown is carried back so the loop can report test counts.
+        A single narrowed suite uses the exact ``suite`` filter (existing
+        convention); a multi-suite narrowed selection passes the exact
+        ``suite_paths`` so only those suites execute instead of degrading to
+        a full run. Full runs pass no narrowing filter at all. The native
+        run's per-test breakdown is carried back so the loop can report test
+        counts and track failed suites for the ``f`` hotkey.
         """
-        suite_filter = suites[0].name if len(suites) == 1 else None
+        selected_paths = {selected.path for selected in suites}
+        all_paths = {found.path for found in last_discovered}
+        is_full = bool(selected_paths) and selected_paths == all_paths
+        suite_filter: str | None = None
+        suite_paths: list[str] | None = None
+        if not is_full:
+            if len(suites) == 1:
+                suite_filter = suites[0].name
+            elif suites:
+                suite_paths = [selected.path for selected in suites]
         click.clear()
         output(banner)
         try:
@@ -188,7 +211,9 @@ def run_watch_mode(
                 config,
                 coverage=coverage,
                 min_percent=min_percent,
+                min_branch_percent=min_branch_percent,
                 suite=suite_filter,
+                suite_paths=suite_paths,
                 test_name=test_name,
                 junit_xml=junit_xml,
                 timeout=timeout,
@@ -221,4 +246,6 @@ def run_watch_mode(
         sleep=sleep,
         debounce_seconds=debounce_seconds,
         output=output,
+        interactive=interactive,
+        key_source=key_source,
     )

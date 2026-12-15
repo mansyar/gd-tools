@@ -6,8 +6,6 @@ import os
 from enum import Enum, auto
 from pathlib import Path
 
-from gd_tools.file_discovery import discover_gd_files
-
 # Standard watch excludes. Unlike the project-wide DEFAULT_EXCLUDES (which
 # prunes the whole ``addons`` tree), watch mode only skips the gd-tools
 # deployed addons so user addon code stays watchable. The tool-state
@@ -20,6 +18,9 @@ WATCH_EXCLUDES: list[str] = [
     "addons/gd-tools-test",
 ]
 
+_WATCHED_SUFFIXES = (".gd", ".tscn", ".tres")
+_PROJECT_CONFIG = "project.godot"
+
 
 class WatchAction(Enum):
     """Action the watch loop takes for a file-system event."""
@@ -28,61 +29,117 @@ class WatchAction(Enum):
     IGNORE = auto()
 
 
+def _path_excludes() -> list[str]:
+    """Return ``WATCH_EXCLUDES`` entries that are normalized path prefixes."""
+    return [
+        entry.replace("\\", "/").strip("/")
+        for entry in WATCH_EXCLUDES
+        if "/" in entry or "\\" in entry
+    ]
+
+
+def _in_excluded_dir(relative_dir: str, parts: list[str]) -> bool:
+    """Return whether a relative path lies inside a standard watch exclude."""
+    for prefix in _path_excludes():
+        if relative_dir == prefix or relative_dir.startswith(prefix + "/"):
+            return True
+    for entry in WATCH_EXCLUDES:
+        if "/" not in entry and "\\" not in entry and entry in parts:
+            return True
+    return False
+
+
 def is_watched_path(relative_posix_path: str) -> bool:
     """Return whether a project-relative path is inside the watch scope.
+
+    Scripts (``.gd``), scenes (``.tscn``), resources (``.tres``), and the
+    root ``project.godot`` config are watched; everything else is out of
+    scope. Standard watch excludes are honored for both bare directory names
+    and path prefixes.
 
     Args:
         relative_posix_path: Path relative to the project root, using ``/``
             separators.
 
     Returns:
-        True for ``.gd`` files that are not inside the standard watch
-        excludes.
+        True when the path is a watched project file outside all excludes.
     """
-    if not relative_posix_path.lower().endswith(".gd"):
+    normalized = relative_posix_path.replace("\\", "/")
+    lower = normalized.lower()
+    is_source = lower.endswith(_WATCHED_SUFFIXES)
+    is_config = lower == _PROJECT_CONFIG or lower.endswith(
+        "/" + _PROJECT_CONFIG
+    )
+    if not (is_source or is_config):
         return False
-    parts = relative_posix_path.split("/")
+    parts = normalized.split("/")
     joined = "/".join(parts[:-1]) if len(parts) > 1 else ""
-    for entry in WATCH_EXCLUDES:
-        if "/" in entry:
-            if joined == entry or joined.startswith(entry + "/"):
-                return False
-        elif entry in parts:
-            return False
-    return True
+    return not _in_excluded_dir(joined, parts)
 
 
 def resolve_watched_files(project_root: Path) -> list[str]:
-    """Return the ``.gd`` files that make up the watch scope.
+    """Return the project-relative files that make up the watch scope.
 
-    Scans the project root using the standard watch excludes. Called
-    (re-)each time the watch loop needs a current snapshot, so files created
-    after the initial scan are picked up automatically.
+    Includes ``.gd``, ``.tscn``, and ``.tres`` files plus the root
+    ``project.godot`` config, scanned with the standard watch excludes.
+    Called (re-)each time the watch loop needs a current snapshot, so files
+    created after the initial scan are picked up automatically.
 
     Args:
         project_root: Root directory of the Godot project.
 
     Returns:
-        List of ``.gd`` file paths relative to ``project_root`` (as strings).
+        Sorted POSIX paths relative to ``project_root`` (as strings).
     """
-    root = str(project_root)
-    return [
-        os.path.relpath(file_path, root).replace(os.sep, "/")
-        for file_path in discover_gd_files(root, WATCH_EXCLUDES)
-    ]
+    root = Path(project_root)
+    if not root.is_dir():
+        return []
+    bare_excludes = {
+        entry
+        for entry in WATCH_EXCLUDES
+        if "/" not in entry and "\\" not in entry
+    }
+    path_excludes = _path_excludes()
+    files: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [name for name in dirnames if name not in bare_excludes]
+        relative_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
+        if relative_dir == ".":
+            relative_dir = ""
+        excluded = False
+        for prefix in path_excludes:
+            if relative_dir == prefix or relative_dir.startswith(prefix + "/"):
+                excluded = True
+                break
+        if excluded:
+            dirnames[:] = []
+            continue
+        for filename in filenames:
+            lower = filename.lower()
+            if lower == _PROJECT_CONFIG and not relative_dir:
+                files.append(filename)
+                continue
+            if not lower.endswith(_WATCHED_SUFFIXES):
+                continue
+            files.append(
+                f"{relative_dir}/{filename}" if relative_dir else filename
+            )
+    return sorted(files)
 
 
 def classify_event(event_type: str) -> WatchAction:
     """Classify a file-system event into the action the watch loop takes.
 
+    ``modified``, ``created``, and ``moved`` (atomic editor saves) trigger a
+    run; ``deleted`` and unknown events are ignored.
+
     Args:
-        event_type: Raw event kind reported by the observer layer
-            (e.g. ``modified``, ``created``, ``deleted``).
+        event_type: Raw event kind reported by the observer layer.
 
     Returns:
-        :attr:`WatchAction.RUN` for events that should schedule a test run,
-        :attr:`WatchAction.IGNORE` for everything else.
+        :attr:`WatchAction.RUN` for run-triggering events, otherwise
+        :attr:`WatchAction.IGNORE`.
     """
-    if event_type in ("modified", "created"):
+    if event_type in ("modified", "created", "moved"):
         return WatchAction.RUN
     return WatchAction.IGNORE

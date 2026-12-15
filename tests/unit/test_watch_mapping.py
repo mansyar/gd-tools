@@ -5,7 +5,13 @@ from pathlib import Path
 import pytest
 
 from gd_tools.native_test.protocol import NativeSuite
-from gd_tools.watch.mapping import map_changed_file, select_suites_for_changes
+from gd_tools.watch.mapping import (
+    ChangeSelection,
+    classify_changed_paths,
+    map_changed_file,
+    select_for_changes,
+    select_suites_for_changes,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -199,3 +205,126 @@ class TestSelectSuitesForChanges:
             "res://tests/test_enemy.gd"
         ]
         assert unmapped == []
+
+
+def _graph_project(tmp_path):
+    """Create a small graph with a transitive source-to-suite edge."""
+    (tmp_path / "project.godot").write_text("", encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "src" / "util.gd").write_text(
+        "extends Node\n", encoding="utf-8"
+    )
+    (tmp_path / "src" / "enemy.gd").write_text(
+        'extends Node\nconst Util = preload("res://src/util.gd")\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "tests" / "test_enemy.gd").write_text(
+        'extends Node\nconst Enemy = preload("res://src/enemy.gd")\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "tests" / "test_player.gd").write_text(
+        "extends Node\n", encoding="utf-8"
+    )
+    return [
+        _suite("res://tests/test_enemy.gd"),
+        _suite("res://tests/test_player.gd"),
+    ]
+
+
+class TestChangeSelectionPolicy:
+    """AC-2/3/4: full change-selection policy for ``--changed`` and watch."""
+
+    def test_transitive_dependency_widens_selection(self, tmp_path):
+        """A leaf source selects the suite that transitively depends on it."""
+        suites = _graph_project(tmp_path)
+
+        selection = select_for_changes(["src/util.gd"], tmp_path, suites)
+
+        assert selection.selected == [suites[0]]
+        assert selection.unmapped == []
+        assert selection.should_run is True
+        assert selection.run_all is False
+
+    def test_naming_stem_is_kept_as_fallback(self, tmp_path):
+        """Convention matches still apply when the graph has no edges."""
+        _graph_project(tmp_path)
+        suites = [_suite("res://tests/test_player.gd")]
+
+        selection = select_for_changes(["src/player.gd"], tmp_path, suites)
+
+        assert selection.selected == suites
+
+    def test_global_config_selects_every_suite(self, tmp_path):
+        """project.godot and gd-tools.toml always force a full run."""
+        suites = _graph_project(tmp_path)
+
+        selection = select_for_changes(["project.godot"], tmp_path, suites)
+
+        assert selection.selected == suites
+        assert selection.global_change is True
+        assert selection.run_all is True
+
+        selection = select_for_changes(["gd-tools.toml"], tmp_path, suites)
+        assert selection.global_change is True
+
+    def test_non_runtime_changes_are_ignored_cleanly(self, tmp_path):
+        """Docs/other formats never trigger a suite run."""
+        suites = _graph_project(tmp_path)
+
+        selection = select_for_changes(
+            ["README.md", "docs/guide.txt", "art/icon.png"], tmp_path, suites
+        )
+
+        assert selection.selected == []
+        assert selection.should_run is False
+        assert selection.ignored == [
+            "README.md",
+            "art/icon.png",
+            "docs/guide.txt",
+        ]
+
+    def test_ignored_paths_do_not_block_runtime_matches(self, tmp_path):
+        """Non-runtime edits are dropped alongside real runtime matches."""
+        suites = _graph_project(tmp_path)
+
+        selection = select_for_changes(
+            ["README.md", "src/util.gd"], tmp_path, suites
+        )
+
+        assert selection.selected == [suites[0]]
+        assert selection.ignored == ["README.md"]
+
+    def test_unmapped_runtime_path_triggers_full_fallback(self, tmp_path):
+        """An unmapped runtime file is reported so callers run everything."""
+        suites = _graph_project(tmp_path)
+
+        selection = select_for_changes(["src/other.gd"], tmp_path, suites)
+
+        assert selection.selected == []
+        assert selection.unmapped == ["src/other.gd"]
+        assert selection.run_all is True
+        assert selection.should_run is True
+
+    def test_classify_normalizes_res_and_windows_paths(self):
+        """Mixed path forms normalize before classification."""
+        runtime, global_config, ignored = classify_changed_paths(
+            [
+                "res://src/a.gd",
+                "src\\b.tscn",
+                "./project.godot",
+                "docs/readme.md",
+            ]
+        )
+
+        assert runtime == ["src/a.gd", "src/b.tscn"]
+        assert global_config == ["project.godot"]
+        assert ignored == ["docs/readme.md"]
+
+    def test_change_selection_properties(self):
+        """Selection properties express run/fallback decisions."""
+        suite = _suite("res://tests/test_enemy.gd")
+        assert ChangeSelection(selected=[suite]).should_run is True
+        assert ChangeSelection(selected=[suite]).run_all is False
+        assert ChangeSelection().should_run is False
+        assert ChangeSelection(unmapped=["src/x.gd"]).run_all is True

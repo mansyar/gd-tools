@@ -19,8 +19,10 @@ class FileEvent(NamedTuple):
     """A single observed file-system event inside the watch scope.
 
     Attributes:
-        path: Project-relative posix path of the affected file.
-        event_type: One of ``"modified"``, ``"created"`` or ``"deleted"``.
+        path: Project-relative posix path of the affected file. For a
+            ``moved`` event this is the destination path.
+        event_type: One of ``"modified"``, ``"created"``, ``"deleted"``
+            or ``"moved"``.
     """
 
     path: str
@@ -56,9 +58,10 @@ def _relative_posix(src_path: str, project_root: Path) -> str | None:
 class WatchdogEventSource:
     """File event source backed by a watchdog observer.
 
-    Yields :class:`FileEvent` records for watched ``.gd`` files, with paths
-    relative to the project root. Events outside the watch scope (non-.gd
-    files and standard excludes) are filtered out.
+    Yields :class:`FileEvent` records for watched scripts, scenes, resources,
+    and project config, with paths relative to the project root. Events
+    outside the watch scope (non-Godot files and standard excludes) are
+    filtered out.
     """
 
     def __init__(self, project_root: Path) -> None:
@@ -93,19 +96,28 @@ class WatchdogEventSource:
         return _Handler()
 
     def _enqueue(self, watchdog_event: FileSystemEvent) -> None:
-        """Filter and queue a watchdog event, if it is in scope."""
+        """Filter and queue a watchdog event, if it is in scope.
+
+        ``moved`` events use ``dest_path`` so an atomic editor save (temp
+        file renamed onto a watched ``.gd``/``.tscn`` target) triggers a run
+        on the final path. A move with no usable destination is dropped.
+        """
         if self._stopped:
             return
-        if watchdog_event.event_type not in ("modified", "created", "deleted"):
+        event_type = str(watchdog_event.event_type)
+        if event_type not in ("modified", "created", "deleted", "moved"):
             return
-        relative_posix = _relative_posix(
-            str(watchdog_event.src_path), self._project_root
-        )
+        if event_type == "moved":
+            destination = getattr(watchdog_event, "dest_path", None)
+            if not destination:
+                return
+            source_path = str(destination)
+        else:
+            source_path = str(watchdog_event.src_path)
+        relative_posix = _relative_posix(source_path, self._project_root)
         if relative_posix is None or not is_watched_path(relative_posix):
             return
-        self._queue.put(
-            FileEvent(relative_posix, str(watchdog_event.event_type))
-        )
+        self._queue.put(FileEvent(relative_posix, event_type))
 
     def events(self) -> Iterator[FileEvent | None]:
         """Yield file events as they arrive.

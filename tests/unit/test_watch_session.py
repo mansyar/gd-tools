@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from gd_tools.native_test.protocol import NativeSuite
 
 from gd_tools.errors import GdToolsError, TestFailureError
 from gd_tools.watch.observer import FileEvent
@@ -82,6 +83,7 @@ def _run_watch(
     clock,
     parallel=None,
     durations=None,
+    min_branch_percent=None,
     exitfirst=None,
     random_order=None,
     seed=None,
@@ -105,6 +107,8 @@ def _run_watch(
         ) as mock_native,
     ):
         extra = {"exitfirst": exitfirst} if exitfirst is not None else {}
+        if min_branch_percent is not None:
+            extra["min_branch_percent"] = min_branch_percent
         if random_order is not None:
             extra["random_order"] = random_order
         if seed is not None:
@@ -526,3 +530,85 @@ def test_watch_runs_default_to_sequential(tmp_path):
     )
     assert code == 0
     assert mock_native.call_args.kwargs["parallel"] is None
+
+
+def test_watch_forwards_min_branch_percent_to_re_runs(tmp_path):
+    """Every watch run carries the resolved branch coverage threshold."""
+    _project(tmp_path)
+    output = []
+    clock = FakeClock()
+    fake_native = MagicMock(side_effect=KeyboardInterrupt)
+
+    code, mock_native = _run_watch(
+        tmp_path,
+        _config(tmp_path),
+        fake_native,
+        [],
+        output,
+        clock,
+        min_branch_percent=70,
+    )
+
+    assert code == 0
+    assert mock_native.call_args.kwargs["min_branch_percent"] == 70
+
+
+def test_multi_suite_narrowing_uses_exact_suite_paths(tmp_path):
+    """A multi-suite re-run filters by exact paths, not a full run."""
+    _project(tmp_path)
+    suites = [
+        NativeSuite(name="test_enemy", path="res://tests/test_enemy.gd"),
+        NativeSuite(name="test_player", path="res://tests/test_player.gd"),
+        NativeSuite(name="test_util", path="res://tests/test_util.gd"),
+    ]
+    source = FakeEventSource(
+        [
+            ("src/enemy.gd", "modified"),
+            ("src/player.gd", "modified"),
+        ]
+    )
+    clock = FakeClock()
+    calls = []
+
+    def fake_native(*args, **kwargs):
+        calls.append(kwargs)
+        if len(calls) >= 2:
+            source.stop()
+        return MagicMock(status="passed", tests=[])
+
+    with (
+        patch(
+            "gd_tools.watch.session.find_project_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "gd_tools.watch.session.find_godot",
+            return_value=SimpleNamespace(
+                is_valid=True, path="godot", version="4.5"
+            ),
+        ),
+        patch(
+            "gd_tools.watch.session.discover_native_suites",
+            return_value=suites,
+        ),
+        patch(
+            "gd_tools.watch.session.run_native_test_command",
+            side_effect=fake_native,
+        ),
+    ):
+        code = run_watch_mode(
+            _config(tmp_path),
+            event_source=source,
+            clock=clock,
+            sleep=lambda _seconds: clock.advance(0.5),
+            output=lambda _line: None,
+        )
+
+    assert code == 0
+    assert calls[0]["suite"] is None
+    assert calls[0]["suite_paths"] is None
+    assert calls[1]["suite"] is None
+    assert calls[1]["suite_paths"] == [
+        "res://tests/test_enemy.gd",
+        "res://tests/test_player.gd",
+    ]

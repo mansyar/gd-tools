@@ -1,11 +1,24 @@
 """Unit tests for the watch loop orchestration."""
 
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from gd_tools.native_test.protocol import NativeRunResult, NativeSuite
+from gd_tools.native_test.protocol import (
+    NativeRunResult,
+    NativeSuite,
+    NativeTestResult,
+)
 
-from gd_tools.watch.loop import watch_loop
+from gd_tools.watch.loop import (
+    KEYS_HINT,
+    WatchCommand,
+    _failed_suites,
+    dispatch_watch_key,
+    is_interactive,
+    watch_loop,
+)
 from gd_tools.watch.observer import FileEvent
 
 pytestmark = pytest.mark.unit
@@ -296,3 +309,184 @@ def test_zero_debounce_reruns_without_clock_advance():
 
     assert exit_code == 0
     assert len(runner.calls) == 2
+
+
+class ScriptedKeys:
+    """Return queued keys once, then ``None`` for every later poll."""
+
+    def __init__(self, *keys) -> None:
+        self._keys = list(keys)
+
+    def __call__(self) -> str | None:
+        if self._keys:
+            return self._keys.pop(0)
+        return None
+
+
+class FailingRunner:
+    """Fail the first run so the ``f`` hotkey has a target."""
+
+    def __init__(self, source) -> None:
+        self.source = source
+        self.calls: list[list[str]] = []
+
+    def __call__(self, suites):
+        self.calls.append([suite.path for suite in suites])
+        if len(self.calls) == 1:
+            return NativeRunResult(
+                run_id="r1",
+                status="failed",
+                tests=[
+                    NativeTestResult(
+                        suite=SUITE.path, name="test_x", status="failed"
+                    )
+                ],
+            )
+        self.source.stop()
+        return NativeRunResult(run_id="r2", status="passed", tests=[])
+
+
+def _interactive_loop(source, keys, runner, output):
+    """Run a watch loop with injected keys and no real terminal access."""
+    return watch_loop(
+        Path(".").resolve(),
+        discover=lambda: [SUITE],
+        runner=runner,
+        event_source=source,
+        clock=FakeClock(),
+        sleep=lambda _seconds: None,
+        output=output.append,
+        interactive=True,
+        key_source=ScriptedKeys(*keys),
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("a", WatchCommand.RUN_ALL),
+        ("A", WatchCommand.RUN_ALL),
+        (" f ", WatchCommand.RERUN_FAILED),
+        ("r", WatchCommand.RERUN),
+        ("\r", WatchCommand.RERUN),
+        ("\n", WatchCommand.RERUN),
+        ("", WatchCommand.RERUN),
+        ("q", WatchCommand.QUIT),
+        (None, WatchCommand.NONE),
+        ("z", WatchCommand.NONE),
+    ],
+)
+def test_dispatch_watch_key(key, expected):
+    """Pure dispatcher recognizes every documented key."""
+    assert dispatch_watch_key(key) is expected
+
+
+def test_is_interactive_respects_ci_and_tty(monkeypatch):
+    """Hotkeys stay off under CI and non-TTY stdin."""
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    assert is_interactive() is False
+
+    monkeypatch.delenv("CI")
+    assert is_interactive() is True
+
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    assert is_interactive() is False
+
+
+def test_interactive_banner_prints_keys_hint():
+    """Interactive sessions advertise the available hotkeys."""
+    source = FakeEventSource()
+    output: list[str] = []
+    runner = FakeRunner(lambda n: source.stop() if n >= 1 else None)
+
+    _interactive_loop(source, (), runner, output)
+
+    assert KEYS_HINT in output
+
+
+def test_key_a_runs_all_suites():
+    """``a`` triggers a fresh full-suite run."""
+    source = FakeEventSource()
+    output: list[str] = []
+    runner = FakeRunner(lambda n: source.stop() if n >= 2 else None)
+
+    _interactive_loop(source, ("a",), runner, output)
+
+    assert runner.calls == [[SUITE.path], [SUITE.path]]
+
+
+def test_key_enter_reruns_last_selection():
+    """Enter and ``r`` rerun the most recent selection."""
+    source = FakeEventSource()
+    output: list[str] = []
+    runner = FakeRunner(lambda n: source.stop() if n >= 2 else None)
+
+    _interactive_loop(source, ("\r",), runner, output)
+
+    assert len(runner.calls) == 2
+
+
+def test_key_f_without_failures_reports_and_does_not_run():
+    """``f`` with no prior failures prints guidance and skips the run."""
+    source = FakeEventSource()
+    output: list[str] = []
+    runner = FakeRunner()
+
+    _interactive_loop(source, ("f", "q"), runner, output)
+
+    assert "No failed suites to re-run." in output
+    assert len(runner.calls) == 1
+
+
+def test_key_f_reruns_failed_suites():
+    """``f`` reruns only suites with failed tests."""
+    source = FakeEventSource()
+    output: list[str] = []
+    runner = FailingRunner(source)
+
+    _interactive_loop(source, ("f",), runner, output)
+
+    assert runner.calls == [[SUITE.path], [SUITE.path]]
+
+
+def test_key_q_quits_and_stops_source():
+    """``q`` ends the session cleanly without another run."""
+    source = FakeEventSource()
+    output: list[str] = []
+    runner = FakeRunner()
+
+    exit_code = _interactive_loop(source, ("q",), runner, output)
+
+    assert exit_code == 0
+    assert source.stopped is True
+    assert "Quitting watch session." in output
+    assert len(runner.calls) == 1
+
+
+def test_failed_suites_from_test_statuses():
+    """Per-test failures identify the suites to re-run."""
+    result = NativeRunResult(
+        run_id="r1",
+        status="passed",
+        tests=[
+            NativeTestResult(suite=SUITE.path, name="ok", status="passed"),
+            NativeTestResult(suite=SUITE.path, name="bad", status="failed"),
+        ],
+    )
+
+    assert _failed_suites([SUITE], result) == [SUITE]
+
+
+def test_failed_suites_run_level_fallback():
+    """A run-level failure keeps the whole selection as the re-run target."""
+    result = NativeRunResult(run_id="r1", status="error", tests=[])
+
+    assert _failed_suites([SUITE], result) == [SUITE]
+    assert (
+        _failed_suites(
+            [SUITE],
+            NativeRunResult(run_id="r2", status="passed", tests=[]),
+        )
+        == []
+    )
