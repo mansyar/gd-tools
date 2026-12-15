@@ -46,11 +46,11 @@
 - **Covers:** FR-4, NFR-1, NFR-3, AC-3, AC-4
 - **Touches:** `src/gd_tools/test_results.py`, `src/gd_tools/coverage/**`, `src/gd_tools/commands/test.py`, `src/gd_tools/commands/coverage.py`, `src/gd_tools/output.py`, `tests/unit/**`, `tests/integration/**`, `docs/**`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest`
-- **Status:** pending
-- **Result:** none
-- **Checkpoint:** none
-- **Evidence:** none
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 3859d4d3
+- **Evidence:** conductor/tracks/20261215-universal-json-envelope-agent-output/verification/phase-3.md
 
-- [ ] **P3.T1: Implement compact test-failure formatter and uncovered-line/branch range coalescing (`12-15, 22 [branch 28]`) for JSON `data` and `--compact` terminal mode** — covers: FR-4
-- [ ] **P3.T2: Add regression unit/integration tests for compact failures, uncovered ranges, and unchanged default output** — covers: AC-3, NFR-1
-- [ ] **P3.T3: Update CLI reference docs for `--json` / compact flags and run full static, unit, integration, and E2E verification** — covers: NFR-3, AC-4
+- [x] **P3.T1: Implement compact test-failure formatter and uncovered-line/branch range coalescing (`12-15, 22 [branch 28]`) for JSON `data` and `--compact` terminal mode** — covers: FR-4
+- [x] **P3.T2: Add regression unit/integration tests for compact failures, uncovered ranges, and unchanged default output** — covers: AC-3, NFR-1
+- [x] **P3.T3: Update CLI reference docs for `--json` / compact flags and run full static, unit, integration, and E2E verification** — covers: NFR-3, AC-4

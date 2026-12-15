@@ -80,6 +80,6 @@ Independently re-run by the primary agent in the foreground on the reported tree
 |---|---|---:|---|
 | static | `ruff check src/ tests/` | 0 | `All checks passed!` |
 | static | `black --check src/ tests/` | 0 | `215 files would be left unchanged.` |
-| full suite | `$env:CI='true'; $env:PYTHONPATH='src'; python -m pytest` | 0 | `2434 passed, 10 skipped in 1226.57s`; total coverage `95.59%`, gates \(80%\) line / \(70%\) branch reached |
+| full suite | `$env:CI='true'; $env:PYTHONPATH='src'; python -m pytest` | 0 | `2434 passed, 10 skipped in 1226.57s`; total coverage `95.59%`, gates (80% line / 70% branch) reached |
 
 Result: PASS — phase verification confirmed independently.
