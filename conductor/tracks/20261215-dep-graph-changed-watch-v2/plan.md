@@ -54,3 +54,16 @@
 - [x] **P3.T1: Polish `--changed` / `--watch` summary diagnostics and edge-case messaging** — covers: FR-2, FR-5
 - [x] **P3.T2: Update documentation (`docs/` / `README.md`) describing dependency-graph `--changed` and interactive `--watch` v2** — covers: NFR-3
 - [x] **P3.T3: Run full static checks and complete `CI=true pytest` verification suite** — covers: NFR-3, AC-5
+
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings F1, F2, F3, F4, F5, F6.
+- **Depends on:** Phase 3
+- **Covers:** F1, F2, F3, F4, F5, F6
+- **Touches:** `src/gd_tools/watch/session.py`, `src/gd_tools/watch/loop.py`, `src/gd_tools/watch/dep_graph.py`, `src/gd_tools/watch/scope.py`, `src/gd_tools/watch/mapping.py`, `src/gd_tools/commands/test.py`, `tests/unit/**`
+- **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/ -k "watch or changed or dep_graph" --no-cov`
+- **Status:** pending
+
+- [ ] **R1.T1: Resolve F1 — preserve `--suite` filter in watch full runs** — covers: F1
+- [ ] **R1.T2: Resolve F2 — POSIX cbreak single-key hotkey reading** — covers: F2
+- [ ] **R1.T3: Resolve F3-F6 — dedupe graph scan, root-only global config, docstring, `--changed` help** — covers: F3, F4, F5, F6
