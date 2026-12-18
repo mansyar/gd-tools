@@ -14,6 +14,7 @@ from click.shell_completion import (
 from . import __version__
 from .addon_check import check_addon_version
 from .commands.addons import addons
+from .commands.check import check
 from .commands.clean import clean
 from .commands.completion import create_completion_command
 from .commands.config import config
@@ -435,6 +436,7 @@ cli.add_command(test)
 cli.add_command(migrate)
 cli.add_command(lint)
 cli.add_command(format)
+cli.add_command(check)
 cli.add_command(coverage)
 cli.add_command(config)
 cli.add_command(create_completion_command(cli))
