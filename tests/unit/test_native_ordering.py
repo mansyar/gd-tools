@@ -230,6 +230,4 @@ def test_ordering_handles_a_large_suite_set():
     assert len(result.suites) == 1000
     assert sorted(_suite_order(result)) == sorted(s.name for s in suites)
     for suite in result.suites:
-        assert sorted(_method_names(suite)) == [
-            f"test_{j}" for j in range(10)
-        ]
+        assert sorted(_method_names(suite)) == [f"test_{j}" for j in range(10)]
