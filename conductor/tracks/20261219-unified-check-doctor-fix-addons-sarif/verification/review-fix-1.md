@@ -88,3 +88,24 @@ tests/unit/test_check_command.py
 tests/unit/test_cli_json_payloads.py
 tests/unit/test_doctor.py
 ```
+
+## Primary verification
+
+Primary agent independently verified round 1 (foreground, 2026-12-19):
+
+- `python -m ruff check src/ tests/` — pass.
+- `python -m black --check src/ tests/` — pass (226 files unchanged).
+- Targeted suites (`test_check_command`, `test_addons_command`,
+  `test_doctor`, `test_cli_json_payloads`, integration `test_check_cli`,
+  `--no-cov`) — 184 passed.
+- Scope guard: fix diff limited to the R1–R9 files above plus this
+  evidence; `src/gd_tools/init.py` diff empty.
+- R1 spot-check (direct `_parse_location` calls):
+  `res://tests/test_calc.gd:42` → `('res://tests/test_calc.gd', 42, None)`;
+  `:42:7` → line 42 col 7; `C:\proj\test.gd:42` → line 42;
+  `line 42` → `('', 42, None)`; plain path unchanged.
+
+Delegate full run: 2475 passed, 3 skipped, coverage 94.42%. AC-4/AC-5
+partials from round 1 are addressed by R1/R2; confirm via re-review.
+Accepted as review-fix round 1 (fall-back range `44b2b1fc..f52467a2`;
+no reset per tower mandate).
