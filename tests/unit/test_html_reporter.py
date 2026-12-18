@@ -528,6 +528,257 @@ def test_source_lines_populate_source_text():
     assert lines[30]["source"] == "line 30"
 
 
+# --- Full source context (Phase 1: FR-1, FR-2, NFR-1, AC-1, AC-2) ---
+
+
+def _full_source_file_plan() -> FilePlan:
+    """Small plan for full-source tests: covered, uncovered, partial, excluded."""
+    return FilePlan(
+        file_id=0,
+        path="res://full.gd",
+        source_hash="sha256:ddd",
+        lines=[
+            LinePlan(line=2, id=0, type="statement"),
+            LinePlan(line=4, id=1, type="statement"),
+            LinePlan(line=6, id=2, type="branch", branch_type="if_true"),
+            LinePlan(line=6, id=3, type="branch", branch_type="if_false"),
+        ],
+        excluded_lines=[7],
+    )
+
+
+_FULL_SOURCE_LINES = [
+    "# a comment",
+    "var a = 1",
+    "",
+    "var b = 2",
+    "# another note",
+    "if a < b:",
+    "var c = 3  # gd-tools: no cover",
+    "return a",
+]
+
+
+def test_build_line_views_includes_all_source_lines():
+    """AC-1: non-empty source_lines yields views for every line 1..N."""
+    from gd_tools.coverage.html_reporter import build_line_views
+
+    file_plan = _full_source_file_plan()
+    data = _view_model_data({"0": 2, "1": 0, "2": 1, "3": 0})
+
+    views = build_line_views(file_plan, data, _FULL_SOURCE_LINES)
+    numbers = [entry["number"] for entry in views]
+
+    assert numbers == list(range(1, len(_FULL_SOURCE_LINES) + 1))
+    by_number = {entry["number"]: entry for entry in views}
+    for number, text in enumerate(_FULL_SOURCE_LINES, start=1):
+        assert by_number[number]["source"] == text
+
+
+def test_build_line_views_context_lines_are_neutral():
+    """AC-1: non-tracked lines are context with hits None and no branches."""
+    from gd_tools.coverage.html_reporter import build_line_views
+
+    file_plan = _full_source_file_plan()
+    data = _view_model_data({"0": 2, "1": 0, "2": 1, "3": 0})
+
+    by_number = {
+        entry["number"]: entry
+        for entry in build_line_views(file_plan, data, _FULL_SOURCE_LINES)
+    }
+
+    for number in (1, 3, 5, 8):
+        entry = by_number[number]
+        assert entry["css_class"] == "context"
+        assert entry["hits"] is None
+        assert entry["branches"] == []
+        assert entry["excluded"] is False
+        assert entry["annotation"] == ""
+
+
+def test_build_line_views_preserves_tracked_state_with_full_source():
+    """AC-1: covered/uncovered/partial/excluded and hits survive full context."""
+    from gd_tools.coverage.html_reporter import build_line_views
+
+    file_plan = _full_source_file_plan()
+    data = _view_model_data({"0": 2, "1": 0, "2": 1, "3": 0})
+
+    by_number = {
+        entry["number"]: entry
+        for entry in build_line_views(file_plan, data, _FULL_SOURCE_LINES)
+    }
+
+    assert by_number[2]["css_class"] == "covered"
+    assert by_number[2]["hits"] == 2
+    assert by_number[2]["excluded"] is False
+
+    assert by_number[4]["css_class"] == "uncovered"
+    assert by_number[4]["hits"] == 0
+
+    assert by_number[6]["css_class"] == "partial"
+    assert by_number[6]["hits"] == 1
+    assert [(a["label"], a["covered"]) for a in by_number[6]["branches"]] == [
+        ("if", True),
+        ("else", False),
+    ]
+
+    assert by_number[7]["css_class"] == "excluded"
+    assert by_number[7]["hits"] is None
+    assert by_number[7]["excluded"] is True
+    assert "no cover" in by_number[7]["annotation"]
+
+
+def test_build_line_views_preserves_tracked_lines_beyond_source():
+    """AC-1: plan/excluded lines past the source snapshot are not dropped."""
+    from gd_tools.coverage.html_reporter import build_line_views
+
+    file_plan = _full_source_file_plan()
+    data = _view_model_data({"0": 2})
+
+    views = build_line_views(file_plan, data, _FULL_SOURCE_LINES[:3])
+    by_number = {entry["number"]: entry for entry in views}
+
+    assert [entry["number"] for entry in views] == [1, 2, 3, 4, 6, 7]
+    assert by_number[4]["css_class"] == "uncovered"
+    assert by_number[4]["source"] == ""
+    assert by_number[6]["css_class"] == "partial"
+    assert by_number[7]["css_class"] == "excluded"
+
+
+@pytest.mark.parametrize("source_lines", [[], None])
+def test_build_line_views_fallback_without_source_lines(source_lines):
+    """AC-1: empty/None source_lines falls back to plan + excluded only."""
+    from gd_tools.coverage.html_reporter import build_line_views
+
+    file_plan = _full_source_file_plan()
+    data = _view_model_data({"0": 2, "1": 0, "2": 1, "3": 0})
+
+    views = build_line_views(file_plan, data, source_lines)
+
+    assert [entry["number"] for entry in views] == [2, 4, 6, 7]
+    assert all(entry["css_class"] != "context" for entry in views)
+    assert all(entry["source"] == "" for entry in views)
+
+
+def _full_source_plan_and_data() -> tuple[CoveragePlan, CoverageData]:
+    """Plan/data/source on disk for generated full-source file pages."""
+    file_plan = _full_source_file_plan()
+    plan = CoveragePlan(version=7, generated_by="gd-tools", files=[file_plan])
+    data = CoverageData(
+        version=4,
+        files=[FileCoverage(file_id=0, hits={"0": 2, "1": 0, "2": 1, "3": 0})],
+    )
+    return plan, data
+
+
+_FULL_SOURCE_FILE_LINES = [
+    "# comment <b>bold</b> & <script>alert(1)</script>",
+    "var a = 1",
+    "",
+    "var b = 2",
+    "# note",
+    "if a < b && a > 0:",
+    "var c = 3  # gd-tools: no cover",
+    "return a",
+]
+
+
+def _write_full_source(tmp_path) -> None:
+    path = tmp_path / "full.gd"
+    path.write_text("\n".join(_FULL_SOURCE_FILE_LINES), encoding="utf-8")
+
+
+def test_file_page_renders_full_source_with_context_lines(
+    tmp_path, monkeypatch
+):
+    """AC-2: generated file page shows non-tracked full source lines."""
+    from gd_tools.coverage.html_reporter import generate_html_report
+
+    monkeypatch.chdir(tmp_path)
+    _write_full_source(tmp_path)
+    plan, data = _full_source_plan_and_data()
+
+    generate_html_report(plan, data, tmp_path)
+    file_page = (tmp_path / "file_0.html").read_text(encoding="utf-8")
+
+    assert "comment" in file_page
+    assert "another" not in file_page or "# note" in file_page
+    assert "var a = 1" in file_page
+    assert "return a" in file_page
+    assert ".context" in file_page
+    assert "context" in file_page
+    assert 'id="line-1"' in file_page
+    assert 'id="line-8"' in file_page
+    _assert_valid_html(file_page)
+
+
+def test_file_page_has_line_anchors_and_uncovered_jump_links(
+    tmp_path, monkeypatch
+):
+    """AC-2: #L<n> anchors exist and uncovered panel links per line."""
+    from gd_tools.coverage.html_reporter import generate_html_report
+
+    monkeypatch.chdir(tmp_path)
+    _write_full_source(tmp_path)
+    plan, data = _full_source_plan_and_data()
+
+    generate_html_report(plan, data, tmp_path)
+    file_page = (tmp_path / "file_0.html").read_text(encoding="utf-8")
+
+    assert 'id="L2"' in file_page
+    assert 'href="#L2"' in file_page
+    assert 'id="L1"' in file_page
+    assert 'href="#line-2"' in file_page or 'href="#L2"' in file_page
+    # Uncovered line 4 and partial-branch line 6 are jump-linked.
+    assert 'href="#line-4"' in file_page
+    assert "#L4" in file_page
+    assert 'href="#line-6"' in file_page
+
+
+def test_file_page_has_self_contained_view_toggles(tmp_path, monkeypatch):
+    """AC-2/NFR-1: inline view toggles with no external assets."""
+    from gd_tools.coverage.html_reporter import generate_html_report
+
+    monkeypatch.chdir(tmp_path)
+    _write_full_source(tmp_path)
+    plan, data = _full_source_plan_and_data()
+
+    generate_html_report(plan, data, tmp_path)
+    file_page = (tmp_path / "file_0.html").read_text(encoding="utf-8")
+
+    assert "Full source" in file_page
+    assert "Tracked only" in file_page
+    assert "Uncovered" in file_page
+    assert "partial" in file_page
+    assert "<script" in file_page
+    assert "<button" in file_page
+    assert "http://" not in file_page
+    assert "https://" not in file_page
+    assert 'src="http' not in file_page
+    assert 'href="http' not in file_page
+    assert 'src="//' not in file_page
+    assert 'href="//' not in file_page
+
+
+def test_file_page_escapes_source_html(tmp_path, monkeypatch):
+    """AC-2/NFR-1: source markup is escaped, never rendered raw."""
+    from gd_tools.coverage.html_reporter import generate_html_report
+
+    monkeypatch.chdir(tmp_path)
+    _write_full_source(tmp_path)
+    plan, data = _full_source_plan_and_data()
+
+    generate_html_report(plan, data, tmp_path)
+    file_page = (tmp_path / "file_0.html").read_text(encoding="utf-8")
+
+    assert "&lt;b&gt;" in file_page
+    assert "&lt;script&gt;" in file_page
+    assert "&amp;" in file_page
+    assert "<b>bold</b>" not in file_page
+    assert "<script>alert(1)</script>" not in file_page
+    assert "Nonex" not in file_page
+
+
 # --- Dashboard (index.html) ---
 
 
