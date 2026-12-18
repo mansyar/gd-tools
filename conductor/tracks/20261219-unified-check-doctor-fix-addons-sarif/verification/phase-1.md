@@ -70,3 +70,22 @@ and `test_lint_rejects_unknown_report_format` also passed
   still exit 2) — a one-line change in commit `6429b2bb`, required
   for the full unit suite to pass. No other out-of-Touches files were
   modified; `src/gd_tools/init.py` was not touched.
+
+## Primary verification
+
+- Primary re-ran `ruff check src/ tests/` (pass), `black --check src/ tests/`
+  (pass, 220 files unchanged), targeted SARIF/lint/CLI-payload tests
+  (132 passed; coverage gate failure on the partial run only), and the full
+  unit suite `CI=true pytest tests/unit -q --no-cov`
+  (2250 passed, 3 skipped).
+- Scope guard: `git diff --name-only 22387f0..HEAD` limited to Phase 1
+  Touches plus the recorded one-line deviation in
+  `tests/unit/test_cli.py` and this evidence file. No `conductor/**`
+  non-evidence files, no `.env*`, `src/gd_tools/init.py` untouched.
+- Acceptance criteria: AC-4 (valid SARIF structure, POSIX URIs, empty
+  results) verified by `tests/unit/test_sarif.py` and CLI payload tests;
+  NFR-1 (default text/`--json` unchanged) verified by existing payload
+  tests. Deviation accepted as smallest necessary change.
+- Squash: kept delegate commit range (`55e5d365..ebe550e1`) as
+  `fallback_range` — local reset/force operations are prohibited by the
+  tower mandate, so `can_squash` is false for this track.

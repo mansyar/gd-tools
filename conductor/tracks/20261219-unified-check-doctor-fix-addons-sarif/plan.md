@@ -14,14 +14,17 @@
 - **Covers:** FR-4, NFR-1, NFR-2, AC-4
 - **Touches:** `src/gd_tools/sarif.py`, `src/gd_tools/lint_runner.py`, `src/gd_tools/commands/lint.py`, `tests/unit/test_sarif.py`, `tests/unit/test_lint_runner.py`, `tests/unit/test_cli_json_payloads.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit -q`
-- **Status:** pending
+- **Status:** verified
+- **Result:** `format_sarif_report()` in `src/gd_tools/sarif.py` (valid SARIF 2.1.0, POSIX URIs, empty `results: []`) and `format_lint_sarif()` wired to `lint --report-format sarif`; defaults and root `--json` unchanged. Delegate range `55e5d365..ebe550e1` kept as fallback (no local reset per tower mandate).
+- **Checkpoint:** `ebe550e1`
+- **Evidence:** `conductor/tracks/20261219-unified-check-doctor-fix-addons-sarif/verification/phase-1.md`
 
-- [ ] **P1.T1: Add shared SARIF 2.1.0 builder** — covers: FR-4, NFR-2
-  - [ ] **P1.T1.1: Write failing unit tests for SARIF schema, rules, locations, severities, and empty results**
-  - [ ] **P1.T1.2: Implement `src/gd_tools/sarif.py` with lint and check-format result conversion**
-- [ ] **P1.T2: Wire `--report-format sarif` into `lint_runner` and `commands/lint.py`** — covers: FR-4, NFR-1, AC-4
-  - [ ] **P1.T2.1: Add `format_lint_sarif()` helper and CLI choice `"sarif"`**
-  - [ ] **P1.T2.2: Verify default text/json/github-actions behavior is unchanged and root `--json` payload stays valid**
+- [x] **P1.T1: Add shared SARIF 2.1.0 builder** — covers: FR-4, NFR-2
+  - [x] **P1.T1.1: Write failing unit tests for SARIF schema, rules, locations, severities, and empty results**
+  - [x] **P1.T1.2: Implement `src/gd_tools/sarif.py` with lint and check-format result conversion**
+- [x] **P1.T2: Wire `--report-format sarif` into `lint_runner` and `commands/lint.py`** — covers: FR-4, NFR-1, AC-4
+  - [x] **P1.T2.1: Add `format_lint_sarif()` helper and CLI choice `"sarif"`**
+  - [x] **P1.T2.2: Verify default text/json/github-actions behavior is unchanged and root `--json` payload stays valid**
 
 ## Phase 2: `doctor --fix` and `addons status|update`
 
