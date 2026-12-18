@@ -127,3 +127,18 @@ output from the test run is gitignored and was not committed.
   new tests (no hardcoded version literals introduced).
 - Per-fix failures (e.g. an unwritable rc file) are collected in
   the result `errors` and do not stop other fixes from applying.
+
+## Primary verification
+
+- Primary re-ran `ruff check src/ tests/` (pass), `black --check src/ tests/`
+  (pass, 223 files unchanged), and targeted suites
+  `test_doctor.py` + `test_addons_command.py` + `test_cli_json_payloads.py`
+  (136 passed, `--no-cov`). Delegate's full run: 2427 passed, 3 skipped,
+  coverage 94.49%.
+- Scope guard: `git diff --name-only c7ec839..HEAD` limited to Phase 2
+  Touches plus this evidence file; `src/gd_tools/init.py` untouched
+  (verified by empty diff for that path). No deviations recorded.
+- Acceptance criteria: AC-2, AC-3, AC-5, FR-2, FR-3, FR-4, NFR-1 verified
+  by the delegate's tests as tabled above.
+- Squash: kept delegate range (`e1417841..169ce7ec`) as `fallback_range`
+  (local reset prohibited by tower mandate).

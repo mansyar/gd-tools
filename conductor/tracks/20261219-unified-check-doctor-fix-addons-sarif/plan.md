@@ -33,14 +33,17 @@
 - **Covers:** FR-2, FR-3, FR-4, NFR-1, AC-2, AC-3, AC-5
 - **Touches:** `src/gd_tools/doctor.py`, `src/gd_tools/commands/doctor.py`, `src/gd_tools/addons_manager.py`, `src/gd_tools/commands/addons.py`, `src/gd_tools/cli.py`, `tests/unit/test_doctor.py`, `tests/unit/test_addons_command.py`, `tests/unit/test_cli_json_payloads.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit tests/integration -q`
-- **Status:** pending
+- **Status:** verified
+- **Result:** `fix_doctor_issues()` + `doctor --fix` (safe, idempotent, tool-owned scaffolding only, before/after reporting) and `gd-tools addons status|update` via `addons_manager.py` (init installers reused read-only; `--check`/`--dry-run`; newer-than-CLI never downgraded). Delegate range `e1417841..169ce7ec` kept as fallback.
+- **Checkpoint:** `169ce7ec`
+- **Evidence:** `conductor/tracks/20261219-unified-check-doctor-fix-addons-sarif/verification/phase-2.md`
 
-- [ ] **P2.T1: Implement safe idempotent `doctor --fix`** — covers: FR-2, NFR-1, AC-2
-  - [ ] **P2.T1.1: Add `fix_doctor_issues()` mapping fixable checks to existing `init.py` / `config.py` helpers**
-  - [ ] **P2.T1.2: Wire `--fix` into `commands/doctor.py` with before/after reporting and `--json` payload fields**
-- [ ] **P2.T2: Implement `gd-tools addons status` and `gd-tools addons update`** — covers: FR-3, FR-4, AC-3, AC-5
-  - [ ] **P2.T2.1: Add `src/gd_tools/addons_manager.py` inspecting and updating coverage, native test, and editor addons via `init.py`**
-  - [ ] **P2.T2.2: Add `src/gd_tools/commands/addons.py` with `--check`, `--dry-run`, and root `--json` envelope parity, and register in `cli.py`**
+- [x] **P2.T1: Implement safe idempotent `doctor --fix`** — covers: FR-2, NFR-1, AC-2
+  - [x] **P2.T1.1: Add `fix_doctor_issues()` mapping fixable checks to existing `init.py` / `config.py` helpers**
+  - [x] **P2.T1.2: Wire `--fix` into `commands/doctor.py` with before/after reporting and `--json` payload fields**
+- [x] **P2.T2: Implement `gd-tools addons status` and `gd-tools addons update`** — covers: FR-3, FR-4, AC-3, AC-5
+  - [x] **P2.T2.1: Add `src/gd_tools/addons_manager.py` inspecting and updating coverage, native test, and editor addons via `init.py`**
+  - [x] **P2.T2.2: Add `src/gd_tools/commands/addons.py` with `--check`, `--dry-run`, and root `--json` envelope parity, and register in `cli.py`**
 
 ## Phase 3: Unified `gd-tools check` Command and Documentation
 
