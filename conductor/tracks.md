@@ -404,3 +404,5 @@ _Archived tracks live in `./archive/`._
 - [x] **Track: Build GDScript/scene dependency graph for --changed and interactive --watch v2** — [20261215-dep-graph-changed-watch-v2](./archive/20261215-dep-graph-changed-watch-v2/index.md) — feature — medium
 
 - [x] **Track: Add universal --json CLI envelope, strict stdout/stderr hygiene, and compact agent failure & uncovered-coverage output** — [20261215-universal-json-envelope-agent-output](./archive/20261215-universal-json-envelope-agent-output/index.md) — feature — high
+
+- [ ] **Track: Upgrade HTML coverage report with full source context and multi-format output** — [20261219-html-coverage-full-source-multi-format](./tracks/20261219-html-coverage-full-source-multi-format/index.md) — feature — medium
