@@ -363,14 +363,88 @@ def test_install_hooks_json_payload():
 
 
 def test_init_json_payload():
-    with patch("gd_tools.commands.init.run_init", return_value=None):
+    root = Path.cwd()
+    with patch(
+        "gd_tools.commands.init.run_init",
+        return_value={
+            "agents_md": root / "AGENTS.md",
+            "skill_path": root / ".agents/skills/gd-tools/SKILL.md",
+        },
+    ) as mock_run:
         result = CliRunner().invoke(
             cli, ["--json", "init", "--non-interactive"]
         )
     assert result.exit_code == 0
+    mock_run.assert_called_once_with(
+        non_interactive=True,
+        agent_setup=True,
+        skill_dir=".agents/skills/gd-tools",
+    )
     data = _parse(result)["data"]
     assert data["initialized"] is True
     assert data["non_interactive"] is True
+    assert data["agent_setup"] is True
+    assert data["agents_md"] == "AGENTS.md"
+    assert data["skill_path"] == ".agents/skills/gd-tools/SKILL.md"
+
+
+def test_init_json_payload_no_agent_setup():
+    with patch(
+        "gd_tools.commands.init.run_init",
+        return_value={"agents_md": None, "skill_path": None},
+    ) as mock_run:
+        result = CliRunner().invoke(
+            cli, ["--json", "init", "--non-interactive", "--no-agent-setup"]
+        )
+    assert result.exit_code == 0
+    mock_run.assert_called_once_with(
+        non_interactive=True,
+        agent_setup=False,
+        skill_dir=".agents/skills/gd-tools",
+    )
+    data = _parse(result)["data"]
+    assert data["initialized"] is True
+    assert data["agent_setup"] is False
+    assert data["agents_md"] is None
+    assert data["skill_path"] is None
+
+
+def test_init_json_payload_custom_skill_dir():
+    root = Path.cwd()
+    with patch(
+        "gd_tools.commands.init.run_init",
+        return_value={
+            "agents_md": root / "AGENTS.md",
+            "skill_path": root / "custom/skills/SKILL.md",
+        },
+    ) as mock_run:
+        result = CliRunner().invoke(
+            cli, ["--json", "init", "--skill-dir", "custom/skills"]
+        )
+    assert result.exit_code == 0
+    mock_run.assert_called_once_with(
+        non_interactive=False,
+        agent_setup=True,
+        skill_dir="custom/skills",
+    )
+    data = _parse(result)["data"]
+    assert data["agent_setup"] is True
+    assert data["agents_md"] == "AGENTS.md"
+    assert data["skill_path"] == "custom/skills/SKILL.md"
+
+
+def test_init_json_invalid_skill_dir_exit_2():
+    with patch(
+        "gd_tools.commands.init.run_init",
+        side_effect=ConfigError("skill dir escapes the project"),
+    ):
+        result = CliRunner().invoke(
+            cli, ["--json", "init", "--skill-dir", "../outside"]
+        )
+    assert result.exit_code == 2
+    envelope = _parse(result)
+    assert envelope["ok"] is False
+    assert envelope["exit_code"] == 2
 
 
 def test_migrate_json_payload_nothing_to_migrate():

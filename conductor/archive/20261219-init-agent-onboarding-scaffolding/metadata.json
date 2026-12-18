@@ -1,0 +1,33 @@
+{
+  "id": "20261219-init-agent-onboarding-scaffolding",
+  "title": "Add agent onboarding scaffolding (AGENTS.md snippet and bundled gd-tools skill) in gd-tools init",
+  "type": "feature",
+  "status": "complete",
+  "priority": "medium",
+  "depends_on": [
+    "20261215-universal-json-envelope-agent-output"
+  ],
+  "created_at": "2026-12-18T20:55:29Z",
+  "updated_at": "2026-12-18T21:24:28Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "feat/20261219-init-agent-onboarding-scaffolding",
+  "base_branch": "main",
+  "base_sha": "d5dd0f3dfc35623f307c6b00f9e9a13dbf31b78f",
+  "progress": {
+    "phases_total": 2,
+    "phases_verified": 2,
+    "tasks_total": 12,
+    "tasks_done": 12
+  },
+  "last_checkpoint": "192cc9a4",
+  "review_verdict": "PASS",
+  "review_rounds": 2,
+  "doc_sync": "none",
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/70",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-18T21:24:28Z",
+  "archive_path": "conductor/archive/20261219-init-agent-onboarding-scaffolding"
+}

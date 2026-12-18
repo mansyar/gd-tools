@@ -24,7 +24,6 @@
 | --- | --- | --- | --- | --- | --- | --- |
 
 | RM-15 | Publish reusable cached GitHub Action (setup-gd-tools) | feature | medium | RM-7 | — | user |
-| RM-22 | Add agent onboarding scaffolding (AGENTS.md snippet and bundled gd-tools skill) in gd-tools init | feature | medium | RM-21 | — | user |
 
 ## Later
 

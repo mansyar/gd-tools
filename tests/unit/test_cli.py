@@ -968,7 +968,11 @@ def test_cli_init_passes_non_interactive_flag():
     with patch("gd_tools.commands.init.run_init") as mock_run:
         result = runner.invoke(cli, ["init", "--non-interactive"])
     assert result.exit_code == 0
-    mock_run.assert_called_once_with(non_interactive=True)
+    mock_run.assert_called_once_with(
+        non_interactive=True,
+        agent_setup=True,
+        skill_dir=".agents/skills/gd-tools",
+    )
 
 
 def test_cli_init_exits_zero_on_success():

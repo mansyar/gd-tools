@@ -77,10 +77,19 @@ gd-tools check
 ```
 
 `gd-tools init` deploys the native test addon and the coverage addon, generates
-`gd-tools.toml`, `gdlintrc`, and `gdformatrc`, and creates the `.gd-tools/`
-directory. The command is idempotent -- safe to re-run. If you've modified
+`gd-tools.toml`, `gdlintrc`, and `gdformatrc`, creates the `.gd-tools/`
+directory, and scaffolds agent onboarding: a managed block in `AGENTS.md`
+(between `<!-- gd-tools:start -->` and `<!-- gd-tools:end -->` markers) plus
+the bundled gd-tools skill at `.agents/skills/gd-tools/SKILL.md` (override its
+destination with `--skill-dir`; skip all agent scaffolding with
+`--no-agent-setup`). An invalid `--skill-dir` fails (exit 2) when agent scaffolding runs; ignored with `--no-agent-setup`. With `--json`, the `data` payload reports `agent_setup`
+and the project-relative `agents_md` and `skill_path` (`null` when skipped).
+The command is idempotent -- safe to re-run. If you've modified
 coverage addon files, they are automatically backed up to
-`addons/gd-tools-coverage/.backups/` before being overwritten.
+`addons/gd-tools-coverage/.backups/` before being overwritten. A
+customized `SKILL.md` is likewise backed up to
+`<skill_dir>/.backups/SKILL.md.bak` with a warning naming `SKILL.md`
+and its `.bak` path.
 
 The GUT compatibility bridge was removed in v0.6.0: suites extending `GutTest`
 are no longer runnable -- `gd-tools test` rejects them with exit 2 and
@@ -101,7 +110,7 @@ func test_health_starts_at_full() -> void:
 
 | Command | Description |
 |---------|-------------|
-| `gd-tools init` | Bootstrap a Godot project -- deploy the native test and coverage addons, generate configs. |
+| `gd-tools init` | Bootstrap a Godot project -- deploy the native test and coverage addons, generate configs, and scaffold agent onboarding (`AGENTS.md` managed block + bundled skill; `--no-agent-setup` skips it, `--skill-dir` overrides the skill destination). |
 | `gd-tools doctor` | Diagnose the development environment -- Godot, native test addon, coverage addon, tooling; reports legacy GUT artifacts as migration advice. `--fix` repairs tool-owned items in place (managed addons, `gd-tools.toml`, `gdlintrc`/`gdformatrc`, `.gd-tools/`), never overwriting existing files and never touching Godot or your scripts, then re-checks and exits by the post-fix result. |
 | `gd-tools addons` | Managed addon lifecycle -- `status` reports each managed addon (coverage/test/editor plugin) as current, missing, outdated, unparseable, or newer (`--check` exits 1 when an update is needed); `update` refreshes managed addons to the CLI-bundled versions (`--dry-run` previews without writing, newer deployed addons are never downgraded). Must run inside a Godot project (exit 2 otherwise). |
 | `gd-tools test` | Run tests with optional coverage, thresholds, and JUnit XML output. Suites must extend `GdToolsTest`; `GutTest` suites are rejected with exit 2 and migration guidance. Accepts optional path arguments to override configured test directories. `--parallel N` runs suites through a bounded worker pool. `--changed` runs the suites transitively selected by a static GDScript/scene/resource dependency graph from git-changed files (global config runs all, non-runtime changes ignored). `--watch` watches `.gd`, `.tscn`, `.tres`, and `project.godot` (including atomic-save moves) with interactive TTY hotkeys. `--durations N` reports the N slowest tests after the run. `--exitfirst` (`-x`) stops dispatching new suites after the first failing suite; `--shard K/N` runs one round-robin shard for CI matrix splitting; `--random-order` (with `--no-random-order` to turn a configured shuffle off) shuffles suite and test-method execution order, and `--seed N` pins the shuffle so a run can be replayed. Every run publishes a machine-readable artifact index under `.gd-tools/artifacts/<run_id>/`. |

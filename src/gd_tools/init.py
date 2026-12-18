@@ -4,6 +4,7 @@ This module implements the ``gd-tools init`` command, which bootstraps
 a Godot project by:
 - Detecting the project root and Godot version
 - Deploying the bundled native test and coverage addons
+- Scaffolding agent onboarding (managed ``AGENTS.md`` block and skill)
 - Creating native/default configuration files
 - Creating the ``.gd-tools/`` data directory
 - Printing a summary of actions taken
@@ -29,6 +30,7 @@ from .config import (
 )
 from . import __version__
 from . import output
+from .agent_scaffolding import DEFAULT_SKILL_DIR, scaffold_agent_onboarding
 from .godot import find_godot
 from .verbosity import Verbosity, get_verbosity
 
@@ -449,13 +451,48 @@ def print_summary(project_root: Path, actions: list[str]) -> None:
     )
 
 
-def run_init(non_interactive: bool = False) -> None:
-    """Bootstrap a project for the native test runtime."""
+def run_init(
+    non_interactive: bool = False,
+    agent_setup: bool = True,
+    skill_dir: str = DEFAULT_SKILL_DIR,
+) -> dict[str, Path | None]:
+    """Bootstrap a project for the native test runtime.
+
+    Args:
+        non_interactive: Accepted for compatibility; ``init`` has no
+            interactive prompts.
+        agent_setup: When true (the default), scaffold agent onboarding:
+            the managed ``AGENTS.md`` block and the bundled gd-tools skill.
+        skill_dir: Project-relative directory for the bundled skill.
+            Ignored when ``agent_setup`` is false.
+
+    Returns:
+        Mapping with ``agents_md`` and ``skill_path`` keys holding the
+        scaffolded paths, or ``None`` values when ``agent_setup`` is
+        false. Existing callers may ignore the return value.
+
+    Raises:
+        ConfigError: If ``skill_dir`` is empty, escapes the project
+            root, or the existing ``AGENTS.md`` block is malformed.
+    """
     project_root = find_project_root()
     config = load_config(project_root)
 
     actions: list[str] = []
     detect_godot_version(config)  # validates Godot is present before deploying
+
+    agents_md: Path | None = None
+    skill_path: Path | None = None
+    if agent_setup:
+        scaffolded = scaffold_agent_onboarding(
+            project_root, skill_dir=skill_dir
+        )
+        if isinstance(scaffolded, dict):
+            agents_md = scaffolded.get("agents_md")
+            skill_path = scaffolded.get("skill_path")
+        actions.append(
+            "Set up agent onboarding scaffolding (AGENTS.md and gd-tools skill)"
+        )
 
     install_native_test_addon(project_root)
     actions.append("Deployed native test addon")
@@ -477,3 +514,4 @@ def run_init(non_interactive: bool = False) -> None:
     actions.append("Created .gd-tools/ directory")
 
     print_summary(project_root, actions)
+    return {"agents_md": agents_md, "skill_path": skill_path}
