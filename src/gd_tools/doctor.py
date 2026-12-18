@@ -21,7 +21,14 @@ from pydantic import ValidationError
 from rich.table import Table
 
 from . import __version__
-from .config import GdToolsConfig, find_project_root, load_config
+from .addons_manager import update_addons
+from .config import (
+    GdToolsConfig,
+    find_project_root,
+    gdformatrc_content,
+    gdlintrc_content,
+    load_config,
+)
 from .errors import ConfigError
 from .godot import (
     GodotNotFoundError,
@@ -32,6 +39,8 @@ from .init import (
     COVERAGE_ADDON_FILES,
     EDITOR_PLUGIN_FILES,
     NATIVE_TEST_ADDON_FILES,
+    create_config_file,
+    create_data_dir,
 )
 
 
@@ -602,6 +611,178 @@ def run_doctor() -> DoctorResult:
 
     all_passed = all(c.passed or c.severity != "critical" for c in checks)
     return DoctorResult(checks=checks, all_passed=all_passed)
+
+
+# --- Auto-remediation (``doctor --fix``) ---
+
+#: Managed addon directory names mapped to their doctor check names.
+_ADDON_CHECK_NAMES = {
+    "gd-tools-coverage": "Coverage Addon",
+    "gd-tools-test": "Native Test Addon",
+    "gd-tools-editor": "Editor Plugin",
+}
+
+
+@dataclass
+class FixAction:
+    """One remediation ``doctor --fix`` applied.
+
+    Attributes:
+        name: Doctor check name, or scaffolding label (``gd-tools.toml``,
+            ``gdlintrc``, ``gdformatrc``, ``.gd-tools/``) for items that
+            have no dedicated doctor check.
+        action: Human-readable description of what was done.
+    """
+
+    name: str
+    action: str
+
+
+@dataclass
+class DoctorFixResult:
+    """Aggregate outcome of :func:`fix_doctor_issues`.
+
+    Attributes:
+        fixed: Remediations actually applied by this call.  Empty when
+            everything was already in place (idempotent re-runs).
+        errors: Human-readable messages for fixes that were attempted
+            but failed.  Other fixes still run after a failure.
+        project_root: Resolved project root, or ``None`` when no Godot
+            project was found (in which case nothing was written).
+        config_error: The :class:`ConfigError` raised while resolving
+            the project root, or ``None``.
+    """
+
+    fixed: list[FixAction]
+    errors: list[str]
+    project_root: Path | None = None
+    config_error: ConfigError | None = None
+
+    @property
+    def fixed_names(self) -> list[str]:
+        """Return the names of the checks/items fixed by this call."""
+        return [action.name for action in self.fixed]
+
+    @property
+    def outside_project(self) -> bool:
+        """Return True when no Godot project root could be resolved."""
+        return self.project_root is None
+
+
+def _load_fix_config(project_root: Path) -> GdToolsConfig:
+    """Load the project config for scaffolding generation.
+
+    Args:
+        project_root: Path to the Godot project root.
+
+    Returns:
+        The loaded config, or defaults when the existing
+        ``gd-tools.toml`` is invalid (an invalid file is never
+        overwritten by ``--fix``; only missing scaffolding is made).
+    """
+    try:
+        return load_config(project_root)
+    except ConfigError:
+        return GdToolsConfig()
+
+
+def fix_doctor_issues(
+    project_root: Path | None = None,
+    config: GdToolsConfig | None = None,
+) -> DoctorFixResult:
+    """Apply safe, idempotent remediations for fixable doctor issues.
+
+    Only scaffolding this tool owns is touched: the managed addons
+    (via the ``init`` installers, preserving their ``.backups/``
+    behavior), ``gd-tools.toml``, ``gdlintrc``, ``gdformatrc``, and
+    the ``.gd-tools/`` data directory.  The Godot binary and user
+    ``.gd`` scripts are never modified, and existing files are never
+    overwritten — a fix is reported only when this call actually
+    created or updated something, so a second run reports no newly
+    fixed items.  Outside a Godot project (no ``project.godot``) no
+    files are created and the result carries the resolution error.
+
+    Args:
+        project_root: Directory to search upward from for
+            ``project.godot``; defaults to the current directory.
+        config: Configuration used to generate scaffolding files;
+            loaded from the project when omitted.
+
+    Returns:
+        A :class:`DoctorFixResult` listing applied fixes and errors.
+    """
+    try:
+        root = find_project_root(project_root)
+    except ConfigError as exc:
+        return DoctorFixResult(
+            fixed=[],
+            errors=[str(exc)],
+            project_root=None,
+            config_error=exc,
+        )
+
+    resolved_config = config if config is not None else _load_fix_config(root)
+    fixed: list[FixAction] = []
+    errors: list[str] = []
+
+    # Managed addons: reinstall only missing/outdated/unparseable
+    # ones; current and newer-than-CLI addons are left untouched.
+    try:
+        update_result = update_addons(root)
+        for addon_name in update_result.updated:
+            check_name = _ADDON_CHECK_NAMES.get(addon_name, addon_name)
+            fixed.append(
+                FixAction(
+                    name=check_name,
+                    action=f"Installed {addon_name} addon " f"(v{__version__})",
+                )
+            )
+    except (OSError, ConfigError) as exc:
+        errors.append(f"Addons: {exc}")
+
+    # gd-tools.toml: create only when missing; never overwrite.
+    toml_path = root / "gd-tools.toml"
+    if not toml_path.exists():
+        try:
+            create_config_file(root, resolved_config)
+            if toml_path.exists():
+                fixed.append(
+                    FixAction(
+                        name="gd-tools.toml",
+                        action="Created gd-tools.toml",
+                    )
+                )
+        except (OSError, ConfigError) as exc:
+            errors.append(f"gd-tools.toml: {exc}")
+
+    # gdlintrc / gdformatrc: create only when missing.
+    for filename, content in (
+        ("gdlintrc", gdlintrc_content(resolved_config)),
+        ("gdformatrc", gdformatrc_content(resolved_config)),
+    ):
+        rc_path = root / filename
+        if rc_path.exists():
+            continue
+        try:
+            rc_path.write_text(content, encoding="utf-8")
+            fixed.append(FixAction(name=filename, action=f"Created {filename}"))
+        except OSError as exc:
+            errors.append(f"{filename}: {exc}")
+
+    # .gd-tools/ data directory (also maintains its .gitignore entry).
+    if not (root / ".gd-tools").is_dir():
+        try:
+            create_data_dir(root)
+            fixed.append(
+                FixAction(
+                    name=".gd-tools/",
+                    action="Created .gd-tools/ directory",
+                )
+            )
+        except OSError as exc:
+            errors.append(f".gd-tools/: {exc}")
+
+    return DoctorFixResult(fixed=fixed, errors=errors, project_root=root)
 
 
 def format_doctor_table(result: DoctorResult) -> Table:
