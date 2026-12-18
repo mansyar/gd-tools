@@ -55,3 +55,24 @@ inspection. No tests were re-run by the reviewer; primary integrated run
 
 Review-fix round 1 addresses R1–R9 (code + tests; R9 docs). Re-review of the
 fix diff follows; overrides, if any, are recorded here after round 1.
+
+## Round 2 — Re-review: PASS
+
+Re-reviewer (`antigravity:gemini-helium`, read-only) verified the fix diff
+`0307652a..974485bc` against every round-1 finding:
+
+| ID | Disposition | Evidence |
+|---|---|---|
+| R1 | fixed | `_parse_location()` strips up to two trailing numeric segments via `rpartition`, preserving `res://`/drive-letter colons; `"line N"` → `("", N, None)`. Tests cover `res://…:42`, `:42:7`, `C:\…:42`, `"line 42"` in SARIF + GitHub Actions (`test_check_command.py:537-614`). |
+| R2 | fixed | `capture_error(error_entry("AddonVersionError", refusal))` at `check.py:560`; `--json` gate test asserts code/message/exit. |
+| R3 | fixed | All aggregation sites use `exit_code = max(...)`; tests cover 1-then-2 → exit 2. |
+| R4 | fixed | Redundant skipped-lines loop removed; exactly-once assertion. |
+| R5 | fixed | `doctor --fix` exits `config_error.exit_code` (2) outside a project; payload + doctor tests updated. |
+| R6 | fixed | Newer-than-CLI stamp classified before missing-file checks; 999.0.0-with-missing-file test. |
+| R7 | fixed | Empty lint annotations no longer appended; clean-run stdout assertion. |
+| R8 | fixed | Dot-prefixed `.gdlintrc`/`.gdformatrc` recognized; no duplicates. |
+| R9 | fixed | USER_GUIDE §3.14 documents `exit_code` + `error_stages`. |
+
+New findings: none. AC-4 and AC-5 now assessed **pass**. Verdict: **PASS**
+(2 rounds; 9/9 findings fixed; no overrides). `init.py` untouched from both
+`0307652a` and base `d5dd0f3d`.
