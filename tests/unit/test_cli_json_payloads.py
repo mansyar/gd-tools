@@ -477,11 +477,11 @@ def test_coverage_report_json_payload_multi_format():
     data = _parse(result)["data"]
     assert data["format"] == "html"
     assert data["formats"] == ["html", "lcov", "cobertura"]
-    assert data["output_path"] == "reports/coverage-html"
+    assert data["output_path"] == str(Path("reports/coverage-html"))
     assert data["output_paths"] == [
-        "reports/coverage-html",
-        "reports/coverage-lcov",
-        "reports/coverage-cobertura",
+        str(Path("reports/coverage-html")),
+        str(Path("reports/coverage-lcov")),
+        str(Path("reports/coverage-cobertura")),
     ]
 
 

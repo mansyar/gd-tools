@@ -167,9 +167,7 @@ def test_report_format_and_format_alias_conflict_exit_2():
 
 def test_format_alias_alone_still_works():
     """The hidden --format alias alone produces a single report."""
-    result, mock_report = _invoke(
-        ["coverage", "report", "--format", "lcov"]
-    )
+    result, mock_report = _invoke(["coverage", "report", "--format", "lcov"])
     assert result.exit_code == 0, result.output
     assert _called_formats(mock_report) == ["lcov"]
 
@@ -285,9 +283,11 @@ def test_html_open_does_not_open_when_html_absent():
 
 def test_parse_report_formats_helper_dedupes_and_strips():
     """The parser helper strips, lowercases, and dedupes in order."""
-    assert _parse_report_formats(
-        (" HTML ,lcov", "html", "JSON")
-    ) == ["html", "lcov", "json"]
+    assert _parse_report_formats((" HTML ,lcov", "html", "JSON")) == [
+        "html",
+        "lcov",
+        "json",
+    ]
 
 
 @pytest.mark.parametrize("values", [("bogus",), ("html,,lcov",), ("",)])
