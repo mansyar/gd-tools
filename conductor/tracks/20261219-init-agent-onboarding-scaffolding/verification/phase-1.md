@@ -96,3 +96,12 @@ chain was run — same environment variable, same commands, same order.
 - `agent_scaffolding.py` line coverage in the full unit run: 97%.
 - No files outside the phase `Touches` were modified, apart from this
   evidence file.
+
+## Primary verification
+
+- Command: `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_agent_scaffolding.py -q`
+  (run by the primary agent on squashed checkpoint `512f6aa7`; full
+  `tests/unit` suite run by the phase subagent on the pre-squash tree,
+  2253 passed / 3 skipped, exit 0)
+- Exit code: 0 (ruff no issues; black 221 files unchanged; 34 passed)
+- Result: pass. Touches boundary clean (phase_guard `ok: true`, no state/secret violations).

@@ -14,14 +14,17 @@
 - **Covers:** FR-1, FR-2, NFR-1, NFR-2, AC-1, AC-2, AC-3
 - **Touches:** `src/gd_tools/assets/__init__.py`, `src/gd_tools/assets/agent_skill/SKILL.md`, `src/gd_tools/agent_scaffolding.py`, `pyproject.toml`, `tests/unit/test_agent_scaffolding.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit -q`
-- **Status:** pending
+- **Status:** verified
+**Result:** verified
+**Checkpoint:** 512f6aa7
+**Evidence:** conductor/tracks/20261219-init-agent-onboarding-scaffolding/verification/phase-1.md
 
-- [ ] **P1.T1: Add bundled `gd-tools` skill asset and package data** — covers: FR-1, AC-1
-  - [ ] **P1.T1.1: Create `src/gd_tools/assets/agent_skill/SKILL.md` documenting CLI commands, `--json` envelope, `--compact`, and exit codes**
-  - [ ] **P1.T1.2: Declare `gd_tools.assets` package data in `pyproject.toml`**
-- [ ] **P1.T2: Implement `src/gd_tools/agent_scaffolding.py`** — covers: FR-2, NFR-1, NFR-2, AC-2, AC-3
-  - [ ] **P1.T2.1: Write failing unit tests for `AGENTS.md` create/append/update/idempotency/malformed markers and skill deployment/traversal guard**
-  - [ ] **P1.T2.2: Implement `upsert_agents_md()`, `install_agent_skill()`, and `scaffold_agent_onboarding()` with UTF-8 writes and backup-safe updates**
+- [x] **P1.T1: Add bundled `gd-tools` skill asset and package data** — covers: FR-1, AC-1
+  - [x] **P1.T1.1: Create `src/gd_tools/assets/agent_skill/SKILL.md` documenting CLI commands, `--json` envelope, `--compact`, and exit codes**
+  - [x] **P1.T1.2: Declare `gd_tools.assets` package data in `pyproject.toml`**
+- [x] **P1.T2: Implement `src/gd_tools/agent_scaffolding.py`** — covers: FR-2, NFR-1, NFR-2, AC-2, AC-3
+  - [x] **P1.T2.1: Write failing unit tests for `AGENTS.md` create/append/update/idempotency/malformed markers and skill deployment/traversal guard**
+  - [x] **P1.T2.2: Implement `upsert_agents_md()`, `install_agent_skill()`, and `scaffold_agent_onboarding()` with UTF-8 writes and backup-safe updates**
 
 ## Phase 2: `gd-tools init` Wiring, Integration Tests, and Docs
 
