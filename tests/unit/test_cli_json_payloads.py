@@ -485,6 +485,51 @@ def test_coverage_report_json_payload_multi_format():
     ]
 
 
+def test_coverage_report_json_payload_multi_format_with_github_actions(
+    tmp_path, monkeypatch
+):
+    """--json stdout stays a single JSON object with github-actions."""
+
+    def _fake(config, report_format=None, output_dir=None, **_kwargs):
+        path = tmp_path / f"coverage-{report_format}"
+        if report_format == "github-actions":
+            path.write_text(
+                "::warning file=script.gd,line=4::uncovered\n",
+                encoding="utf-8",
+            )
+        return SimpleNamespace(output_path=path)
+
+    with (
+        patch(
+            "gd_tools.commands.coverage.load_config",
+            return_value=GdToolsConfig(),
+        ),
+        patch(
+            "gd_tools.commands.coverage.generate_coverage_report",
+            side_effect=_fake,
+        ) as mock_report,
+    ):
+        result = CliRunner().invoke(
+            cli,
+            [
+                "--json",
+                "coverage",
+                "report",
+                "--report-format",
+                "github-actions,html",
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    assert mock_report.call_count == 2
+    data = _parse(result)["data"]
+    assert data["format"] == "github-actions"
+    assert data["formats"] == ["github-actions", "html"]
+    assert data["output_paths"] == [
+        str(tmp_path / "coverage-github-actions"),
+        str(tmp_path / "coverage-html"),
+    ]
+
+
 def test_coverage_report_json_payload_config_default():
     with (
         patch(

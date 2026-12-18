@@ -702,7 +702,7 @@ def test_file_page_renders_full_source_with_context_lines(
     file_page = (tmp_path / "file_0.html").read_text(encoding="utf-8")
 
     assert "comment" in file_page
-    assert "another" not in file_page or "# note" in file_page
+    assert "# note" in file_page
     assert "var a = 1" in file_page
     assert "return a" in file_page
     assert ".context" in file_page
@@ -728,7 +728,7 @@ def test_file_page_has_line_anchors_and_uncovered_jump_links(
     assert 'id="L2"' in file_page
     assert 'href="#L2"' in file_page
     assert 'id="L1"' in file_page
-    assert 'href="#line-2"' in file_page or 'href="#L2"' in file_page
+    assert 'href="#L2"' in file_page
     # Uncovered line 4 and partial-branch line 6 are jump-linked.
     assert 'href="#line-4"' in file_page
     assert "#L4" in file_page
@@ -748,8 +748,7 @@ def test_file_page_has_self_contained_view_toggles(tmp_path, monkeypatch):
 
     assert "Full source" in file_page
     assert "Tracked only" in file_page
-    assert "Uncovered" in file_page
-    assert "partial" in file_page
+    assert "Uncovered / partial" in file_page
     assert "<script" in file_page
     assert "<button" in file_page
     assert "http://" not in file_page
@@ -758,6 +757,29 @@ def test_file_page_has_self_contained_view_toggles(tmp_path, monkeypatch):
     assert 'href="http' not in file_page
     assert 'src="//' not in file_page
     assert 'href="//' not in file_page
+
+
+def test_html_summary_totals_unchanged_with_or_without_source(
+    tmp_path, monkeypatch
+):
+    """AC-1: full-source rendering never changes coverage totals."""
+    import re
+
+    from gd_tools.coverage.html_reporter import generate_html_report
+
+    monkeypatch.chdir(tmp_path)
+    plan, data = _full_source_plan_and_data()
+    percentages = []
+    for subdir, write_source in (("with_src", True), ("without_src", False)):
+        out_dir = tmp_path / subdir
+        out_dir.mkdir()
+        if write_source:
+            _write_full_source(tmp_path)
+        generate_html_report(plan, data, out_dir)
+        page = (out_dir / "file_0.html").read_text(encoding="utf-8")
+        percentages.append(re.findall(r"\d+(?:\.\d+)?%", page))
+    assert percentages[0]
+    assert percentages[0] == percentages[1]
 
 
 def test_file_page_escapes_source_html(tmp_path, monkeypatch):

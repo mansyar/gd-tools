@@ -282,9 +282,9 @@ the HTML report when `html` is among the requested formats. The hidden
 cannot be combined with `--report-format`.
 
 The HTML report is self-contained (all CSS/JS inlined): per-file pages
-show the full source with context lines around uncovered lines,
-`#L<n>` line anchors, and Full source / Tracked only / Uncovered / partial
-view toggles. See the
+show the full source with neutral context lines for non-tracked code,
+`#L<n>` line anchors, and **Full source**, **Tracked only**, and
+**Uncovered / partial** view toggles. See the
 [User Guide](./docs/USER_GUIDE.md#371-coverage-report) for all formats
 and flags.
 

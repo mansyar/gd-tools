@@ -1487,9 +1487,10 @@ summary plus one page per measured file:
   path substring, plus project totals. Files with no branch points are
   labeled; targets omitted from analysis are listed with their reason and fix.
 - **Per-file pages** — the full source of each measured file, with
-  lines colored by coverage state and context lines shown around
-  uncovered lines. Line-level anchors (`#L<n>`) link from the dashboard
-  and the uncovered-lines panel to the exact source line.
+  lines colored by coverage state and non-tracked lines rendered as
+  neutral context lines across the whole file. Every source line carries
+  a `#L<n>` anchor, and the uncovered-lines panel links directly to each
+  uncovered and partially covered line.
 - **Source view toggles** — inline **Full source** / **Tracked only** /
   **Uncovered / partial** toggles switch between the complete file, only
   the lines tracked for coverage, and only the uncovered and partially
