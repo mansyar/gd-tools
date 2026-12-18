@@ -30,12 +30,12 @@
 - **Covers:** FR-3, AC-3
 - **Touches:** `pyproject.toml`, `src/gd_tools/addons/gd-tools-editor/plugin.cfg`, `tests/unit/test_doctor.py`, `tests/unit/test_init.py`, `tests/unit/test_editor_plugin_capture_polish.py`, `tests/unit/test_coverage_addon_gate.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit tests/integration -q`
-- **Status:** pending
+- **Status:** complete
 
-- [ ] **P2.T1: Bump package and editor plugin version to `1.0.0`** — covers: FR-3
-  - [ ] **P2.T1.1: Update `pyproject.toml` (`version`, `[tool.commitizen] version`, `Development Status :: 5 - Production/Stable`) and `src/gd_tools/addons/gd-tools-editor/plugin.cfg`**
-- [ ] **P2.T2: Update version-pinned test assertions** — covers: FR-3, AC-3
-  - [ ] **P2.T2.1: Update `tests/unit/test_doctor.py`, `tests/unit/test_init.py`, `tests/unit/test_editor_plugin_capture_polish.py`, and `tests/unit/test_coverage_addon_gate.py` (ensuring `NEWER_VERSION` stays > `1.0.0` where compared against `__version__`)**
+- [x] **P2.T1: Bump package and editor plugin version to `1.0.0`** — covers: FR-3
+  - [x] **P2.T1.1: Update `pyproject.toml` (`version`, `[tool.commitizen] version`, `Development Status :: 5 - Production/Stable`) and `src/gd_tools/addons/gd-tools-editor/plugin.cfg`**
+- [x] **P2.T2: Update version-pinned test assertions** — covers: FR-3, AC-3
+  - [x] **P2.T2.1: Update `tests/unit/test_doctor.py`, `tests/unit/test_init.py`, `tests/unit/test_editor_plugin_capture_polish.py`, and `tests/unit/test_coverage_addon_gate.py` (ensuring `NEWER_VERSION` stays > `1.0.0` where compared against `__version__`)**
 
 ## Phase 3: Changelog, Docs Truth Pass, and Packaging Verification
 
