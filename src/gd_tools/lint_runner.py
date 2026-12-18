@@ -3,8 +3,8 @@
 Wraps ``gdlint`` (via the gdtoolkit Python API) with config-driven
 excludes and clean, formatted output. Discovers ``.gd`` files,
 invokes gdlint programmatically, collects issues into structured
-dataclasses, and renders results as either a flat line-based text
-format or JSON.
+dataclasses, and renders results as a flat line-based text format,
+JSON, GitHub Actions annotations, or SARIF.
 """
 
 import hashlib
@@ -34,6 +34,7 @@ from gd_tools.gh_annotations import (
     escape_gh_message_data,
     escape_gh_property,
 )
+from gd_tools.sarif import SarifResult, format_sarif_report
 
 _GDLINT_RC_NAMES = ("gdlintrc", ".gdlintrc")
 
@@ -687,6 +688,42 @@ def format_lint_json(result: LintResult) -> str:
         ],
     }
     return json.dumps(data, indent=2)
+
+
+def format_lint_sarif(result: LintResult) -> str:
+    """Format lint results as a SARIF 2.1.0 JSON string.
+
+    Delegates to :func:`gd_tools.sarif.format_sarif_report` so the
+    document shape (``$schema``, ``version``, ``runs[0].tool.driver``,
+    ``runs[0].results``) matches every other gd-tools SARIF producer.
+    Each lint issue becomes one result: ``rule`` -> ``ruleId``,
+    ``severity`` -> SARIF ``level``, and ``file``/``line``/``column``
+    -> the result location (with ``res://`` stripped and POSIX
+    separators). Issues are sorted by file, line, then column, like
+    the GitHub Actions format. A clean result yields ``results: []``.
+
+    Args:
+        result: Lint results to format.
+
+    Returns:
+        Valid SARIF 2.1.0 JSON string.
+    """
+    issues = sorted(
+        result.errors + result.warnings,
+        key=lambda i: (i.file, i.line, i.column),
+    )
+    sarif_results = [
+        SarifResult(
+            rule_id=issue.rule,
+            message=issue.message,
+            level=issue.severity,
+            uri=issue.file,
+            line=issue.line,
+            column=issue.column,
+        )
+        for issue in issues
+    ]
+    return json.dumps(format_sarif_report(sarif_results), indent=2)
 
 
 def format_lint_github_actions(result: LintResult) -> str:

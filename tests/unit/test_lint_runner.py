@@ -20,6 +20,7 @@ from gd_tools.lint_runner import (
     _config_hash,
     format_lint_github_actions,
     format_lint_json,
+    format_lint_sarif,
     format_lint_text,
     load_gdlint_config,
     run_lint,
@@ -598,6 +599,119 @@ def test_format_lint_github_actions_no_issues():
     """Test no issues produces empty output (no annotations, no noise)."""
     result = LintResult(files_checked=3, errors=[], warnings=[])
     assert format_lint_github_actions(result) == ""
+
+
+# --- format_lint_sarif ---
+
+
+def test_format_lint_sarif_structure():
+    """SARIF doc carries schema, version, driver, rules, and results."""
+    result = LintResult(
+        files_checked=2,
+        errors=[
+            LintIssue(
+                file="res://src/b.gd",
+                line=2,
+                column=1,
+                rule="max-line-length",
+                message="Line too long",
+                severity="error",
+            )
+        ],
+        warnings=[
+            LintIssue(
+                file="res://src\\a.gd",
+                line=5,
+                column=3,
+                rule="function-name",
+                message="Bad name",
+                severity="warning",
+            )
+        ],
+    )
+    data = json.loads(format_lint_sarif(result))
+    assert data["$schema"].endswith("sarif-2.1.0.json")
+    assert data["version"] == "2.1.0"
+    driver = data["runs"][0]["tool"]["driver"]
+    assert driver["name"] == "gd-tools"
+    assert driver["version"]
+    rules = {rule["id"]: rule for rule in driver["rules"]}
+    assert set(rules) == {"max-line-length", "function-name"}
+    assert rules["max-line-length"]["defaultConfiguration"] == {
+        "level": "error"
+    }
+    assert rules["function-name"]["defaultConfiguration"] == {
+        "level": "warning"
+    }
+    results = data["runs"][0]["results"]
+    assert len(results) == 2
+    by_rule = {item["ruleId"]: item for item in results}
+    error = by_rule["max-line-length"]
+    assert error["level"] == "error"
+    assert error["message"] == {"text": "Line too long"}
+    loc = error["locations"][0]["physicalLocation"]
+    assert loc["artifactLocation"] == {"uri": "src/b.gd"}
+    assert loc["region"] == {"startLine": 2, "startColumn": 1}
+    warning = by_rule["function-name"]
+    assert warning["level"] == "warning"
+    warn_loc = warning["locations"][0]["physicalLocation"]
+    assert warn_loc["artifactLocation"] == {"uri": "src/a.gd"}
+    assert warn_loc["region"] == {"startLine": 5, "startColumn": 3}
+
+
+def test_format_lint_sarif_sorted():
+    """Results are sorted by file, then line, then column."""
+    result = LintResult(
+        files_checked=2,
+        errors=[
+            LintIssue(
+                file="b.gd",
+                line=5,
+                column=1,
+                rule="rule-b",
+                message="msg b",
+                severity="error",
+            ),
+            LintIssue(
+                file="a.gd",
+                line=9,
+                column=1,
+                rule="rule-a9",
+                message="msg a9",
+                severity="error",
+            ),
+        ],
+        warnings=[
+            LintIssue(
+                file="a.gd",
+                line=2,
+                column=4,
+                rule="rule-a2",
+                message="msg a2",
+                severity="warning",
+            )
+        ],
+    )
+    data = json.loads(format_lint_sarif(result))
+    results = data["runs"][0]["results"]
+    assert [item["ruleId"] for item in results] == [
+        "rule-a2",
+        "rule-a9",
+        "rule-b",
+    ]
+
+
+def test_format_lint_sarif_no_issues():
+    """Clean results produce a valid SARIF doc with empty results."""
+    result = LintResult(files_checked=3, errors=[], warnings=[])
+    data = json.loads(format_lint_sarif(result))
+    assert data["version"] == "2.1.0"
+    assert data["runs"][0]["results"] == []
+    assert data["runs"][0]["tool"]["driver"]["rules"] == []
+
+    empty = LintResult(files_checked=0, errors=[], warnings=[])
+    data = json.loads(format_lint_sarif(empty))
+    assert data["runs"][0]["results"] == []
 
 
 # --- gdlintrc config loading (R6) ---

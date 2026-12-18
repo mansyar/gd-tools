@@ -24,6 +24,7 @@ from gd_tools.doctor import (
     check_gd_tools_toml,
     check_autoload,
     check_legacy_gut,
+    fix_doctor_issues,
     run_doctor,
     format_doctor_table,
 )
@@ -1008,3 +1009,233 @@ def test_check_editor_plugin_managed_files_match_init(tmp_path: Path):
     missing = check_editor_plugin(tmp_path)
     assert missing.passed is False
     assert EDITOR_PLUGIN_FILES[-1] in missing.message
+
+
+# --- doctor --fix remediation ---
+
+
+def _make_fix_project(tmp_path: Path) -> Path:
+    """Create a minimal Godot project with one user script."""
+    (tmp_path / "project.godot").write_text(
+        '[application]\n\nconfig/name="TestGame"\n',
+        encoding="utf-8",
+    )
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "player.gd").write_text(
+        "extends Node\n# user-authored code, never touched\n",
+        encoding="utf-8",
+    )
+    return scripts / "player.gd"
+
+
+@pytest.mark.unit
+def test_fix_creates_missing_addons_and_scaffolding(tmp_path: Path):
+    """--fix installs managed addons and creates owned scaffolding."""
+    from gd_tools import __version__
+
+    user_script = _make_fix_project(tmp_path)
+
+    result = fix_doctor_issues(tmp_path)
+
+    assert result.outside_project is False
+    assert result.config_error is None
+    assert result.errors == []
+    for check_name in (
+        "Coverage Addon",
+        "Native Test Addon",
+        "Editor Plugin",
+        "gd-tools.toml",
+        "gdlintrc",
+        "gdformatrc",
+        ".gd-tools/",
+    ):
+        assert check_name in result.fixed_names
+    assert (tmp_path / "gd-tools.toml").exists()
+    assert (tmp_path / "gdlintrc").exists()
+    assert (tmp_path / "gdformatrc").exists()
+    assert (tmp_path / ".gd-tools").is_dir()
+    stamp = (
+        (tmp_path / "addons" / "gd-tools-coverage" / "_version.txt")
+        .read_text(encoding="utf-8")
+        .strip()
+    )
+    assert stamp == __version__
+    # User-authored scripts and project.godot are never modified.
+    assert "user-authored code" in user_script.read_text(encoding="utf-8")
+    assert 'config/name="TestGame"' in (tmp_path / "project.godot").read_text(
+        encoding="utf-8"
+    )
+
+
+@pytest.mark.unit
+def test_fix_recognizes_dot_prefixed_rc_files(tmp_path: Path):
+    """Existing .gdlintrc/.gdformatrc satisfy the rc checks (no duplicates)."""
+    _make_fix_project(tmp_path)
+    (tmp_path / ".gdlintrc").write_text("# my lint config\n", encoding="utf-8")
+    (tmp_path / ".gdformatrc").write_text(
+        "# my format config\n", encoding="utf-8"
+    )
+
+    result = fix_doctor_issues(tmp_path)
+
+    assert "gdlintrc" not in result.fixed_names
+    assert "gdformatrc" not in result.fixed_names
+    assert not (tmp_path / "gdlintrc").exists()
+    assert not (tmp_path / "gdformatrc").exists()
+    assert (tmp_path / ".gdlintrc").read_text(encoding="utf-8") == (
+        "# my lint config\n"
+    )
+    assert (tmp_path / ".gdformatrc").read_text(encoding="utf-8") == (
+        "# my format config\n"
+    )
+
+
+@pytest.mark.unit
+def test_fix_is_idempotent_second_run_fixes_nothing(
+    tmp_path: Path,
+):
+    """A second --fix run reports nothing newly fixed."""
+    _make_fix_project(tmp_path)
+
+    first = fix_doctor_issues(tmp_path)
+    second = fix_doctor_issues(tmp_path)
+
+    assert first.fixed_names
+    assert second.fixed == []
+    assert second.fixed_names == []
+    assert second.errors == []
+
+
+@pytest.mark.unit
+def test_fix_updates_stale_addon_and_preserves_backup(
+    tmp_path: Path,
+):
+    """--fix refreshes an outdated addon, keeping the .backups/ copy."""
+    from gd_tools import __version__
+
+    _make_fix_project(tmp_path)
+    fix_doctor_issues(tmp_path)
+    coverage_dir = tmp_path / "addons" / "gd-tools-coverage"
+    (coverage_dir / "coverage.gd").write_text(
+        "# user-modified managed file\n", encoding="utf-8"
+    )
+    (coverage_dir / "_version.txt").write_text("0.0.1\n")
+
+    result = fix_doctor_issues(tmp_path)
+
+    assert result.fixed_names == ["Coverage Addon"]
+    backup = coverage_dir / ".backups" / "coverage.gd.bak"
+    assert backup.read_text(encoding="utf-8") == (
+        "# user-modified managed file\n"
+    )
+    assert (coverage_dir / "_version.txt").read_text(
+        encoding="utf-8"
+    ).strip() == __version__
+
+
+@pytest.mark.unit
+def test_fix_does_not_downgrade_newer_addon(tmp_path: Path):
+    """A deployed addon newer than the CLI is compatible: no downgrade."""
+    _make_fix_project(tmp_path)
+    fix_doctor_issues(tmp_path)
+    coverage_dir = tmp_path / "addons" / "gd-tools-coverage"
+    (coverage_dir / "_version.txt").write_text("999.0.0\n")
+
+    result = fix_doctor_issues(tmp_path)
+
+    assert "Coverage Addon" not in result.fixed_names
+    assert (coverage_dir / "_version.txt").read_text(
+        encoding="utf-8"
+    ).strip() == "999.0.0"
+
+
+@pytest.mark.unit
+def test_fix_leaves_invalid_toml_untouched(tmp_path: Path):
+    """--fix never overwrites an existing (even invalid) gd-tools.toml."""
+    _make_fix_project(tmp_path)
+    toml_path = tmp_path / "gd-tools.toml"
+    toml_path.write_text("this is = not valid toml [\n")
+
+    result = fix_doctor_issues(tmp_path)
+
+    assert toml_path.read_text(encoding="utf-8") == (
+        "this is = not valid toml [\n"
+    )
+    assert "gd-tools.toml" not in result.fixed_names
+
+
+@pytest.mark.unit
+def test_fix_outside_project_creates_no_files(tmp_path: Path):
+    """Outside a Godot project --fix is a clean critical report only."""
+    empty = tmp_path / "empty"
+    empty.mkdir()
+
+    result = fix_doctor_issues(empty)
+
+    assert result.outside_project is True
+    assert result.project_root is None
+    assert result.config_error is not None
+    assert result.config_error.exit_code == 2
+    assert result.fixed == []
+    assert list(empty.iterdir()) == []
+
+
+@pytest.mark.unit
+def test_doctor_command_fix_reports_fixed_and_remaining(
+    tmp_path: Path,
+    monkeypatch,
+):
+    """CLI --fix reports fixed items and the remaining Godot failure."""
+    from click.testing import CliRunner
+
+    from gd_tools.cli import cli
+
+    _make_fix_project(tmp_path)
+    toolkit_ok = CheckResult(
+        name="GD Toolkit",
+        passed=True,
+        message="gdtoolkit available",
+        fix_hint="",
+        severity="critical",
+    )
+    monkeypatch.chdir(tmp_path)
+    with (
+        patch(
+            "gd_tools.doctor.find_godot",
+            side_effect=GodotNotFoundError("not found here"),
+        ),
+        patch("gd_tools.doctor.check_gdtoolkit", return_value=toolkit_ok),
+    ):
+        runner = CliRunner()
+        result = runner.invoke(cli, ["doctor", "--fix"])
+
+        assert result.exit_code == 1
+        assert (tmp_path / "gd-tools.toml").exists()
+        assert (tmp_path / "addons" / "gd-tools-coverage").is_dir()
+        assert "Fixed Coverage Addon" in result.output
+        assert "Remaining failure: Godot Binary" in result.output
+
+        second = runner.invoke(cli, ["doctor", "--fix"])
+        assert second.exit_code == 1
+        assert "Fixed Coverage Addon" not in second.output
+
+
+@pytest.mark.unit
+def test_doctor_command_without_fix_creates_nothing(
+    tmp_path: Path,
+    monkeypatch,
+):
+    """Plain doctor (no --fix) never writes files."""
+    from click.testing import CliRunner
+
+    from gd_tools.cli import cli
+
+    _make_fix_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+    runner.invoke(cli, ["doctor"])
+
+    assert not (tmp_path / "addons").exists()
+    assert not (tmp_path / "gd-tools.toml").exists()
+    assert not (tmp_path / ".gd-tools").exists()

@@ -405,4 +405,6 @@ _Archived tracks live in `./archive/`._
 
 - [x] **Track: Add universal --json CLI envelope, strict stdout/stderr hygiene, and compact agent failure & uncovered-coverage output** — [20261215-universal-json-envelope-agent-output](./archive/20261215-universal-json-envelope-agent-output/index.md) — feature — high
 
+- [x] **Track: Add unified check command, doctor --fix, addons update, and JSON/SARIF parity** — [20261219-unified-check-doctor-fix-addons-sarif](./archive/20261219-unified-check-doctor-fix-addons-sarif/index.md) — feature — high
+
 - [x] **Track: Upgrade HTML coverage report with full source context and multi-format output** — [20261219-html-coverage-full-source-multi-format](./archive/20261219-html-coverage-full-source-multi-format/index.md) — feature — medium
