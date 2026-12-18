@@ -2,7 +2,7 @@
   "id": "20261219-init-agent-onboarding-scaffolding",
   "title": "Add agent onboarding scaffolding (AGENTS.md snippet and bundled gd-tools skill) in gd-tools init",
   "type": "feature",
-  "status": "new",
+  "status": "in_progress",
   "priority": "medium",
   "depends_on": [
     "20261215-universal-json-envelope-agent-output"
