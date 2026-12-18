@@ -2,7 +2,7 @@
   "id": "20261219-unified-check-doctor-fix-addons-sarif",
   "title": "Add unified check command, doctor --fix, addons update, and JSON/SARIF parity",
   "type": "feature",
-  "status": "in_progress",
+  "status": "complete",
   "priority": "high",
   "depends_on": [
     "20261214-cli-discovery-config-bugs"
@@ -24,10 +24,10 @@
   "review_verdict": "PASS",
   "review_rounds": 2,
   "doc_sync": "done",
-  "pr_url": null,
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/72",
   "reverted_at": null,
   "revert_commit": null,
   "revert_pr_url": null,
-  "archived_at": null,
-  "archive_path": null
+  "archived_at": "2026-12-19T00:00:00Z",
+  "archive_path": "conductor/archive/20261219-unified-check-doctor-fix-addons-sarif"
 }
