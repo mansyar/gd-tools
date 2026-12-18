@@ -1,5 +1,6 @@
 """Unit tests for agent onboarding scaffolding helpers."""
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -288,7 +289,13 @@ def test_install_agent_skill_backs_up_customized_file(tmp_path: Path):
         "a/..",
         "../outside",
         "a/../../outside",
-        "..\\outside",
+        pytest.param(
+            "..\\outside",
+            marks=pytest.mark.skipif(
+                sys.platform != "win32",
+                reason="backslash separator only escapes on Windows",
+            ),
+        ),
     ],
 )
 def test_resolve_skill_dir_rejects_escaping_paths(tmp_path: Path, bad_dir: str):
