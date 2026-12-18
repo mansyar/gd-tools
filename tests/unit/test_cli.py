@@ -572,7 +572,7 @@ def test_lint_rejects_unknown_report_format():
         patch("gd_tools.commands.lint.load_config", return_value=mock_config),
         patch("gd_tools.commands.lint.run_lint"),
     ):
-        result = runner.invoke(cli, ["lint", "--report-format", "sarif"])
+        result = runner.invoke(cli, ["lint", "--report-format", "xml"])
     assert result.exit_code == 2
 
 

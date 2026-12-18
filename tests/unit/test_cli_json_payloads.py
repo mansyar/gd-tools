@@ -33,7 +33,7 @@ from gd_tools.errors import (
     TestFailureError,
 )
 from gd_tools.format_runner import FormatResult
-from gd_tools.lint_runner import LintResult
+from gd_tools.lint_runner import LintIssue, LintResult
 from gd_tools.pre_commit import STATUS_ADDED, InstallResult
 from gd_tools.test_results import TestResult
 
@@ -138,6 +138,96 @@ def test_lint_json_payload():
     assert data["error_count"] == 0
     assert data["warning_count"] == 0
     assert data["errors"] == []
+
+
+def test_lint_sarif_report_format_stdout():
+    """lint --report-format sarif writes SARIF to stdout, exit 1."""
+    report = LintResult(
+        files_checked=1,
+        errors=[
+            LintIssue(
+                file="res://src/player.gd",
+                line=42,
+                column=1,
+                rule="function-name",
+                message="Bad name",
+                severity="error",
+            )
+        ],
+        warnings=[],
+    )
+    with (
+        patch(
+            "gd_tools.commands.lint.load_config",
+            return_value=GdToolsConfig(),
+        ),
+        patch("gd_tools.commands.lint.run_lint", return_value=report),
+    ):
+        result = CliRunner().invoke(cli, ["lint", "--report-format", "sarif"])
+    assert result.exit_code == 1
+    data = json.loads(result.stdout)
+    assert data["$schema"].endswith("sarif-2.1.0.json")
+    assert data["version"] == "2.1.0"
+    driver = data["runs"][0]["tool"]["driver"]
+    assert driver["name"] == "gd-tools"
+    assert driver["version"]
+    (item,) = data["runs"][0]["results"]
+    assert item["ruleId"] == "function-name"
+    assert item["level"] == "error"
+    loc = item["locations"][0]["physicalLocation"]
+    assert loc["artifactLocation"] == {"uri": "src/player.gd"}
+    assert loc["region"] == {"startLine": 42, "startColumn": 1}
+
+
+def test_lint_sarif_clean_exit_zero():
+    """Clean lint with --report-format sarif exits 0, results []."""
+    report = LintResult(files_checked=1, errors=[], warnings=[])
+    with (
+        patch(
+            "gd_tools.commands.lint.load_config",
+            return_value=GdToolsConfig(),
+        ),
+        patch("gd_tools.commands.lint.run_lint", return_value=report),
+    ):
+        result = CliRunner().invoke(cli, ["lint", "--report-format", "sarif"])
+    assert result.exit_code == 0
+    data = json.loads(result.stdout)
+    assert data["runs"][0]["results"] == []
+
+
+def test_lint_sarif_under_root_json_payload():
+    """Root --json envelope stays valid with --report-format sarif."""
+    report = LintResult(
+        files_checked=1,
+        errors=[
+            LintIssue(
+                file="res://src/player.gd",
+                line=42,
+                column=1,
+                rule="function-name",
+                message="Bad name",
+                severity="error",
+            )
+        ],
+        warnings=[],
+    )
+    with (
+        patch(
+            "gd_tools.commands.lint.load_config",
+            return_value=GdToolsConfig(),
+        ),
+        patch("gd_tools.commands.lint.run_lint", return_value=report),
+    ):
+        result = CliRunner().invoke(
+            cli, ["--json", "lint", "--report-format", "sarif"]
+        )
+    assert result.exit_code == 1
+    data = _parse(result)["data"]
+    assert data["files_checked"] == 1
+    assert data["error_count"] == 1
+    assert data["warning_count"] == 0
+    assert data["errors"][0]["rule"] == "function-name"
+    assert data["errors"][0]["file"] == "res://src/player.gd"
 
 
 def test_format_json_payload():

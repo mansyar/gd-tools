@@ -7,6 +7,7 @@ from ..json_envelope import capture_error, set_data_payload
 from ..lint_runner import (
     format_lint_github_actions,
     format_lint_json,
+    format_lint_sarif,
     format_lint_text,
     run_lint,
 )
@@ -28,7 +29,7 @@ def _issue_data(issue) -> dict:
 @click.argument("paths", nargs=-1)
 @click.option(
     "--report-format",
-    type=click.Choice(["text", "json", "github-actions"]),
+    type=click.Choice(["text", "json", "github-actions", "sarif"]),
     default="text",
     help="Output format for the lint report.",
 )
@@ -98,6 +99,8 @@ def lint(paths, report_format, fix, lint_config, jobs, no_cache):
         click.echo(format_lint_json(result))
     elif report_format == "github-actions":
         click.echo(format_lint_github_actions(result), nl=False)
+    elif report_format == "sarif":
+        click.echo(format_lint_sarif(result))
     else:
         format_lint_text(result)
 
