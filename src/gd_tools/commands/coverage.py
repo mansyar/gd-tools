@@ -61,16 +61,63 @@ _COVERAGE_REPORT_FORMATS = [
 ]
 
 
+def _parse_report_formats(values, supported=None):
+    """Parse repeatable and/or comma-separated ``--report-format`` values.
+
+    Args:
+        values: Iterable of raw flag values, each possibly a
+            comma-separated list (e.g. ``"html,lcov"``).
+        supported: Allowed format names; defaults to
+            ``_COVERAGE_REPORT_FORMATS``.
+
+    Returns:
+        Deduplicated, lowercased format names in first-seen order.
+
+    Raises:
+        click.UsageError: If any token is empty or not supported.
+    """
+    allowed = (
+        list(supported)
+        if supported is not None
+        else list(_COVERAGE_REPORT_FORMATS)
+    )
+    formats: list[str] = []
+    seen: set[str] = set()
+    for value in values or ():
+        if not isinstance(value, str) or not value.strip():
+            raise click.UsageError(
+                "Invalid value for --report-format: '' is an empty "
+                "format. Provide one or more of: " + ", ".join(allowed) + "."
+            )
+        for token in value.split(","):
+            fmt = token.strip().lower()
+            if not fmt:
+                raise click.UsageError(
+                    f"Invalid value for --report-format: empty format "
+                    f"in {value!r}. Provide one or more of: "
+                    + ", ".join(allowed)
+                    + "."
+                )
+            if fmt not in allowed:
+                raise click.UsageError(
+                    f"Invalid value for --report-format: {fmt!r}. "
+                    f"Choose from: {', '.join(allowed)}."
+                )
+            if fmt not in seen:
+                seen.add(fmt)
+                formats.append(fmt)
+    return formats
+
+
 @coverage.command()
 @click.option(
     "--report-format",
-    type=click.Choice(
-        _COVERAGE_REPORT_FORMATS,
-        case_sensitive=False,
-    ),
-    default=None,
-    help="Output format for the report (default: the configured "
-    "coverage format).",
+    multiple=True,
+    default=(),
+    help="Output format(s) for the report (text, html, lcov, "
+    "cobertura, json, github-actions). May be repeated and/or "
+    "comma-separated, e.g. --report-format html,lcov (default: "
+    "the configured coverage format).",
 )
 @click.option(
     "--format",
@@ -94,12 +141,23 @@ _COVERAGE_REPORT_FORMATS = [
 @click.option("--output-dir", help="Directory to write the report to.")
 def report(report_format, format_alias, output_dir, html_open):
     """Generate a coverage report."""
-    if report_format is not None and format_alias is not None:
+    if report_format and format_alias is not None:
         raise click.UsageError(
             "Cannot use both --report-format and --format. "
             "--format is a deprecated alias; use --report-format."
         )
-    format = report_format if report_format is not None else format_alias
+    if report_format:
+        formats = _parse_report_formats(report_format)
+    elif format_alias is not None:
+        formats = [
+            (
+                format_alias.lower()
+                if isinstance(format_alias, str)
+                else format_alias
+            )
+        ]
+    else:
+        formats = []
     try:
         config = load_config()
     except ConfigError as e:
@@ -107,8 +165,10 @@ def report(report_format, format_alias, output_dir, html_open):
         click.echo(f"Error: {e}", err=True)
         set_data_payload(
             {
-                "format": format,
+                "format": formats[0] if formats else None,
+                "formats": list(formats),
                 "output_path": None,
+                "output_paths": [],
                 "status": "error",
             }
         )
@@ -116,27 +176,48 @@ def report(report_format, format_alias, output_dir, html_open):
         ctx.exit(2)
 
     try:
-        result = generate_coverage_report(
-            config,
-            report_format=format,
-            output_dir=output_dir,
-            annotate_min_percent=(
-                config.coverage.min_percent
-                if config.coverage.min_percent > 0
-                else None
-            ),
-        )
-        effective = format if format is not None else config.coverage.format
+        if not formats:
+            config_format = config.coverage.format
+            formats = [
+                (
+                    config_format.lower()
+                    if isinstance(config_format, str)
+                    else config_format
+                )
+            ]
+        output_paths = []
+        html_output_path = None
+        for fmt in formats:
+            result = generate_coverage_report(
+                config,
+                report_format=fmt,
+                output_dir=output_dir,
+                annotate_min_percent=(
+                    config.coverage.min_percent
+                    if config.coverage.min_percent > 0
+                    else None
+                ),
+            )
+            output_paths.append(result.output_path)
+            if fmt == "github-actions":
+                annotations = Path(result.output_path).read_text(
+                    encoding="utf-8"
+                )
+                click.echo(annotations, nl=False)
+            click.echo(f"Report written to: {result.output_path}")
+            if fmt == "html":
+                html_output_path = result.output_path
         set_data_payload(
-            {"format": effective, "output_path": str(result.output_path)}
+            {
+                "format": formats[0],
+                "formats": list(formats),
+                "output_path": str(output_paths[0]),
+                "output_paths": [str(path) for path in output_paths],
+            }
         )
-        if effective == "github-actions":
-            annotations = Path(result.output_path).read_text(encoding="utf-8")
-            click.echo(annotations, nl=False)
-        click.echo(f"Report written to: {result.output_path}")
-        if html_open and effective == "html" and _is_interactive():
+        if html_open and "html" in formats and _is_interactive():
             try:
-                webbrowser.open(str(result.output_path))
+                webbrowser.open(str(html_output_path))
             except (OSError, webbrowser.Error) as e:
                 click.echo(f"Warning: could not open browser: {e}", err=True)
     except GdToolsError as e:

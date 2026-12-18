@@ -48,6 +48,16 @@
     .covered { background-color: #c8e6c9; }
     .uncovered { background-color: #ffcdd2; }
     .partial { background-color: #fff9c4; }
+    .context { background-color: #ffffff; color: #333; }
+    .view-controls { margin-bottom: 1em; }
+    .view-controls button {
+      font-size: 0.9em; padding: 0.4em 0.8em; margin-right: 0.5em;
+      border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5;
+      cursor: pointer;
+    }
+    .view-controls button.active { background: #1565c0; color: #fff; border-color: #1565c0; }
+    .line-number a { color: inherit; text-decoration: none; }
+    .line-number a:hover { text-decoration: underline; }
     .excluded {
       background-color: #eceff1; color: #90a4ae;
       text-decoration: line-through;
@@ -88,7 +98,7 @@
   <div class="uncovered-panel">
     <h2>Uncovered in this file</h2>
     {% if uncovered_line_ranges %}
-    <p>Uncovered lines: {{ uncovered_line_ranges }}</p>
+    <p>Uncovered lines: {{ uncovered_line_ranges }}{% if uncovered_lines %}{% for n in uncovered_lines %} <a href="#line-{{ n }}">#L{{ n }}</a>{% endfor %}{% endif %}</p>
     {% endif %}
     {% if uncovered_branches %}
     <p>Uncovered branches:</p>
@@ -100,14 +110,44 @@
     {% endif %}
   </div>
   {% endif %}
-  <div class="source-listing">
+  <div class="view-controls" role="group" aria-label="Coverage view">
+    <button type="button" class="view-btn active" data-view="full">Full source</button>
+    <button type="button" class="view-btn" data-view="tracked">Tracked only</button>
+    <button type="button" class="view-btn" data-view="uncovered">Uncovered / partial</button>
+  </div>
+  <div class="source-listing" id="source-listing">
     {% for line in lines %}
     <div class="source-line {{ line.css_class }}" id="line-{{ line.number }}">
-      <span class="line-number">{{ line.number }}</span>
+      <span class="line-number"><a id="L{{ line.number }}" href="#L{{ line.number }}">{{ line.number }}</a></span>
       <span class="line-content">{{ line.source }}{% for arm in line.branches %}<span class="branch-badge badge-{{ 'covered' if arm.covered else 'uncovered' }}" title="{{ arm.label }}{% if arm.hits is not none %} ({{ arm.hits }} hits){% endif %}">{{ arm.label }}</span>{% endfor %}{% if line.excluded %}<span class="exclusion-chip" title="{{ line.annotation }}">no cover</span>{% endif %}</span>
-      <span class="line-hits">{% if line.css_class == 'excluded' %}&ndash;{% else %}{{ line.hits }}x{% endif %}</span>
+      <span class="line-hits">{% if line.hits is none %}&ndash;{% else %}{{ line.hits }}x{% endif %}</span>
     </div>
     {% endfor %}
   </div>
+  <script>
+    (function () {
+      var buttons = document.querySelectorAll(".view-btn");
+      function setView(view) {
+        buttons.forEach(function (btn) {
+          btn.classList.toggle("active", btn.getAttribute("data-view") === view);
+        });
+        document.querySelectorAll(".source-line").forEach(function (row) {
+          var show = true;
+          if (view === "tracked" && row.classList.contains("context")) {
+            show = false;
+          }
+          if (view === "uncovered" && !(row.classList.contains("uncovered") || row.classList.contains("partial"))) {
+            show = false;
+          }
+          row.style.display = show ? "" : "none";
+        });
+      }
+      buttons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          setView(btn.getAttribute("data-view"));
+        });
+      });
+    })();
+  </script>
 </body>
 </html>
