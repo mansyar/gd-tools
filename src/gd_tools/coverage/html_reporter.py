@@ -144,6 +144,7 @@ def generate_html_report(
             file_summary=fs,
             lines=line_views,
             uncovered_line_ranges=_format_line_ranges(fs.uncovered_lines),
+            uncovered_lines=fs.uncovered_lines,
             uncovered_branches=uncovered_branches,
         )
         file_path = output_dir / f"file_{file_plan.file_id}.html"
@@ -201,11 +202,20 @@ def build_line_views(
     Excluded lines (``# gd-tools: no cover``) carry the ``excluded``
     flag and the annotation context; they stay out of coverage totals.
 
+    When ``source_lines`` is non-empty, every source line ``1..N`` gets
+    an entry: tracked/excluded lines keep their exact views above and
+    every other line is a neutral ``context`` entry (``hits=None``,
+    no branches) that is purely visual and never enters coverage
+    totals. Plan/excluded lines beyond ``len(source_lines)`` are
+    preserved. When ``source_lines`` is ``None`` or empty, only
+    plan/excluded lines are returned (legacy fallback).
+
     Args:
         file_plan: The file's instrumentation plan.
         file_data: The file's runtime coverage data.
         source_lines: Optional source lines (1-indexed order) used to
-            populate each entry's ``source`` text.
+            populate each entry's ``source`` text and, when non-empty,
+            to fill in full source context lines.
 
     Returns:
         List of dicts with keys ``number``, ``hits``, ``source``,
@@ -292,5 +302,19 @@ def build_line_views(
             number = view["number"]
             if 1 <= number <= len(source_lines):
                 view["source"] = source_lines[number - 1]
+        # Full source context: every non-tracked line renders neutrally.
+        # ``context`` views are purely visual — totals are computed from
+        # the plan in compute_file_summary/compute_summary, never here.
+        for number, text in enumerate(source_lines, start=1):
+            if number not in views:
+                views[number] = {
+                    "number": number,
+                    "hits": None,
+                    "source": text,
+                    "css_class": "context",
+                    "excluded": False,
+                    "annotation": "",
+                    "branches": [],
+                }
 
     return [views[line] for line in sorted(views)]

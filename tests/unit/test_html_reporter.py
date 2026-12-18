@@ -633,7 +633,7 @@ def test_build_line_views_preserves_tracked_lines_beyond_source():
     from gd_tools.coverage.html_reporter import build_line_views
 
     file_plan = _full_source_file_plan()
-    data = _view_model_data({"0": 2})
+    data = _view_model_data({"0": 2, "2": 1})
 
     views = build_line_views(file_plan, data, _FULL_SOURCE_LINES[:3])
     by_number = {entry["number"]: entry for entry in views}
