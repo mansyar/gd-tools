@@ -1,5 +1,7 @@
 # User Guide
 
+**Version:** 1.0.0 (2026-12-19)
+
 This guide covers installation, configuration, and the full command reference
 for `gd-tools` -- a CLI workflow tool for GDScript development in Godot 4.5+.
 
@@ -3118,7 +3120,7 @@ directly into the Godot editor — no terminal or context switch needed.
 ### 7.1 Deployment and Enabling
 
 Run `gd-tools init` in your project root. The plugin addon (`plugin.cfg`
-at version `0.10.0`, plus `plugin.gd`, `dock.gd`, and
+at version `1.0.0`, plus `plugin.gd`, `dock.gd`, and
 `coverage_overlay.gd`) is deployed to `addons/gd-tools-editor/`
 alongside the test and coverage addons. No `[editor]` keys are added to
 your `gd-tools.toml`.

@@ -1,8 +1,11 @@
 # PRD: gd-tools — GDScript Development Toolkit
 
-**Version:** 0.1.0 (draft)
-**Date:** 2026-07-08
-**Status:** Post-v1.0 — Shell Completion delivered (Track 26)
+**Version:** 1.0.0
+**Date:** 2026-12-19
+**Status:** v1.0.0 — Production/Stable; universal `--json`, unified
+`check` / `doctor --fix` / `addons` / SARIF, dependency-graph
+`--changed`/`--watch`, and the editor plugin shipped (PRs #57–#72; see
+[CHANGELOG.md](../CHANGELOG.md))
 **Target Godot Version:** 4.5+
 
 ---

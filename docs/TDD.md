@@ -1,8 +1,11 @@
 # TDD: gd-tools — Technical Design Document
 
-**Version:** 0.1.0 (draft)
-**Date:** 2026-07-08
-**Status:** Post-v1.0 — Terminal Output Standardization delivered (Track 25b)
+**Version:** 1.0.0
+**Date:** 2026-12-19
+**Status:** v1.0.0 — Production/Stable; coverage plan schema v10,
+universal `--json` envelope, unified `check` command, and shared
+`coverage_core.gd` collectors shipped (PRs #57–#72; see
+[CHANGELOG.md](../CHANGELOG.md))
 **Companion to:** `PRD.md`, `SPIKE_coverage_instrumentation.md`
 
 ---

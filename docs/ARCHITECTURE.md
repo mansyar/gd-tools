@@ -1,5 +1,7 @@
 # Architecture
 
+**Version:** 1.0.0 (2026-12-19)
+
 This document describes the internal architecture of `gd-tools`. It covers two
 subsystems, each documented in its own part:
 
