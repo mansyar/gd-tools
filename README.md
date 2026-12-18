@@ -79,11 +79,14 @@ directory, and scaffolds agent onboarding: a managed block in `AGENTS.md`
 (between `<!-- gd-tools:start -->` and `<!-- gd-tools:end -->` markers) plus
 the bundled gd-tools skill at `.agents/skills/gd-tools/SKILL.md` (override its
 destination with `--skill-dir`; skip all agent scaffolding with
-`--no-agent-setup`). With `--json`, the `data` payload reports `agent_setup`
+`--no-agent-setup`). An invalid `--skill-dir` fails (exit 2) when agent scaffolding runs; ignored with `--no-agent-setup`. With `--json`, the `data` payload reports `agent_setup`
 and the project-relative `agents_md` and `skill_path` (`null` when skipped).
 The command is idempotent -- safe to re-run. If you've modified
 coverage addon files, they are automatically backed up to
-`addons/gd-tools-coverage/.backups/` before being overwritten.
+`addons/gd-tools-coverage/.backups/` before being overwritten. A
+customized `SKILL.md` is likewise backed up to
+`<skill_dir>/.backups/SKILL.md.bak` with a warning naming `SKILL.md`
+and its `.bak` path.
 
 The GUT compatibility bridge was removed in v0.6.0: suites extending `GutTest`
 are no longer runnable -- `gd-tools test` rejects them with exit 2 and

@@ -344,7 +344,7 @@ gd-tools init [--non-interactive] [--no-agent-setup] [--skill-dir SKILL_DIR]
 |---|---|---|---|
 | `--non-interactive` | flag | `false` | Run without interactive prompts. |
 | `--no-agent-setup` | flag | `false` | Skip agent onboarding scaffolding (no `AGENTS.md` block, no skill install). |
-| `--skill-dir` | string | `.agents/skills/gd-tools` | Project-relative directory the bundled gd-tools skill is installed into. Must stay inside the project root. |
+| `--skill-dir` | string | `.agents/skills/gd-tools` | Project-relative directory the bundled gd-tools skill is installed into. Must stay inside the project root; validated when agent scaffolding runs; ignored with `--no-agent-setup`. |
 
 **Examples:**
 
@@ -374,10 +374,12 @@ error (exit 2) rather than being overwritten.
 The same run installs the bundled gd-tools skill (`SKILL.md`) into
 `.agents/skills/gd-tools/` by default, or into `--skill-dir` when given.
 The skill directory must resolve inside the project root; an empty value
-or one that escapes the root (such as `../outside`) fails with exit 2
-before anything is written. If you have customized an installed
+or one that escapes the root (such as `../outside`) fails with exit 2 when agent scaffolding runs; ignored with `--no-agent-setup`. The failure
+happens before anything is written. If you have customized an installed
 `SKILL.md`, re-running `init` backs it up to
-`<skill_dir>/.backups/SKILL.md.bak` before restoring the bundled version.
+`<skill_dir>/.backups/SKILL.md.bak` before restoring the bundled version,
+and warns naming `SKILL.md` and its `.bak` path (stderr in human mode,
+envelope `warnings` with `--json`).
 
 With `--json`, the `data` payload includes `agent_setup` (boolean),
 `agents_md`, and `skill_path`. The two paths are project-relative POSIX

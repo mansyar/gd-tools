@@ -14,6 +14,11 @@ from gd_tools.agent_scaffolding import (
     upsert_agents_md,
 )
 from gd_tools.errors import ConfigError
+from gd_tools.json_envelope import (
+    drain_warnings,
+    reset_json_mode,
+    set_json_mode,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -346,3 +351,245 @@ def test_scaffold_agent_onboarding_rejects_traversal_before_writing(
         scaffold_agent_onboarding(tmp_path, skill_dir="../outside")
 
     assert not (tmp_path / "AGENTS.md").exists()
+
+
+# --- Symlink containment (R1/F1) ---
+
+
+def _symlink_or_skip(link: Path, target: Path, *, is_dir: bool = False):
+    """Create a symlink, skipping when the platform cannot (repo pattern)."""
+    try:
+        link.symlink_to(target, target_is_directory=is_dir)
+    except OSError as exc:  # pragma: no cover - platform dependent
+        pytest.skip(f"symlink creation unavailable: {exc}")
+
+
+def test_upsert_rejects_agents_md_symlink_to_outside_file(tmp_path: Path):
+    """AGENTS.md symlinking outside the root is refused, bytes unchanged."""
+    outside = tmp_path.parent / f"{tmp_path.name}-outside-agents.md"
+    outside.write_text("outside prose\n", encoding="utf-8")
+    link = tmp_path / "AGENTS.md"
+    _symlink_or_skip(link, outside)
+
+    with pytest.raises(ConfigError) as excinfo:
+        upsert_agents_md(tmp_path)
+
+    assert excinfo.value.exit_code == 2
+    assert outside.read_text(encoding="utf-8") == "outside prose\n"
+    assert link.is_symlink()
+
+
+def test_upsert_allows_agents_md_symlink_inside_project(tmp_path: Path):
+    """AGENTS.md symlinking to an in-project file is followed normally."""
+    real = tmp_path / "notes.md"
+    real.write_text("# Notes\n", encoding="utf-8")
+    link = tmp_path / "AGENTS.md"
+    _symlink_or_skip(link, real)
+
+    result = upsert_agents_md(tmp_path)
+
+    assert result == link
+    content = real.read_text(encoding="utf-8")
+    assert content.startswith("# Notes\n")
+    assert MARKER_START in content
+
+
+def test_install_rejects_skill_md_symlink_outside_target_dir(tmp_path: Path):
+    """SKILL.md symlinking outside the skill dir is refused untouched."""
+    target_dir = tmp_path / "skills" / "custom"
+    target_dir.mkdir(parents=True)
+    outside = tmp_path.parent / f"{tmp_path.name}-outside-skill.md"
+    outside.write_text("outside skill\n", encoding="utf-8")
+    link = target_dir / "SKILL.md"
+    _symlink_or_skip(link, outside)
+
+    with pytest.raises(ConfigError) as excinfo:
+        install_agent_skill(tmp_path, skill_dir="skills/custom")
+
+    assert excinfo.value.exit_code == 2
+    assert outside.read_text(encoding="utf-8") == "outside skill\n"
+    assert link.is_symlink()
+
+
+def test_scaffold_rejects_outside_skill_symlink_before_writing(
+    tmp_path: Path,
+):
+    """Preflight rejects an outside SKILL.md symlink before AGENTS.md."""
+    target_dir = tmp_path / DEFAULT_SKILL_DIR
+    target_dir.mkdir(parents=True)
+    outside = tmp_path.parent / f"{tmp_path.name}-outside-skill2.md"
+    outside.write_text("outside skill\n", encoding="utf-8")
+    _symlink_or_skip(target_dir / "SKILL.md", outside)
+
+    with pytest.raises(ConfigError):
+        scaffold_agent_onboarding(tmp_path)
+
+    assert outside.read_text(encoding="utf-8") == "outside skill\n"
+    assert not (tmp_path / "AGENTS.md").exists()
+
+
+def test_install_allows_skill_md_symlink_inside_target_dir(tmp_path: Path):
+    """SKILL.md symlinking within the skill dir deploys through the link."""
+    target_dir = tmp_path / "skills" / "custom"
+    target_dir.mkdir(parents=True)
+    real = target_dir / "real-skill.md"
+    real.write_text("placeholder\n", encoding="utf-8")
+    link = target_dir / "SKILL.md"
+    _symlink_or_skip(link, real)
+
+    result = install_agent_skill(tmp_path, skill_dir="skills/custom")
+
+    assert result == link
+    assert real.read_bytes() == BUNDLED_SKILL.read_bytes()
+
+
+def test_install_rejects_backups_symlink_outside_project(tmp_path: Path):
+    """A .backups dir symlinking outside the root is refused untouched."""
+    target_dir = tmp_path / DEFAULT_SKILL_DIR
+    target_dir.mkdir(parents=True)
+    customized = target_dir / "SKILL.md"
+    customized.write_text("my own skill\n", encoding="utf-8")
+    outside_dir = tmp_path.parent / f"{tmp_path.name}-outside-backups"
+    outside_dir.mkdir()
+    _symlink_or_skip(target_dir / ".backups", outside_dir, is_dir=True)
+
+    with pytest.raises(ConfigError) as excinfo:
+        install_agent_skill(tmp_path)
+
+    assert excinfo.value.exit_code == 2
+    assert customized.read_text(encoding="utf-8") == "my own skill\n"
+    assert not (outside_dir / "SKILL.md.bak").exists()
+
+
+def test_install_allows_backups_symlink_inside_project(tmp_path: Path):
+    """A .backups dir symlinking inside the project works normally."""
+    target_dir = tmp_path / DEFAULT_SKILL_DIR
+    target_dir.mkdir(parents=True)
+    customized = target_dir / "SKILL.md"
+    customized.write_text("my own skill\n", encoding="utf-8")
+    real_backups = tmp_path / "real-backups"
+    real_backups.mkdir()
+    _symlink_or_skip(target_dir / ".backups", real_backups, is_dir=True)
+
+    reset_json_mode()
+    try:
+        install_agent_skill(tmp_path)
+        drain_warnings()
+    finally:
+        reset_json_mode()
+
+    assert (real_backups / "SKILL.md.bak").read_text(
+        encoding="utf-8"
+    ) == "my own skill\n"
+    assert customized.read_bytes() == BUNDLED_SKILL.read_bytes()
+
+
+def test_install_rejects_backup_file_symlink_outside(tmp_path: Path):
+    """A SKILL.md.bak symlinking outside .backups is refused untouched."""
+    target_dir = tmp_path / DEFAULT_SKILL_DIR
+    backups_dir = target_dir / ".backups"
+    backups_dir.mkdir(parents=True)
+    customized = target_dir / "SKILL.md"
+    customized.write_text("my own skill\n", encoding="utf-8")
+    outside = tmp_path.parent / f"{tmp_path.name}-outside-backup.md"
+    outside.write_text("keep me\n", encoding="utf-8")
+    _symlink_or_skip(backups_dir / "SKILL.md.bak", outside)
+
+    with pytest.raises(ConfigError) as excinfo:
+        install_agent_skill(tmp_path)
+
+    assert excinfo.value.exit_code == 2
+    assert customized.read_text(encoding="utf-8") == "my own skill\n"
+    assert outside.read_text(encoding="utf-8") == "keep me\n"
+
+
+# --- IO / decode wrapping and preflight (R1/F2) ---
+
+
+def test_upsert_rejects_non_utf8_agents_md(tmp_path: Path):
+    """Non-UTF-8 AGENTS.md raises ConfigError (exit 2), bytes unchanged."""
+    agents = tmp_path / "AGENTS.md"
+    payload = b"\xff\xfe not utf-8 \x80\x81"
+    agents.write_bytes(payload)
+
+    with pytest.raises(ConfigError) as excinfo:
+        upsert_agents_md(tmp_path)
+
+    assert excinfo.value.exit_code == 2
+    assert "AGENTS.md" in str(excinfo.value)
+    assert agents.read_bytes() == payload
+
+
+def test_scaffold_rejects_skill_dir_naming_existing_file(
+    tmp_path: Path,
+):
+    """--skill-dir naming a file aborts before AGENTS.md is created."""
+    (tmp_path / "skills").write_text("a file, not a dir\n", encoding="utf-8")
+
+    with pytest.raises(ConfigError) as excinfo:
+        scaffold_agent_onboarding(tmp_path, skill_dir="skills")
+
+    assert excinfo.value.exit_code == 2
+    assert not (tmp_path / "AGENTS.md").exists()
+
+
+def test_scaffold_rejects_skill_dir_under_existing_file(tmp_path: Path):
+    """--skill-dir under a file ancestor aborts before any write."""
+    (tmp_path / "blocker").write_text("not a dir\n", encoding="utf-8")
+
+    with pytest.raises(ConfigError) as excinfo:
+        scaffold_agent_onboarding(tmp_path, skill_dir="blocker/sub")
+
+    assert excinfo.value.exit_code == 2
+    assert not (tmp_path / "AGENTS.md").exists()
+
+
+# --- Customized SKILL.md backup warning (R1/F3) ---
+
+
+def test_install_backed_up_customized_warns_human_mode(tmp_path: Path, capsys):
+    """Human mode: backup warning goes to stderr, never stdout."""
+    target_dir = tmp_path / DEFAULT_SKILL_DIR
+    target_dir.mkdir(parents=True)
+    customized = target_dir / "SKILL.md"
+    customized.write_text("my own skill\n", encoding="utf-8")
+
+    reset_json_mode()
+    try:
+        install_agent_skill(tmp_path)
+        captured = capsys.readouterr()
+        drain_warnings()
+    finally:
+        reset_json_mode()
+
+    assert "Warning" not in captured.out
+    assert "SKILL.md" in captured.err
+    assert "SKILL.md.bak" in captured.err
+    backup = target_dir / ".backups" / "SKILL.md.bak"
+    assert backup.read_text(encoding="utf-8") == "my own skill\n"
+    assert customized.read_bytes() == BUNDLED_SKILL.read_bytes()
+
+
+def test_install_backed_up_customized_warns_json_mode(tmp_path: Path, capsys):
+    """JSON mode: warning is envelope-captured and stdout stays clean."""
+    target_dir = tmp_path / DEFAULT_SKILL_DIR
+    target_dir.mkdir(parents=True)
+    customized = target_dir / "SKILL.md"
+    customized.write_text("my own skill\n", encoding="utf-8")
+
+    reset_json_mode()
+    set_json_mode(True)
+    try:
+        install_agent_skill(tmp_path)
+        captured = capsys.readouterr()
+        warnings = drain_warnings()
+    finally:
+        reset_json_mode()
+
+    assert captured.out == ""
+    assert len(warnings) == 1
+    assert "SKILL.md" in warnings[0]
+    assert "SKILL.md.bak" in warnings[0]
+    backup = target_dir / ".backups" / "SKILL.md.bak"
+    assert backup.read_text(encoding="utf-8") == "my own skill\n"
+    assert customized.read_bytes() == BUNDLED_SKILL.read_bytes()

@@ -262,3 +262,110 @@ def test_init_cli_invalid_skill_dir_exit_2(tmp_path, monkeypatch):
     assert envelope["ok"] is False
     assert envelope["exit_code"] == 2
     assert not (tmp_path / "AGENTS.md").exists()
+
+
+def test_init_cli_no_agent_setup_ignores_escaping_skill_dir(
+    tmp_path, monkeypatch
+):
+    """R1/F4: with --no-agent-setup an escaping --skill-dir is ignored."""
+    result = _invoke_cli_init(
+        tmp_path,
+        monkeypatch,
+        "--non-interactive",
+        "--no-agent-setup",
+        "--skill-dir",
+        "../outside",
+    )
+
+    assert result.exit_code == 0, result.stdout + result.stderr
+    envelope = json.loads(result.stdout.strip())
+    assert envelope["ok"] is True
+    data = envelope["data"]
+    assert data["agent_setup"] is False
+    assert data["agents_md"] is None
+    assert data["skill_path"] is None
+    assert not (tmp_path / "AGENTS.md").exists()
+    assert not (tmp_path / ".agents").exists()
+
+
+def test_init_cli_non_utf8_agents_md_exit_2_json(tmp_path, monkeypatch):
+    """R1/F2: non-UTF-8 AGENTS.md surfaces exit 2 envelope, bytes kept."""
+    _setup_project(tmp_path)
+    payload = b"\xff\xfe not utf-8 \x80\x81"
+    (tmp_path / "AGENTS.md").write_bytes(payload)
+
+    result = _invoke_cli_init(tmp_path, monkeypatch, "--non-interactive")
+
+    assert result.exit_code == 2, result.stdout + result.stderr
+    envelope = json.loads(result.stdout.strip())
+    assert envelope["ok"] is False
+    assert envelope["exit_code"] == 2
+    assert (tmp_path / "AGENTS.md").read_bytes() == payload
+
+
+def test_init_cli_skill_dir_existing_file_exit_2_no_agents(
+    tmp_path, monkeypatch
+):
+    """R1/F2: --skill-dir naming a file fails before AGENTS.md creation."""
+    _setup_project(tmp_path)
+    (tmp_path / "skills").write_text("a file, not a dir\n", encoding="utf-8")
+
+    result = _invoke_cli_init(
+        tmp_path, monkeypatch, "--non-interactive", "--skill-dir", "skills"
+    )
+
+    assert result.exit_code == 2, result.stdout + result.stderr
+    envelope = json.loads(result.stdout.strip())
+    assert envelope["ok"] is False
+    assert envelope["exit_code"] == 2
+    assert not (tmp_path / "AGENTS.md").exists()
+
+
+def test_init_cli_customized_skill_warns_json(tmp_path, monkeypatch):
+    """R1/F3: customized SKILL.md backup warns in --json envelope."""
+    _setup_project(tmp_path)
+    skill_dir = tmp_path / ".agents" / "skills" / "gd-tools"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text("my own skill\n", encoding="utf-8")
+
+    result = _invoke_cli_init(tmp_path, monkeypatch, "--non-interactive")
+
+    assert result.exit_code == 0, result.stdout + result.stderr
+    envelope = json.loads(result.stdout.strip())
+    assert envelope["ok"] is True
+    warnings = envelope["warnings"]
+    assert len(warnings) == 1
+    assert "SKILL.md" in warnings[0]
+    assert "SKILL.md.bak" in warnings[0]
+    backup = skill_dir / ".backups" / "SKILL.md.bak"
+    assert backup.read_text(encoding="utf-8") == "my own skill\n"
+    assert (skill_dir / "SKILL.md").read_bytes() == (
+        bundled_skill_path().read_bytes()
+    )
+
+
+def test_init_cli_customized_skill_warns_human_mode(tmp_path, monkeypatch):
+    """R1/F3: customized SKILL.md backup warns on stderr in human mode."""
+    _setup_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GD_TOOLS_NO_UPDATE_CHECK", "1")
+    skill_dir = tmp_path / ".agents" / "skills" / "gd-tools"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text("my own skill\n", encoding="utf-8")
+
+    runner = CliRunner()
+    with (
+        patch("gd_tools.init.find_godot", return_value=_mock_godot()),
+        patch("gd_tools.cli.check_for_update", return_value=None),
+    ):
+        result = runner.invoke(cli, ["init", "--non-interactive"])
+
+    assert result.exit_code == 0, result.stdout + result.stderr
+    combined = result.stdout + result.stderr
+    assert "SKILL.md" in combined
+    assert "SKILL.md.bak" in combined
+    backup = skill_dir / ".backups" / "SKILL.md.bak"
+    assert backup.read_text(encoding="utf-8") == "my own skill\n"
+    assert (skill_dir / "SKILL.md").read_bytes() == (
+        bundled_skill_path().read_bytes()
+    )
