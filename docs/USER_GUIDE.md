@@ -1491,9 +1491,9 @@ summary plus one page per measured file:
   uncovered lines. Line-level anchors (`#L<n>`) link from the dashboard
   and the uncovered-lines panel to the exact source line.
 - **Source view toggles** — inline **Full source** / **Tracked only** /
-  **Uncovered only** toggles switch between the complete file, only the
-  lines tracked for coverage, and only the uncovered lines (with their
-  context). The toggles are view-only and never change the coverage
+  **Uncovered / partial** toggles switch between the complete file, only
+  the lines tracked for coverage, and only the uncovered and partially
+  covered lines. The toggles are view-only and never change the coverage
   totals.
 - **Branch-arm detail** — uncovered branches are labeled to match the
   terminal report (`if`/`elif`/`else`, ternary true/false, `and`/`or`

@@ -283,7 +283,7 @@ cannot be combined with `--report-format`.
 
 The HTML report is self-contained (all CSS/JS inlined): per-file pages
 show the full source with context lines around uncovered lines,
-`#L<n>` line anchors, and Full source / Tracked only / Uncovered only
+`#L<n>` line anchors, and Full source / Tracked only / Uncovered / partial
 view toggles. See the
 [User Guide](./docs/USER_GUIDE.md#371-coverage-report) for all formats
 and flags.

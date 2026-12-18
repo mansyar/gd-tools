@@ -30,10 +30,10 @@
 - **Covers:** FR-3, FR-4, NFR-2, AC-3, AC-4, AC-5
 - **Touches:** `src/gd_tools/commands/coverage.py`, `src/gd_tools/coverage/reporter.py`, `tests/unit/test_coverage_cli*.py`, `tests/unit/test_cli_json_payloads.py`, `tests/integration/test_coverage*.py`, `README.md`, `docs/USER_GUIDE.md`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit tests/integration -q`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P2.T1: Add multi-format parsing and dispatch in `coverage report`** — covers: FR-3, NFR-2, AC-3, AC-4
-  - [ ] **P2.T1.1: Write failing unit/integration tests for comma-separated and repeatable `--report-format`, deduplication, invalid/empty tokens, `--format` conflict, `--html-open`, and `--json` `output_paths`**
-  - [ ] **P2.T1.2: Implement format-list parser and multi-format dispatch in `commands/coverage.py` (keeping `generate_report()` single-format API backward-compatible)**
-- [ ] **P2.T2: Update documentation** — covers: FR-4, AC-5
-  - [ ] **P2.T2.1: Document full-source HTML controls and multi-format `coverage report` in `README.md` and `docs/USER_GUIDE.md`**
+- [x] **P2.T1: Add multi-format parsing and dispatch in `coverage report`** — covers: FR-3, NFR-2, AC-3, AC-4
+  - [x] **P2.T1.1: Write failing unit/integration tests for comma-separated and repeatable `--report-format`, deduplication, invalid/empty tokens, `--format` conflict, `--html-open`, and `--json` `output_paths`**
+  - [x] **P2.T1.2: Implement format-list parser and multi-format dispatch in `commands/coverage.py` (keeping `generate_report()` single-format API backward-compatible)**
+- [x] **P2.T2: Update documentation** — covers: FR-4, AC-5
+  - [x] **P2.T2.1: Document full-source HTML controls and multi-format `coverage report` in `README.md` and `docs/USER_GUIDE.md`**

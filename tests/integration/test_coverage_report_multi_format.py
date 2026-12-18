@@ -104,3 +104,46 @@ def test_coverage_report_repeatable_writes_both_artifacts(
     assert (out_dir / "index.html").is_file()
     assert (out_dir / "cobertura.xml").is_file()
     assert result.output.count("Report written to:") == 2
+
+
+def test_coverage_report_invalid_second_token_writes_nothing(
+    tmp_path, monkeypatch
+):
+    """--report-format html,bogus exits 2 and writes no artifacts."""
+    out_dir = _write_project(tmp_path)
+    before = set(p.name for p in out_dir.iterdir())
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(
+        cli,
+        [
+            "coverage",
+            "report",
+            "--report-format",
+            "html,bogus",
+            "--output-dir",
+            str(out_dir),
+        ],
+    )
+    assert result.exit_code == 2, result.output
+    assert set(p.name for p in out_dir.iterdir()) == before
+    assert not (out_dir / "index.html").exists()
+
+
+def test_coverage_report_whitespace_token_writes_nothing(tmp_path, monkeypatch):
+    """--report-format '   ' exits 2 and writes no artifacts."""
+    out_dir = _write_project(tmp_path)
+    before = set(p.name for p in out_dir.iterdir())
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(
+        cli,
+        [
+            "coverage",
+            "report",
+            "--report-format",
+            "   ",
+            "--output-dir",
+            str(out_dir),
+        ],
+    )
+    assert result.exit_code == 2, result.output
+    assert set(p.name for p in out_dir.iterdir()) == before
