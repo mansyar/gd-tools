@@ -13,6 +13,7 @@ from click.shell_completion import (
 
 from . import __version__
 from .addon_check import check_addon_version
+from .commands.addons import addons
 from .commands.clean import clean
 from .commands.completion import create_completion_command
 from .commands.config import config
@@ -420,10 +421,11 @@ def cli(
 
 
 # Register the extracted commands, preserving the original help order:
-# init, doctor, version, clean, install-hooks, test, migrate, lint,
-# format, coverage, config, completion.
+# init, doctor, addons, version, clean, install-hooks, test, migrate,
+# lint, format, coverage, config, completion.
 cli.add_command(init)
 cli.add_command(doctor)
+cli.add_command(addons)
 cli.add_command(version)
 cli.add_command(clean)
 cli.add_command(install_hooks)
