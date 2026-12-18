@@ -47,3 +47,12 @@ fixed in this track (outside Touches).
 | AC-3 | Skill deployment + traversal guard | phase-1.md | pass |
 | AC-4 | init default-on/opt-out + --json fields | phase-2.md (unit+integration) | pass |
 | AC-5 | README/USER_GUIDE docs | phase-2.md | pass |
+
+## Post-review update (Phase R1)
+
+Review fixes (F1–F4) landed in checkpoint `fff3748a`. Affected layers
+re-run on that tree: `ruff check src/ tests/` pass, `black --check` pass,
+`CI=true pytest tests/unit tests/integration -q` — 2421 passed, 11 skipped,
+coverage 94.42% (exit 0). Delta re-review round 2 verdict: PASS. Result
+unchanged (pass); this section records the affected-layer re-run per the
+post-review sync step.

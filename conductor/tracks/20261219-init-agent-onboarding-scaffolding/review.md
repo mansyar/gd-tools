@@ -5,7 +5,7 @@
 - **Branch:** `feat/20261219-init-agent-onboarding-scaffolding`
 - **Range:** `d5dd0f3dfc35623f307c6b00f9e9a13dbf31b78f..ba33fe19`
 - **Date:** 2026-12-19
-- **Verdict:** `PASS WITH FINDINGS`
+- **Verdict:** `PASS`
 
 ## Summary
 
@@ -32,7 +32,7 @@ this track, passes standalone) — see `verification/integrated.md`.
 | FR-3 | P2.T1 | `tests/unit/test_init.py`, `tests/unit/test_cli_json_payloads.py`, integration tests | covered |
 | FR-4 | P2.T2 | `README.md`, `docs/USER_GUIDE.md` | covered |
 | NFR-1 | P1.T2 | `tests/unit/test_agent_scaffolding.py` | covered |
-| NFR-2 | P1.T2 | `tests/unit/test_agent_scaffolding.py` | partial (F1) |
+| NFR-2 | P1.T2 + R1 | `tests/unit/test_agent_scaffolding.py` | covered (F1 fixed in R1) |
 | AC-1 | P1.T1 | package-data test + `pyproject.toml` | covered |
 | AC-2 | P1.T2 | `tests/unit/test_agent_scaffolding.py` | covered |
 | AC-3 | P1.T2 | `tests/unit/test_agent_scaffolding.py` | covered |
@@ -104,14 +104,17 @@ documented in the phase evidence.
 
 ## Debt
 
-- <none yet — F1..F4 scheduled for Phase R1>
+- F1..F4 fixed in Phase R1 (checkpoint `fff3748a`); delta re-review round 2: **PASS**, no new findings.
 
 ## Doc sync
 
-`pending` — updated after review fixes.
+`none` — docs were updated during Phase 2 and reconciled during Phase R1
+(F4); spec, `product.md`, `tech-stack.md`, and `product-guidelines.md`
+remain accurate, so no post-review doc changes were needed.
 
 ## History
 
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | PASS WITH FINDINGS | 0 | 0 | 2 | 2 | 0 |
+| 2 | PASS | 0 | 0 | 0 | 0 | 4 |
