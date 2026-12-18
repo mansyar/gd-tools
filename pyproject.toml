@@ -69,6 +69,7 @@ where = ["src"]
     "gd-tools-editor/plugin.cfg",
 ]
 "gd_tools.coverage" = ["templates/*.html"]
+"gd_tools.assets" = ["agent_skill/SKILL.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
