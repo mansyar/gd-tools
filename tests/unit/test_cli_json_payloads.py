@@ -439,7 +439,117 @@ def test_coverage_report_json_payload():
     assert result.exit_code == 0
     data = _parse(result)["data"]
     assert data["format"] == "json"
+    assert data["formats"] == ["json"]
     assert data["output_path"] == "coverage.json"
+    assert data["output_paths"] == ["coverage.json"]
+
+
+def test_coverage_report_json_payload_multi_format():
+    def _fake(config, report_format=None, output_dir=None, **_kwargs):
+        return SimpleNamespace(
+            output_path=Path(f"reports/coverage-{report_format}")
+        )
+
+    with (
+        patch(
+            "gd_tools.commands.coverage.load_config",
+            return_value=GdToolsConfig(),
+        ),
+        patch(
+            "gd_tools.commands.coverage.generate_coverage_report",
+            side_effect=_fake,
+        ) as mock_report,
+    ):
+        result = CliRunner().invoke(
+            cli,
+            [
+                "--json",
+                "coverage",
+                "report",
+                "--report-format",
+                "html,lcov",
+                "--report-format",
+                "cobertura",
+            ],
+        )
+    assert result.exit_code == 0
+    assert mock_report.call_count == 3
+    data = _parse(result)["data"]
+    assert data["format"] == "html"
+    assert data["formats"] == ["html", "lcov", "cobertura"]
+    assert data["output_path"] == "reports/coverage-html"
+    assert data["output_paths"] == [
+        "reports/coverage-html",
+        "reports/coverage-lcov",
+        "reports/coverage-cobertura",
+    ]
+
+
+def test_coverage_report_json_payload_config_default():
+    with (
+        patch(
+            "gd_tools.commands.coverage.load_config",
+            return_value=GdToolsConfig(),
+        ),
+        patch(
+            "gd_tools.commands.coverage.generate_coverage_report",
+            return_value=SimpleNamespace(output_path="index.html"),
+        ) as mock_report,
+    ):
+        result = CliRunner().invoke(cli, ["--json", "coverage", "report"])
+    assert result.exit_code == 0
+    assert mock_report.call_count == 1
+    data = _parse(result)["data"]
+    assert data["format"] == "html"
+    assert data["formats"] == ["html"]
+    assert data["output_path"] == "index.html"
+    assert data["output_paths"] == ["index.html"]
+
+
+def test_coverage_report_json_payload_format_alias():
+    with (
+        patch(
+            "gd_tools.commands.coverage.load_config",
+            return_value=GdToolsConfig(),
+        ),
+        patch(
+            "gd_tools.commands.coverage.generate_coverage_report",
+            return_value=SimpleNamespace(output_path="coverage.info"),
+        ),
+    ):
+        result = CliRunner().invoke(
+            cli, ["--json", "coverage", "report", "--format", "lcov"]
+        )
+    assert result.exit_code == 0
+    data = _parse(result)["data"]
+    assert data["format"] == "lcov"
+    assert data["formats"] == ["lcov"]
+    assert data["output_path"] == "coverage.info"
+    assert data["output_paths"] == ["coverage.info"]
+
+
+def test_coverage_report_json_payload_config_error():
+    with patch(
+        "gd_tools.commands.coverage.load_config",
+        side_effect=ConfigError("bad config"),
+    ):
+        result = CliRunner().invoke(
+            cli,
+            [
+                "--json",
+                "coverage",
+                "report",
+                "--report-format",
+                "html,lcov",
+            ],
+        )
+    assert result.exit_code == 2
+    data = _parse(result)["data"]
+    assert data["format"] == "html"
+    assert data["formats"] == ["html", "lcov"]
+    assert data["output_path"] is None
+    assert data["output_paths"] == []
+    assert data["status"] == "error"
 
 
 def test_coverage_merge_json_payload():
