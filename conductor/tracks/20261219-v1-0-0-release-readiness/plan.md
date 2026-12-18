@@ -14,14 +14,14 @@
 - **Covers:** FR-1, FR-2, NFR-2, AC-1, AC-2
 - **Touches:** `tests/unit/test_native_ordering.py`, `.github/workflows/e2e-nightly.yml`, `.github/workflows/release.yml`, `src/gd_tools/cli.py`, `src/gd_tools/commands/migrate.py`, `tests/unit/test_cli_json.py`, `tests/unit/test_cli_json_payloads.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit -q`
-- **Status:** pending
+- **Status:** complete
 
-- [ ] **P1.T1: Harden CI timing and nightly timeout** — covers: FR-1, NFR-2, AC-1
-  - [ ] **P1.T1.1: Replace brittle `< 0.05` assertion in `tests/unit/test_native_ordering.py` while keeping large-suite correctness checks**
-  - [ ] **P1.T1.2: Bump `timeout-minutes` from `20` to `30` in `.github/workflows/e2e-nightly.yml` and record `.github/workflows/release.yml` audit**
-- [ ] **P1.T2: Resolve PR #69 deferred findings `R2-M1` and `R2-M2`** — covers: FR-2, AC-2
-  - [ ] **P1.T2.1: Write failing regression tests for subcommand-local `--json` (`config show --json`) and downstream `MigrationScanError` capture**
-  - [ ] **P1.T2.2: Fix root `--json` scanning in `src/gd_tools/cli.py` and add `capture_error(e)` in `src/gd_tools/commands/migrate.py:108,131`**
+- [x] **P1.T1: Harden CI timing and nightly timeout** — covers: FR-1, NFR-2, AC-1
+  - [x] **P1.T1.1: Replace brittle `< 0.05` assertion in `tests/unit/test_native_ordering.py` while keeping large-suite correctness checks**
+  - [x] **P1.T1.2: Bump `timeout-minutes` from `20` to `30` in `.github/workflows/e2e-nightly.yml` and record `.github/workflows/release.yml` audit**
+- [x] **P1.T2: Resolve PR #69 deferred findings `R2-M1` and `R2-M2`** — covers: FR-2, AC-2
+  - [x] **P1.T2.1: Write failing regression tests for subcommand-local `--json` (`config show --json`) and downstream `MigrationScanError` capture**
+  - [x] **P1.T2.2: Fix root `--json` scanning in `src/gd_tools/cli.py` and add `capture_error(e)` in `src/gd_tools/commands/migrate.py:108,131`**
 
 ## Phase 2: v1.0.0 Version Bump and Test Pin Alignment
 
