@@ -24,7 +24,13 @@ from gd_tools.coverage.reporter import (
     FileSummary,
     ReportResult,
 )
-from gd_tools.doctor import CheckResult, DoctorResult
+from gd_tools.addons_manager import AddonStatus, AddonUpdateResult
+from gd_tools.doctor import (
+    CheckResult,
+    DoctorFixResult,
+    DoctorResult,
+    FixAction,
+)
 from gd_tools.errors import (
     ConfigError,
     CoveragePlaytestError,
@@ -33,7 +39,7 @@ from gd_tools.errors import (
     TestFailureError,
 )
 from gd_tools.format_runner import FormatResult
-from gd_tools.lint_runner import LintResult
+from gd_tools.lint_runner import LintIssue, LintResult
 from gd_tools.pre_commit import STATUS_ADDED, InstallResult
 from gd_tools.test_results import TestResult
 
@@ -138,6 +144,96 @@ def test_lint_json_payload():
     assert data["error_count"] == 0
     assert data["warning_count"] == 0
     assert data["errors"] == []
+
+
+def test_lint_sarif_report_format_stdout():
+    """lint --report-format sarif writes SARIF to stdout, exit 1."""
+    report = LintResult(
+        files_checked=1,
+        errors=[
+            LintIssue(
+                file="res://src/player.gd",
+                line=42,
+                column=1,
+                rule="function-name",
+                message="Bad name",
+                severity="error",
+            )
+        ],
+        warnings=[],
+    )
+    with (
+        patch(
+            "gd_tools.commands.lint.load_config",
+            return_value=GdToolsConfig(),
+        ),
+        patch("gd_tools.commands.lint.run_lint", return_value=report),
+    ):
+        result = CliRunner().invoke(cli, ["lint", "--report-format", "sarif"])
+    assert result.exit_code == 1
+    data = json.loads(result.stdout)
+    assert data["$schema"].endswith("sarif-2.1.0.json")
+    assert data["version"] == "2.1.0"
+    driver = data["runs"][0]["tool"]["driver"]
+    assert driver["name"] == "gd-tools"
+    assert driver["version"]
+    (item,) = data["runs"][0]["results"]
+    assert item["ruleId"] == "function-name"
+    assert item["level"] == "error"
+    loc = item["locations"][0]["physicalLocation"]
+    assert loc["artifactLocation"] == {"uri": "src/player.gd"}
+    assert loc["region"] == {"startLine": 42, "startColumn": 1}
+
+
+def test_lint_sarif_clean_exit_zero():
+    """Clean lint with --report-format sarif exits 0, results []."""
+    report = LintResult(files_checked=1, errors=[], warnings=[])
+    with (
+        patch(
+            "gd_tools.commands.lint.load_config",
+            return_value=GdToolsConfig(),
+        ),
+        patch("gd_tools.commands.lint.run_lint", return_value=report),
+    ):
+        result = CliRunner().invoke(cli, ["lint", "--report-format", "sarif"])
+    assert result.exit_code == 0
+    data = json.loads(result.stdout)
+    assert data["runs"][0]["results"] == []
+
+
+def test_lint_sarif_under_root_json_payload():
+    """Root --json envelope stays valid with --report-format sarif."""
+    report = LintResult(
+        files_checked=1,
+        errors=[
+            LintIssue(
+                file="res://src/player.gd",
+                line=42,
+                column=1,
+                rule="function-name",
+                message="Bad name",
+                severity="error",
+            )
+        ],
+        warnings=[],
+    )
+    with (
+        patch(
+            "gd_tools.commands.lint.load_config",
+            return_value=GdToolsConfig(),
+        ),
+        patch("gd_tools.commands.lint.run_lint", return_value=report),
+    ):
+        result = CliRunner().invoke(
+            cli, ["--json", "lint", "--report-format", "sarif"]
+        )
+    assert result.exit_code == 1
+    data = _parse(result)["data"]
+    assert data["files_checked"] == 1
+    assert data["error_count"] == 1
+    assert data["warning_count"] == 0
+    assert data["errors"][0]["rule"] == "function-name"
+    assert data["errors"][0]["file"] == "res://src/player.gd"
 
 
 def test_format_json_payload():
@@ -857,3 +953,294 @@ def test_coverage_run_json_payload_error(error, expected_code):
     assert envelope["errors"][0]["message"] == str(error)
     assert envelope["data"]["status"] == "error"
     assert envelope["data"]["scene"] == "main.tscn"
+
+
+# ---------------------------------------------------------------------------
+# doctor --fix / addons
+# ---------------------------------------------------------------------------
+
+
+def _failing_doctor_report() -> DoctorResult:
+    return DoctorResult(
+        checks=[
+            CheckResult("Godot Binary", False, "not found", fix_hint="install"),
+            CheckResult("Coverage Addon", True, "current"),
+        ],
+        all_passed=False,
+    )
+
+
+def test_doctor_fix_json_payload_fixed_and_remaining():
+    fix_result = DoctorFixResult(
+        fixed=[
+            FixAction(
+                "Coverage Addon",
+                "Installed gd-tools-coverage addon (v0.10.0)",
+            )
+        ],
+        errors=[],
+        project_root=Path("C:/proj"),
+    )
+    with (
+        patch(
+            "gd_tools.commands.doctor.fix_doctor_issues",
+            return_value=fix_result,
+        ),
+        patch(
+            "gd_tools.commands.doctor.run_doctor",
+            return_value=_failing_doctor_report(),
+        ),
+    ):
+        result = CliRunner().invoke(cli, ["--json", "doctor", "--fix"])
+    assert result.exit_code == 1
+    envelope = _parse(result)
+    assert envelope["command"] == "doctor"
+    data = envelope["data"]
+    assert data["fix"] is True
+    assert data["all_passed"] is False
+    assert data["fixed"] == ["Coverage Addon"]
+    assert data["fixed_checks"] == [
+        {
+            "name": "Coverage Addon",
+            "action": "Installed gd-tools-coverage addon (v0.10.0)",
+        }
+    ]
+    assert data["remaining"] == ["Godot Binary"]
+    assert data["remaining_checks"][0]["name"] == "Godot Binary"
+    assert data["remaining_checks"][0]["severity"] == "critical"
+    assert data["errors"] == []
+
+
+def test_doctor_fix_json_payload_success():
+    report = DoctorResult(
+        checks=[CheckResult("Godot Binary", True, "Godot 4.3 found")],
+        all_passed=True,
+    )
+    fix_result = DoctorFixResult(
+        fixed=[FixAction("gd-tools.toml", "Created gd-tools.toml")],
+        errors=[],
+        project_root=Path("C:/proj"),
+    )
+    with (
+        patch(
+            "gd_tools.commands.doctor.fix_doctor_issues",
+            return_value=fix_result,
+        ),
+        patch("gd_tools.commands.doctor.run_doctor", return_value=report),
+    ):
+        result = CliRunner().invoke(cli, ["--json", "doctor", "--fix"])
+    assert result.exit_code == 0
+    data = _parse(result)["data"]
+    assert data["all_passed"] is True
+    assert data["fixed"] == ["gd-tools.toml"]
+    assert data["remaining"] == []
+    assert data["remaining_checks"] == []
+
+
+def test_doctor_fix_json_payload_outside_project():
+    err = ConfigError("No Godot project found (project.godot missing)")
+    fix_result = DoctorFixResult(
+        fixed=[],
+        errors=[str(err)],
+        project_root=None,
+        config_error=err,
+    )
+    with (
+        patch(
+            "gd_tools.commands.doctor.fix_doctor_issues",
+            return_value=fix_result,
+        ),
+        patch(
+            "gd_tools.commands.doctor.run_doctor",
+            return_value=_failing_doctor_report(),
+        ),
+    ):
+        result = CliRunner().invoke(cli, ["--json", "doctor", "--fix"])
+    assert result.exit_code == 2
+    envelope = _parse(result)
+    assert envelope["errors"][0]["code"] == "ConfigError"
+    assert envelope["errors"][0]["message"] == str(err)
+    data = envelope["data"]
+    assert data["fix"] is True
+    assert data["fixed"] == []
+    assert data["errors"] == [str(err)]
+    assert data["remaining"] == ["Godot Binary"]
+
+
+def test_doctor_fix_json_payload_fix_raises_config_error():
+    err = ConfigError("No Godot project found (project.godot missing)")
+    with (
+        patch(
+            "gd_tools.commands.doctor.fix_doctor_issues",
+            side_effect=err,
+        ),
+        patch(
+            "gd_tools.commands.doctor.run_doctor",
+            return_value=_failing_doctor_report(),
+        ),
+    ):
+        result = CliRunner().invoke(cli, ["--json", "doctor", "--fix"])
+    assert result.exit_code == 2
+    envelope = _parse(result)
+    assert envelope["errors"][0]["code"] == "ConfigError"
+    assert envelope["data"]["fix"] is True
+    assert envelope["data"]["errors"] == [str(err)]
+
+
+def _addon_status(name, status, deployed, *, needs):
+    return AddonStatus(
+        name=name,
+        label=name,
+        status=status,
+        deployed_version=deployed,
+        cli_version="0.10.0",
+        needs_update=needs,
+        detail="",
+    )
+
+
+def test_addons_status_json_payload():
+    statuses = [
+        _addon_status("gd-tools-coverage", "outdated", "0.0.1", needs=True),
+        _addon_status("gd-tools-test", "current", "0.10.0", needs=False),
+    ]
+    with (
+        patch(
+            "gd_tools.commands.addons.find_project_root",
+            return_value=Path("C:/proj"),
+        ),
+        patch(
+            "gd_tools.commands.addons.get_addons_status",
+            return_value=statuses,
+        ),
+    ):
+        result = CliRunner().invoke(cli, ["--json", "addons", "status"])
+    assert result.exit_code == 0
+    envelope = _parse(result)
+    assert envelope["command"] == "addons"
+    data = envelope["data"]
+    assert data["cli_version"] == "0.10.0"
+    assert data["all_current"] is False
+    assert data["needs_update"] == ["gd-tools-coverage"]
+    assert data["check"] is False
+    assert data["addons"][0]["status"] == "outdated"
+    assert data["addons"][0]["deployed_version"] == "0.0.1"
+
+
+def test_addons_status_check_json_payload_exits_one():
+    statuses = [
+        _addon_status("gd-tools-coverage", "missing", None, needs=True),
+    ]
+    with (
+        patch(
+            "gd_tools.commands.addons.find_project_root",
+            return_value=Path("C:/proj"),
+        ),
+        patch(
+            "gd_tools.commands.addons.get_addons_status",
+            return_value=statuses,
+        ),
+    ):
+        result = CliRunner().invoke(
+            cli, ["--json", "addons", "status", "--check"]
+        )
+    assert result.exit_code == 1
+    data = _parse(result)["data"]
+    assert data["check"] is True
+    assert data["all_current"] is False
+
+
+def test_addons_status_json_payload_error_outside_project():
+    err = ConfigError("No Godot project found (project.godot missing)")
+    with patch("gd_tools.commands.addons.find_project_root", side_effect=err):
+        result = CliRunner().invoke(cli, ["--json", "addons", "status"])
+    assert result.exit_code == 2
+    envelope = _parse(result)
+    assert envelope["errors"][0]["code"] == "ConfigError"
+    assert envelope["errors"][0]["message"] == str(err)
+
+
+def test_addons_update_json_payload():
+    before = [
+        _addon_status("gd-tools-coverage", "outdated", "0.0.1", needs=True),
+        _addon_status("gd-tools-test", "current", "0.10.0", needs=False),
+    ]
+    after = [
+        _addon_status("gd-tools-coverage", "current", "0.10.0", needs=False),
+        _addon_status("gd-tools-test", "current", "0.10.0", needs=False),
+    ]
+    update_result = AddonUpdateResult(
+        dry_run=False,
+        planned=["gd-tools-coverage"],
+        updated=["gd-tools-coverage"],
+        skipped=["gd-tools-test"],
+        statuses_before=before,
+        statuses_after=after,
+    )
+    with (
+        patch(
+            "gd_tools.commands.addons.find_project_root",
+            return_value=Path("C:/proj"),
+        ),
+        patch(
+            "gd_tools.commands.addons.update_addons",
+            return_value=update_result,
+        ) as mock_update,
+    ):
+        result = CliRunner().invoke(cli, ["--json", "addons", "update"])
+    assert result.exit_code == 0
+    mock_update.assert_called_once_with(Path("C:/proj"), dry_run=False)
+    envelope = _parse(result)
+    assert envelope["command"] == "addons"
+    data = envelope["data"]
+    assert data["cli_version"] == "0.10.0"
+    assert data["dry_run"] is False
+    assert data["planned"] == ["gd-tools-coverage"]
+    assert data["updated"] == ["gd-tools-coverage"]
+    assert data["skipped"] == ["gd-tools-test"]
+    assert data["all_current"] is True
+    assert all(a["status"] == "current" for a in data["addons"])
+
+
+def test_addons_update_dry_run_json_payload():
+    before = [
+        _addon_status("gd-tools-coverage", "missing", None, needs=True),
+    ]
+    update_result = AddonUpdateResult(
+        dry_run=True,
+        planned=["gd-tools-coverage"],
+        updated=[],
+        skipped=[],
+        statuses_before=before,
+        statuses_after=before,
+    )
+    with (
+        patch(
+            "gd_tools.commands.addons.find_project_root",
+            return_value=Path("C:/proj"),
+        ),
+        patch(
+            "gd_tools.commands.addons.update_addons",
+            return_value=update_result,
+        ) as mock_update,
+    ):
+        result = CliRunner().invoke(
+            cli, ["--json", "addons", "update", "--dry-run"]
+        )
+    assert result.exit_code == 0
+    mock_update.assert_called_once_with(Path("C:/proj"), dry_run=True)
+    data = _parse(result)["data"]
+    assert data["dry_run"] is True
+    assert data["planned"] == ["gd-tools-coverage"]
+    assert data["updated"] == []
+    assert data["all_current"] is False
+
+
+def test_addons_update_json_payload_error_outside_project():
+    err = ConfigError("No Godot project found (project.godot missing)")
+    with patch("gd_tools.commands.addons.find_project_root", side_effect=err):
+        result = CliRunner().invoke(cli, ["--json", "addons", "update"])
+    assert result.exit_code == 2
+    envelope = _parse(result)
+    assert envelope["errors"][0]["code"] == "ConfigError"
+    assert envelope["errors"][0]["message"] == str(err)

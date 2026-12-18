@@ -71,6 +71,9 @@ gd-tools test --coverage --show-uncovered
 
 # 6. Force plan regeneration, bypassing the coverage plan cache
 gd-tools test --coverage --no-cache
+
+# 7. Run format check, lint, and tests in one pass
+gd-tools check
 ```
 
 `gd-tools init` deploys the native test addon and the coverage addon, generates
@@ -108,15 +111,36 @@ func test_health_starts_at_full() -> void:
 | Command | Description |
 |---------|-------------|
 | `gd-tools init` | Bootstrap a Godot project -- deploy the native test and coverage addons, generate configs, and scaffold agent onboarding (`AGENTS.md` managed block + bundled skill; `--no-agent-setup` skips it, `--skill-dir` overrides the skill destination). |
-| `gd-tools doctor` | Diagnose the development environment -- Godot, native test addon, coverage addon, tooling; reports legacy GUT artifacts as migration advice. |
+| `gd-tools doctor` | Diagnose the development environment -- Godot, native test addon, coverage addon, tooling; reports legacy GUT artifacts as migration advice. `--fix` repairs tool-owned items in place (managed addons, `gd-tools.toml`, `gdlintrc`/`gdformatrc`, `.gd-tools/`), never overwriting existing files and never touching Godot or your scripts, then re-checks and exits by the post-fix result. |
+| `gd-tools addons` | Managed addon lifecycle -- `status` reports each managed addon (coverage/test/editor plugin) as current, missing, outdated, unparseable, or newer (`--check` exits 1 when an update is needed); `update` refreshes managed addons to the CLI-bundled versions (`--dry-run` previews without writing, newer deployed addons are never downgraded). Must run inside a Godot project (exit 2 otherwise). |
 | `gd-tools test` | Run tests with optional coverage, thresholds, and JUnit XML output. Suites must extend `GdToolsTest`; `GutTest` suites are rejected with exit 2 and migration guidance. Accepts optional path arguments to override configured test directories. `--parallel N` runs suites through a bounded worker pool. `--changed` runs the suites transitively selected by a static GDScript/scene/resource dependency graph from git-changed files (global config runs all, non-runtime changes ignored). `--watch` watches `.gd`, `.tscn`, `.tres`, and `project.godot` (including atomic-save moves) with interactive TTY hotkeys. `--durations N` reports the N slowest tests after the run. `--exitfirst` (`-x`) stops dispatching new suites after the first failing suite; `--shard K/N` runs one round-robin shard for CI matrix splitting; `--random-order` (with `--no-random-order` to turn a configured shuffle off) shuffles suite and test-method execution order, and `--seed N` pins the shuffle so a run can be replayed. Every run publishes a machine-readable artifact index under `.gd-tools/artifacts/<run_id>/`. |
 | `gd-tools migrate` | Guided GUT-to-native migration. Default: read-only report with unsupported-construct inventory and proposed base-class rewrites. `--apply` renames clean suites to `GdToolsTest` and translates `.gutconfig.json` into `gd-tools.toml` (merge, never clobber). `--config-only` translates config only. |
-| `gd-tools lint` | Lint GDScript files using gdlint with text, JSON, or GitHub Actions annotation output. Accepts one or more file or directory paths. |
+| `gd-tools lint` | Lint GDScript files using gdlint with text, JSON, GitHub Actions annotation, or SARIF output (`--report-format sarif`). Accepts one or more file or directory paths. |
 | `gd-tools format` | Format GDScript files using gdformat with check and diff modes. Accepts one or more file or directory paths. |
+| `gd-tools check` | Run format check, lint, and tests sequentially in one pass, reusing the `format`/`lint`/`test` runners. Exit 0 when every stage that ran passed, 1 when any stage fails, 2 on configuration/environment errors (including every stage skipped). Flags: `--skip-format`/`--skip-lint`/`--skip-test`, `--coverage`, `--changed`, `--fail-fast` (stops at the first failing stage; later stages are reported skipped), `--no-cache`, `--jobs`/`-j N`, and `--report-format text\|json\|sarif\|github-actions`. Root `--json` puts the aggregate report in the envelope `data.stages`; `--report-format sarif` emits one SARIF 2.1.0 document on stdout combining format findings, lint issues, and test failures for code-scanning upload. |
 | `gd-tools coverage` | Coverage subcommands -- `report`, `merge`, `show`, `save-baseline`, `diff` (baseline comparison for CI regression gates; with `--patch`, PR-scoped coverage over changed lines), and `run` (collect coverage during a manual playtest session). |
 | `gd-tools config` | Configuration management -- `show` (display resolved config), `validate` (check config validity), `schema` (print or write the JSON Schema for `gd-tools.toml`). |
 | `gd-tools version` | Display versions of all gd-tools components (gd-tools, Godot, gdtoolkit, Python) in a table or JSON. |
 | `gd-tools completion` | Generate shell completion scripts for bash, zsh, fish, or PowerShell. |
+
+### One-Command Check (format + lint + test)
+
+```bash
+gd-tools check                              # format check, lint, then tests
+gd-tools check --skip-test                  # static checks only (no Godot run)
+gd-tools check --fail-fast                  # stop at the first failing stage
+gd-tools check --coverage --changed         # test stage: coverage, changed files only
+gd-tools --json check                       # aggregate report in envelope data.stages
+gd-tools check --report-format sarif > results.sarif   # code-scanning upload (stdout stays pure SARIF)
+gd-tools check --report-format github-actions          # PR annotations for every stage
+```
+
+Exit codes: `0` all stages that ran passed, `1` any stage failed, `2`
+configuration/environment error (bad config, missing Godot, or all stages
+skipped). With `--fail-fast`, stages after the first failure are reported
+as skipped with reason `fail-fast` in both the text summary and the JSON
+payload. See the [user guide](./docs/USER_GUIDE.md) for the full `check`,
+`doctor --fix`, `addons`, and SARIF recipes.
 
 ### Selecting and Filtering Tests
 

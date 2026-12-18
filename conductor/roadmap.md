@@ -22,7 +22,7 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-9 | Add unified check command, doctor --fix, addons update, and JSON/SARIF parity | feature | high | RM-1 | — | user |
+
 | RM-15 | Publish reusable cached GitHub Action (setup-gd-tools) | feature | medium | RM-7 | — | user |
 
 ## Later
