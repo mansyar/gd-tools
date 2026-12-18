@@ -2,7 +2,7 @@
   "id": "20261219-unified-check-doctor-fix-addons-sarif",
   "title": "Add unified check command, doctor --fix, addons update, and JSON/SARIF parity",
   "type": "feature",
-  "status": "new",
+  "status": "in_progress",
   "priority": "high",
   "depends_on": [
     "20261214-cli-discovery-config-bugs"
