@@ -14,14 +14,14 @@
 - **Covers:** FR-1, FR-2, NFR-1, AC-1, AC-2
 - **Touches:** `src/gd_tools/coverage/html_reporter.py`, `src/gd_tools/coverage/templates/file.html`, `src/gd_tools/coverage/templates/index.html`, `tests/unit/test_html_reporter.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit -q`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P1.T1: Upgrade `build_line_views()` for full source lines** — covers: FR-1, AC-1
-  - [ ] **P1.T1.1: Write failing unit tests for full `1..N` context lines, neutral styling, preserved hit/branch/exclusion state, and empty-source fallback**
-  - [ ] **P1.T1.2: Update `build_line_views()` to fill non-tracked source lines with `css_class="context"` when `source_lines` is non-empty**
-- [ ] **P1.T2: Upgrade `file.html` anchors, context styles, and view toggles** — covers: FR-2, NFR-1, AC-2
-  - [ ] **P1.T2.1: Add neutral `context` line styles, `#L<n>` anchors, uncovered jump links, and inline Full / Tracked / Uncovered toggle controls**
-  - [ ] **P1.T2.2: Add template tests verifying full source rendering, escaping, anchor links, and zero external asset URLs**
+- [x] **P1.T1: Upgrade `build_line_views()` for full source lines** — covers: FR-1, AC-1
+  - [x] **P1.T1.1: Write failing unit tests for full `1..N` context lines, neutral styling, preserved hit/branch/exclusion state, and empty-source fallback**
+  - [x] **P1.T1.2: Update `build_line_views()` to fill non-tracked source lines with `css_class="context"` when `source_lines` is non-empty**
+- [x] **P1.T2: Upgrade `file.html` anchors, context styles, and view toggles** — covers: FR-2, NFR-1, AC-2
+  - [x] **P1.T2.1: Add neutral `context` line styles, `#L<n>` anchors, uncovered jump links, and inline Full / Tracked / Uncovered toggle controls**
+  - [x] **P1.T2.2: Add template tests verifying full source rendering, escaping, anchor links, and zero external asset URLs**
 
 ## Phase 2: Multi-Format `coverage report` Output and Documentation
 
