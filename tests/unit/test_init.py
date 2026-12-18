@@ -723,6 +723,7 @@ def test_run_init_full_flow_with_mocks(tmp_path: Path):
         patch("gd_tools.init.find_project_root", return_value=tmp_path),
         patch("gd_tools.init.load_config", return_value=config),
         patch("gd_tools.init.find_godot", return_value=mock_info),
+        patch("gd_tools.init.scaffold_agent_onboarding") as mock_scaffold,
         patch("gd_tools.init.install_native_test_addon") as mock_native,
         patch("gd_tools.init.install_coverage_addon") as mock_cov,
         patch("gd_tools.init.create_config_file") as mock_create_config,
@@ -730,9 +731,20 @@ def test_run_init_full_flow_with_mocks(tmp_path: Path):
         patch("gd_tools.init.create_data_dir") as mock_data_dir,
         patch("gd_tools.init.print_summary") as mock_summary,
     ):
-        run_init()
+        mock_scaffold.return_value = {
+            "agents_md": tmp_path / "AGENTS.md",
+            "skill_path": tmp_path / ".agents/skills/gd-tools/SKILL.md",
+        }
+        result = run_init()
 
     # All functions should be called
+    mock_scaffold.assert_called_once_with(
+        tmp_path, skill_dir=".agents/skills/gd-tools"
+    )
+    assert result == {
+        "agents_md": tmp_path / "AGENTS.md",
+        "skill_path": tmp_path / ".agents/skills/gd-tools/SKILL.md",
+    }
     mock_native.assert_called_once_with(tmp_path)
     mock_cov.assert_called_once()
     mock_create_config.assert_called_once()
@@ -1112,3 +1124,167 @@ def test_pyproject_package_data_includes_plugin_cfg():
     patterns = package_data["gd_tools.addons"]
     assert "gd-tools-editor/plugin.cfg" in patterns
     assert "gd-tools-editor/*.gd" in patterns
+
+
+# --- run_init agent onboarding scaffolding ---
+
+
+def _run_init_with_mocks(
+    tmp_path: Path, *, mock_scaffold: bool = True, **kwargs
+):
+    """Run ``run_init`` with deployment steps mocked; return (result, mocks)."""
+    from contextlib import ExitStack
+
+    (tmp_path / "project.godot").write_text("config_version=5\n")
+    config = GdToolsConfig()
+    mock_info = GodotInfo(path="/usr/bin/godot", version="4.5.1", is_valid=True)
+    mocks = {}
+    with ExitStack() as stack:
+
+        def _patch(name, target, **patch_kwargs):
+            mocks[name] = stack.enter_context(patch(target, **patch_kwargs))
+
+        _patch("root", "gd_tools.init.find_project_root", return_value=tmp_path)
+        _patch("config", "gd_tools.init.load_config", return_value=config)
+        _patch("godot", "gd_tools.init.find_godot", return_value=mock_info)
+        _patch("native", "gd_tools.init.install_native_test_addon")
+        _patch("editor", "gd_tools.init.install_editor_plugin")
+        _patch("coverage", "gd_tools.init.install_coverage_addon")
+        _patch("create_config", "gd_tools.init.create_config_file")
+        _patch("gen_rcs", "gd_tools.init.generate_lint_format_rcs")
+        _patch("data_dir", "gd_tools.init.create_data_dir")
+        _patch("summary", "gd_tools.init.print_summary")
+        if mock_scaffold:
+            _patch(
+                "scaffold",
+                "gd_tools.init.scaffold_agent_onboarding",
+                return_value={
+                    "agents_md": tmp_path / "AGENTS.md",
+                    "skill_path": (
+                        tmp_path
+                        / ".agents"
+                        / "skills"
+                        / "gd-tools"
+                        / "SKILL.md"
+                    ),
+                },
+            )
+        result = run_init(**kwargs)
+    return result, mocks
+
+
+def _summary_actions(mock_summary) -> list:
+    call_args = mock_summary.call_args
+    return call_args.args[1] if call_args.args else call_args.kwargs["actions"]
+
+
+def test_run_init_scaffolds_agent_onboarding_by_default(tmp_path: Path):
+    """Agent onboarding scaffolding is on by default and summarized."""
+    result, mocks = _run_init_with_mocks(tmp_path)
+
+    mocks["scaffold"].assert_called_once_with(
+        tmp_path, skill_dir=".agents/skills/gd-tools"
+    )
+    assert result["agents_md"] == tmp_path / "AGENTS.md"
+    assert (
+        result["skill_path"]
+        == tmp_path / ".agents" / "skills" / "gd-tools" / "SKILL.md"
+    )
+    actions = _summary_actions(mocks["summary"])
+    assert any("AGENTS.md" in a for a in actions)
+    assert any("agent" in a.lower() for a in actions)
+
+
+def test_run_init_agent_setup_false_skips_scaffolding(tmp_path: Path):
+    """``agent_setup=False`` skips scaffolding and returns null paths."""
+    result, mocks = _run_init_with_mocks(tmp_path, agent_setup=False)
+
+    mocks["scaffold"].assert_not_called()
+    assert result == {"agents_md": None, "skill_path": None}
+    actions = _summary_actions(mocks["summary"])
+    assert not any("AGENTS.md" in a for a in actions)
+
+
+def test_run_init_passes_custom_skill_dir_to_scaffolding(tmp_path: Path):
+    """A custom ``skill_dir`` is forwarded to the scaffolding helper."""
+    result, mocks = _run_init_with_mocks(tmp_path, skill_dir="skills/custom")
+
+    mocks["scaffold"].assert_called_once_with(
+        tmp_path, skill_dir="skills/custom"
+    )
+    assert result["agents_md"] == tmp_path / "AGENTS.md"
+
+
+def test_run_init_real_scaffolding_default_and_idempotent(tmp_path: Path):
+    """Real scaffolding writes AGENTS.md + skill once, even on re-run."""
+    result, _mocks = _run_init_with_mocks(tmp_path, mock_scaffold=False)
+
+    agents_md = tmp_path / "AGENTS.md"
+    skill_path = tmp_path / ".agents" / "skills" / "gd-tools" / "SKILL.md"
+    assert result == {"agents_md": agents_md, "skill_path": skill_path}
+    content = agents_md.read_text(encoding="utf-8")
+    assert content.count("<!-- gd-tools:start -->") == 1
+    assert content.count("<!-- gd-tools:end -->") == 1
+    assert "name: gd-tools" in skill_path.read_text(encoding="utf-8")
+
+    first_agents = agents_md.read_bytes()
+    first_skill = skill_path.read_bytes()
+    _run_init_with_mocks(tmp_path, mock_scaffold=False)
+    assert agents_md.read_bytes() == first_agents
+    assert skill_path.read_bytes() == first_skill
+
+
+def test_run_init_no_agent_setup_creates_no_agent_files(tmp_path: Path):
+    """``agent_setup=False`` (real helper) creates no AGENTS.md or skill dir."""
+    result, _mocks = _run_init_with_mocks(
+        tmp_path, mock_scaffold=False, agent_setup=False
+    )
+
+    assert result == {"agents_md": None, "skill_path": None}
+    assert not (tmp_path / "AGENTS.md").exists()
+    assert not (tmp_path / ".agents").exists()
+
+
+def test_run_init_invalid_skill_dir_raises_config_error_exit_2(tmp_path: Path):
+    """A traversing ``skill_dir`` raises ConfigError (exit 2) before deploying."""
+    from gd_tools.errors import ConfigError
+
+    (tmp_path / "project.godot").write_text("config_version=5\n")
+    config = GdToolsConfig()
+    mock_info = GodotInfo(path="/usr/bin/godot", version="4.5.1", is_valid=True)
+
+    with (
+        patch("gd_tools.init.find_project_root", return_value=tmp_path),
+        patch("gd_tools.init.load_config", return_value=config),
+        patch("gd_tools.init.find_godot", return_value=mock_info),
+        patch("gd_tools.init.install_native_test_addon") as mock_native,
+        patch("gd_tools.init.print_summary"),
+        pytest.raises(ConfigError) as exc_info,
+    ):
+        run_init(skill_dir="../outside")
+
+    assert exc_info.value.exit_code == 2
+    assert not (tmp_path / "AGENTS.md").exists()
+    mock_native.assert_not_called()
+
+
+def test_run_init_godot_gating_blocks_scaffolding(tmp_path: Path):
+    """Godot detection still gates init: no scaffolding when Godot is missing."""
+    (tmp_path / "project.godot").write_text("config_version=5\n")
+    config = GdToolsConfig()
+
+    with (
+        patch("gd_tools.init.find_project_root", return_value=tmp_path),
+        patch("gd_tools.init.load_config", return_value=config),
+        patch(
+            "gd_tools.init.find_godot",
+            side_effect=GodotNotFoundError("godot not found"),
+        ),
+        patch("gd_tools.init.scaffold_agent_onboarding") as mock_scaffold,
+        patch("gd_tools.init.install_native_test_addon") as mock_native,
+        pytest.raises(GodotNotFoundError),
+    ):
+        run_init()
+
+    mock_scaffold.assert_not_called()
+    mock_native.assert_not_called()

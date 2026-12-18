@@ -57,13 +57,19 @@ The `init` command performs the following steps:
 1. Detects the project root by walking up from the current directory to
    find `project.godot`.
 2. Detects the installed Godot version.
-3. Deploys the bundled `addons/gd-tools-test/` native test addon.
-4. Deploys the `gd-tools-coverage` addon into `addons/gd-tools-coverage/`
+3. Scaffolds agent onboarding (on by default): a managed block in
+   `AGENTS.md` between `<!-- gd-tools:start -->` and
+   `<!-- gd-tools:end -->` markers, plus the bundled gd-tools skill at
+   `.agents/skills/gd-tools/SKILL.md`. Pass `--no-agent-setup` to skip both,
+   or `--skill-dir <dir>` to install the skill under a different
+   project-relative directory.
+4. Deploys the bundled `addons/gd-tools-test/` native test addon.
+5. Deploys the `gd-tools-coverage` addon into `addons/gd-tools-coverage/`
    (including a `_version.txt` file for staleness detection).
-5. Creates `gd-tools.toml` with native runtime defaults if absent.
-6. Generates `gdlintrc` and `gdformatrc` exclude files.
-7. Creates the `.gd-tools/` working directory.
-8. Leaves GUT, `.gutconfig.json`, and the legacy coverage autoload uninstalled.
+6. Creates `gd-tools.toml` with native runtime defaults if absent.
+7. Generates `gdlintrc` and `gdformatrc` exclude files.
+8. Creates the `.gd-tools/` working directory.
+9. Leaves GUT, `.gutconfig.json`, and the legacy coverage autoload uninstalled.
 
 Existing GUT suites cannot run: the compatibility bridge was removed in
 v0.6.0 and `gd-tools init` never installs GUT. Migrate legacy suites with
@@ -329,7 +335,7 @@ Initialize or update the `gd-tools` configuration in a Godot project.
 **Usage:**
 
 ```bash
-gd-tools init [--non-interactive]
+gd-tools init [--non-interactive] [--no-agent-setup] [--skill-dir SKILL_DIR]
 ```
 
 **Flags:**
@@ -337,6 +343,8 @@ gd-tools init [--non-interactive]
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--non-interactive` | flag | `false` | Run without interactive prompts. |
+| `--no-agent-setup` | flag | `false` | Skip agent onboarding scaffolding (no `AGENTS.md` block, no skill install). |
+| `--skill-dir` | string | `.agents/skills/gd-tools` | Project-relative directory the bundled gd-tools skill is installed into. Must stay inside the project root. |
 
 **Examples:**
 
@@ -346,7 +354,36 @@ gd-tools init
 
 # Non-interactive (for CI/CD pipelines)
 gd-tools init --non-interactive
+
+# Skip agent onboarding scaffolding
+gd-tools init --non-interactive --no-agent-setup
+
+# Install the bundled skill under a custom directory
+gd-tools init --skill-dir skills/gd-tools
 ```
+
+**Agent Onboarding Scaffolding:**
+
+Unless `--no-agent-setup` is passed, `init` maintains a managed block in
+the project-root `AGENTS.md`, delimited by `<!-- gd-tools:start -->` and
+`<!-- gd-tools:end -->` HTML comments. Everything outside the markers is
+left untouched, and re-running `init` rewrites only the block contents. A
+malformed block (for example, a start marker with no end marker) is an
+error (exit 2) rather than being overwritten.
+
+The same run installs the bundled gd-tools skill (`SKILL.md`) into
+`.agents/skills/gd-tools/` by default, or into `--skill-dir` when given.
+The skill directory must resolve inside the project root; an empty value
+or one that escapes the root (such as `../outside`) fails with exit 2
+before anything is written. If you have customized an installed
+`SKILL.md`, re-running `init` backs it up to
+`<skill_dir>/.backups/SKILL.md.bak` before restoring the bundled version.
+
+With `--json`, the `data` payload includes `agent_setup` (boolean),
+`agents_md`, and `skill_path`. The two paths are project-relative POSIX
+strings when scaffolding runs (for example `AGENTS.md` and
+`.agents/skills/gd-tools/SKILL.md`) and `null` when `--no-agent-setup`
+skips it.
 
 **Exit Codes:**
 
