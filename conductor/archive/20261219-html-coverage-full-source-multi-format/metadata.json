@@ -1,0 +1,33 @@
+{
+  "id": "20261219-html-coverage-full-source-multi-format",
+  "title": "Upgrade HTML coverage report with full source context and multi-format output",
+  "type": "feature",
+  "status": "complete",
+  "priority": "medium",
+  "depends_on": [
+    "20261214-coverage-accuracy-report-fixes"
+  ],
+  "created_at": "2026-12-18T20:55:29Z",
+  "updated_at": "2026-12-18T21:32:32Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "feat/20261219-html-coverage-full-source-multi-format",
+  "base_branch": "main",
+  "base_sha": "d5dd0f3dfc35623f307c6b00f9e9a13dbf31b78f",
+  "progress": {
+    "phases_total": 2,
+    "phases_verified": 0,
+    "tasks_total": 4,
+    "tasks_done": 0
+  },
+  "last_checkpoint": null,
+  "review_verdict": null,
+  "review_rounds": 0,
+  "doc_sync": "pending",
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/71",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-18T21:32:32Z",
+  "archive_path": "conductor/archive/20261219-html-coverage-full-source-multi-format"
+}
