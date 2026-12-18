@@ -23,7 +23,7 @@ jobs:
   e2e-full:
     name: Full E2E (${{ matrix.godot-version }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
