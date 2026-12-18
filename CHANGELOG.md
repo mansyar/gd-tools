@@ -1,3 +1,110 @@
+## v1.0.0 (2026-12-19)
+
+First Production/Stable release. Summarizes the 16 tracks merged since
+v0.10.0 (PRs #57–#72), plus this release's CI hardening and the two
+deferred PR #69 review findings resolved below.
+
+### Added
+
+- **json**: Universal root `--json` envelope (`gd-tools --json <command>`
+  emits one versioned `schema_version: 1` object on stdout for every
+  subcommand, success or failure), strict stdout/stderr hygiene in JSON
+  mode, structured `data` payloads across the CLI, and compact
+  agent-oriented failure and uncovered-line/branch summaries (#69).
+- **check**: New unified `gd-tools check` quality gate (format check,
+  lint, then test), safe idempotent `gd-tools doctor --fix`, managed
+  addon lifecycle via `gd-tools addons status|update`, and SARIF 2.1.0
+  output parity (`--report-format sarif` for `lint` and `check`) (#72).
+- **init**: Agent onboarding scaffolding — `gd-tools init` now deploys a
+  bundled gd-tools skill and maintains a marker-delimited managed block
+  in `AGENTS.md` (`.agents/skills/gd-tools/SKILL.md` by default;
+  `--skill-dir` overrides, `--no-agent-setup` skips) (#70).
+- **watch**: Static GDScript/scene/resource dependency graph drives
+  `gd-tools test --changed` and `--watch` v2: transitive affected-suite
+  selection, watching `.tscn`/`.tres`/`project.godot` and atomic-save
+  `moved` events, multi-file narrowing through the graph, preserved
+  `--min-branch`, and interactive TTY hotkeys (#68).
+- **coverage**: HTML reports render full source context (all lines with
+  neutral context styling, `#L<n>` anchors, and Full source / Tracked
+  only / Uncovered-partial toggles), and `coverage report` accepts
+  repeatable and/or comma-separated multi-format `--report-format`
+  output in a single pass (#71).
+- **editor**: Interactive Suite → Test tree in the editor plugin dock
+  with per-test status/duration, click-to-jump from failures to the
+  failing script and line, Run File / Run Selected actions, and Lint /
+  Format actions through the existing pipe runner (#67).
+- **test**: Orphan-node leak detection (`assert_no_new_orphans()`,
+  per-test orphan diagnostics, opt-in `--strict-orphans` /
+  `[test].strict_orphans`), `auto_free()`/`autofree()` cleanup helpers,
+  and `expect_push_error()` with runner logger interception (#61).
+- **test**: Expanded `GdToolsTest` assertion surface for Godot types
+  (math-type `assert_almost_eq`/`assert_almost_ne`, instance/type/
+  emptiness/freed/string/match assertions), deep-recording doubles and
+  spies, complete Godot built-in snapshot serialization, and
+  `--snapshot-check` / `[test].snapshot_check` CI enforcement (#65).
+- **lint/format/coverage**: Hash-first incremental coverage plan cache
+  (zero AST parses on hits, per-file reuse on partial misses) and
+  thread-safe content-hash caching with parallel execution
+  (`--jobs`/`-j`, `--no-cache`) for `lint` and `format` (#63).
+
+### Changed
+
+- **coverage**: Plan schema `PLAN_VERSION` is now 10: boolean-operator
+  entry sites are emitted as `<op>_site` points excluded from branch
+  denominators, and cached plans regenerate automatically. JSON reports
+  are written to `coverage_report.json` so they no longer overwrite the
+  raw runtime `coverage.json` (#60).
+- **coverage**: Native and playtest collectors unified behind one shared
+  `coverage_core.gd` module; playtest `coverage run` now enforces the
+  same addon/autoload/Godot-version gates and omission reconciliation as
+  native runs, and CLI startup checks both managed addons (#62).
+- **editor**: The dock captures live CLI stdout/stderr through
+  `OS.execute_with_pipe()` with Stop/cancel, resolves the CLI via
+  EditorSettings → project venv → `PATH`, guards against stale
+  artifacts, and aligns heatmap/dock summaries with coverage schema v10
+  reporting (#64).
+- **release**: Package and editor plugin versions bumped to `1.0.0`
+  with the `Development Status :: 5 - Production/Stable` classifier;
+  nightly E2E timeout raised to 30 minutes.
+
+### Removed
+
+- No public CLI commands or flags were removed in this release.
+  Internally, dead GUT-era spike fixtures and brittle meta-tests were
+  pruned from the unit suite, and config-schema generation was decoupled
+  from the package version string, with the checked-in schema snapshot
+  retained (#58).
+
+### Fixed
+
+- **cli/discovery/config**: Eight correctness bugs — single-file and
+  `--project` handling in `lint`/`format` (including generated
+  pre-commit hooks), valid YAML `gdformatrc` generation, `clean
+  --snapshots` reporting, `format` safety-check enforcement, `doctor`
+  critical-only exit codes and config validation, `migrate` crash
+  outside a project, and `version` honoring `[godot].binary` (#57).
+- **native/cache**: Ten native-runtime, orchestrator, and cache bugs —
+  parameterized-signal waits, zero-argument assertion matching, snapshot
+  diff direction, error-path formatting, `method[case]` selection,
+  error-over-failed precedence, `--exitfirst --parallel` draining,
+  report-before-threshold rendering, and preflight/import cache
+  invalidation (#59).
+- **coverage**: Line/branch accounting now aligns across terminal, JSON,
+  HTML, LCOV, and Cobertura reports — post-header tracker placement,
+  per-arm LCOV/Cobertura records, deduplicated per-line summaries, and
+  ANSI-free `coverage_report.txt` (#60).
+- **test**: `use_parameters` single-case preflight selection and
+  `after_each` failure classification as `error` (exit 2), restoring the
+  native-runtime contract the E2E suite asserts (#66).
+- **json (deferred PR #69 findings, resolved in this release)**:
+  `R2-M1` — subcommand-local `--json` (e.g. `config show --json`) is no
+  longer misclassified as root `--json` by `GdToolsGroup.main()`;
+  `R2-M2` — downstream `MigrationScanError` blocks in `migrate` now call
+  `capture_error(e)`, preserving the structured error in root `--json`
+  envelopes.
+- **ci**: Removed the load-sensitive sub-50ms wall-clock assertion from
+  the native-ordering test (large-suite correctness checks retained).
+
 ## v0.10.0 (2026-10-27)
 
 ### Feat
