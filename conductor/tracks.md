@@ -405,4 +405,4 @@ _Archived tracks live in `./archive/`._
 
 - [x] **Track: Add universal --json CLI envelope, strict stdout/stderr hygiene, and compact agent failure & uncovered-coverage output** — [20261215-universal-json-envelope-agent-output](./archive/20261215-universal-json-envelope-agent-output/index.md) — feature — high
 
-- [~] **Track: Add agent onboarding scaffolding (AGENTS.md snippet and bundled gd-tools skill) in gd-tools init** — [20261219-init-agent-onboarding-scaffolding](./tracks/20261219-init-agent-onboarding-scaffolding/index.md) — feature — medium
+- [x] **Track: Add agent onboarding scaffolding (AGENTS.md snippet and bundled gd-tools skill) in gd-tools init** - [20261219-init-agent-onboarding-scaffolding](./archive/20261219-init-agent-onboarding-scaffolding/index.md) - feature - medium
