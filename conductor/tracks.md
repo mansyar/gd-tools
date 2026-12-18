@@ -404,3 +404,5 @@ _Archived tracks live in `./archive/`._
 - [x] **Track: Build GDScript/scene dependency graph for --changed and interactive --watch v2** — [20261215-dep-graph-changed-watch-v2](./archive/20261215-dep-graph-changed-watch-v2/index.md) — feature — medium
 
 - [x] **Track: Add universal --json CLI envelope, strict stdout/stderr hygiene, and compact agent failure & uncovered-coverage output** — [20261215-universal-json-envelope-agent-output](./archive/20261215-universal-json-envelope-agent-output/index.md) — feature — high
+
+- [ ] **Track: Add unified check command, doctor --fix, addons update, and JSON/SARIF parity** — [20261219-unified-check-doctor-fix-addons-sarif](./tracks/20261219-unified-check-doctor-fix-addons-sarif/index.md) — feature — high

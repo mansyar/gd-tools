@@ -1,0 +1,56 @@
+# Add unified check command, doctor --fix, addons update, and JSON/SARIF parity — Implementation Plan
+
+> **Branch:** `feat/20261219-unified-check-doctor-fix-addons-sarif`
+> **Base:** `main` @ `d5dd0f3dfc35623f307c6b00f9e9a13dbf31b78f`
+>
+> Phase states are `pending`, `in_progress`, `verified`, `failed`, or `blocked`.
+> Only the primary agent writes this file. Phase subagents report results and the
+> primary records them.
+
+## Phase 1: SARIF 2.1.0 Formatter and Lint Parity
+
+- **Goal:** Add a shared SARIF 2.1.0 serializer and wire `--report-format sarif` into `gd-tools lint`.
+- **Depends on:** none
+- **Covers:** FR-4, NFR-1, NFR-2, AC-4
+- **Touches:** `src/gd_tools/sarif.py`, `src/gd_tools/lint_runner.py`, `src/gd_tools/commands/lint.py`, `tests/unit/test_sarif.py`, `tests/unit/test_lint_runner.py`, `tests/unit/test_cli_json_payloads.py`
+- **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit -q`
+- **Status:** pending
+
+- [ ] **P1.T1: Add shared SARIF 2.1.0 builder** — covers: FR-4, NFR-2
+  - [ ] **P1.T1.1: Write failing unit tests for SARIF schema, rules, locations, severities, and empty results**
+  - [ ] **P1.T1.2: Implement `src/gd_tools/sarif.py` with lint and check-format result conversion**
+- [ ] **P1.T2: Wire `--report-format sarif` into `lint_runner` and `commands/lint.py`** — covers: FR-4, NFR-1, AC-4
+  - [ ] **P1.T2.1: Add `format_lint_sarif()` helper and CLI choice `"sarif"`**
+  - [ ] **P1.T2.2: Verify default text/json/github-actions behavior is unchanged and root `--json` payload stays valid**
+
+## Phase 2: `doctor --fix` and `addons status|update`
+
+- **Goal:** Add safe idempotent `doctor --fix` remediation and the `gd-tools addons` command group reusing `init.py` installers without editing `init.py`.
+- **Depends on:** Phase 1
+- **Covers:** FR-2, FR-3, FR-4, NFR-1, AC-2, AC-3, AC-5
+- **Touches:** `src/gd_tools/doctor.py`, `src/gd_tools/commands/doctor.py`, `src/gd_tools/addons_manager.py`, `src/gd_tools/commands/addons.py`, `src/gd_tools/cli.py`, `tests/unit/test_doctor.py`, `tests/unit/test_addons_command.py`, `tests/unit/test_cli_json_payloads.py`
+- **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit tests/integration -q`
+- **Status:** pending
+
+- [ ] **P2.T1: Implement safe idempotent `doctor --fix`** — covers: FR-2, NFR-1, AC-2
+  - [ ] **P2.T1.1: Add `fix_doctor_issues()` mapping fixable checks to existing `init.py` / `config.py` helpers**
+  - [ ] **P2.T1.2: Wire `--fix` into `commands/doctor.py` with before/after reporting and `--json` payload fields**
+- [ ] **P2.T2: Implement `gd-tools addons status` and `gd-tools addons update`** — covers: FR-3, FR-4, AC-3, AC-5
+  - [ ] **P2.T2.1: Add `src/gd_tools/addons_manager.py` inspecting and updating coverage, native test, and editor addons via `init.py`**
+  - [ ] **P2.T2.2: Add `src/gd_tools/commands/addons.py` with `--check`, `--dry-run`, and root `--json` envelope parity, and register in `cli.py`**
+
+## Phase 3: Unified `gd-tools check` Command and Documentation
+
+- **Goal:** Add `gd-tools check` aggregating format check, lint, and test with `--json` and SARIF parity, then update living docs.
+- **Depends on:** Phase 2
+- **Covers:** FR-1, FR-4, FR-5, AC-1, AC-4, AC-5, AC-6
+- **Touches:** `src/gd_tools/commands/check.py`, `src/gd_tools/cli.py`, `tests/unit/test_check_command.py`, `tests/integration/test_check_cli.py`, `README.md`, `docs/USER_GUIDE.md`
+- **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit tests/integration -q`
+- **Status:** pending
+
+- [ ] **P3.T1: Implement `gd-tools check` command** — covers: FR-1, FR-4, AC-1, AC-4, AC-5
+  - [ ] **P3.T1.1: Write failing unit and integration tests for stage orchestration, skip flags, `--fail-fast`, exit codes `0`/`1`/`2`, `--json`, and `--report-format sarif`**
+  - [ ] **P3.T1.2: Implement `src/gd_tools/commands/check.py` reusing `run_format`, `run_lint`, native test runner, and `sarif.py`, and register in `cli.py`**
+- [ ] **P3.T2: Document `check`, `doctor --fix`, `addons`, and SARIF** — covers: FR-5, AC-6
+  - [ ] **P3.T2.1: Update `README.md` command table and examples**
+  - [ ] **P3.T2.2: Update `docs/USER_GUIDE.md` with flags, exit codes, and CI/SARIF recipes**
