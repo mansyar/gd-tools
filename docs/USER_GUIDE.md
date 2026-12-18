@@ -2494,8 +2494,9 @@ gd-tools check [PATHS]... [OPTIONS]
 - `text` (default): per-stage results plus a summary line per stage
   (`format: passed`, `lint: failed`, `test: skipped (fail-fast)`, ...).
 - `json`: the aggregate payload alone on stdout --
-  `{all_passed, status, failed_stages, skipped_stages, stages: {format:
-  {...}, lint: {...}, test: {...}}}` -- even without root `--json`.
+  `{all_passed, status, exit_code, failed_stages, error_stages,
+  skipped_stages, stages: {format: {...}, lint: {...}, test: {...}}}` --
+  even without root `--json`.
 - `sarif`: one SARIF 2.1.0 document on stdout combining format findings
   (rule `format-check`), lint issues (their lint rule ids), and test
   failures (rule `test-failure`). Human-readable stage output goes to
