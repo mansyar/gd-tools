@@ -266,6 +266,28 @@ the [User Guide](./docs/USER_GUIDE.md#34-test) for the full flag reference and
 [Roadmap](./docs/ROADMAP.md#native-runtime-transition-completed-foundation)
 for what is planned.
 
+### Coverage Reports
+
+```bash
+gd-tools coverage report                              # configured [coverage].format
+gd-tools coverage report --report-format html,lcov    # HTML + LCOV in one run
+gd-tools coverage report --report-format html --report-format cobertura
+```
+
+`--report-format` accepts repeatable and comma-separated values
+(case-insensitive, duplicates removed); every requested format is
+written to `--output-dir` and its path is printed. `--html-open` opens
+the HTML report when `html` is among the requested formats. The hidden
+`--format` alias remains single-value for backwards compatibility and
+cannot be combined with `--report-format`.
+
+The HTML report is self-contained (all CSS/JS inlined): per-file pages
+show the full source with neutral context lines for non-tracked code,
+`#L<n>` line anchors, and **Full source**, **Tracked only**, and
+**Uncovered / partial** view toggles. See the
+[User Guide](./docs/USER_GUIDE.md#371-coverage-report) for all formats
+and flags.
+
 ### Verbosity Control
 
 `gd-tools` supports two global flags that control output verbosity. Place

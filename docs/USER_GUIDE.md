@@ -1416,12 +1416,13 @@ gd-tools coverage report [OPTIONS]
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--report-format` | choice | Config `[coverage].format` | Output format for the report: `text`, `html`, `lcov`, `cobertura`, `json`, or `github-actions`. Invalid values fail fast with a usage error. |
+| `--report-format` | choice, repeatable | Config `[coverage].format` | Output format(s) for the report: `text`, `html`, `lcov`, `cobertura`, `json`, or `github-actions`. May be repeated and/or comma-separated (e.g. `--report-format html,lcov` or two `--report-format` flags); values are case-insensitive and duplicates are removed. Invalid or empty values fail fast with a usage error (exit 2). |
 | `--output-dir` | string | Config `[coverage].output_dir` | Directory to write the report to. |
-| `--html-open` | flag | off | Open the generated HTML report in the default browser. Only applies with the `html` format; suppressed when stdout is not a terminal (e.g. in CI), so it is safe to leave in scripts. Open failures never change the exit code. |
+| `--html-open` | flag | off | Open the generated HTML report in the default browser. Only applies when `html` is among the requested formats; suppressed when stdout is not a terminal (e.g. in CI), so it is safe to leave in scripts. Open failures never change the exit code. |
 
 > **Note:** `--format` remains as a hidden backwards-compatible alias
-> for `--report-format` on this command. Supplying both is an error.
+> for `--report-format` on this command. It stays single-value, and
+> supplying both `--format` and `--report-format` is an error.
 > Prefer `--report-format`, which is the canonical flag across all
 > `coverage` subcommands (`report`, `run`, `diff`).
 
@@ -1433,6 +1434,15 @@ stripped, per-arm `condition-coverage`); `text` → `coverage_report.txt`
 (the raw `coverage.json` data file is left intact); `github-actions` →
 `coverage.github-actions.txt`. Lines shared by several tracking points
 count once, with the maximum hits across those points, in every format.
+
+Request several formats in one run with a comma-separated value
+(`--report-format html,lcov`) or repeated flags
+(`--report-format html --report-format lcov`); every requested format is
+written to `--output-dir` and its path is printed (`Report written to:`
+once per artifact). With `--json`, the payload keeps the single-format
+`format`/`output_path` fields (the first requested format) and adds
+`formats`/`output_paths` listing every requested format and written
+path.
 
 **Examples:**
 
@@ -1451,6 +1461,12 @@ gd-tools coverage report --report-format html --output-dir reports/coverage
 
 # Generate and open the HTML report in the default browser
 gd-tools coverage report --report-format html --html-open
+
+# Generate HTML and LCOV reports in a single run
+gd-tools coverage report --report-format html,lcov
+
+# Same, with repeated flags
+gd-tools coverage report --report-format html --report-format lcov
 ```
 
 **Exit Codes:**
@@ -1458,7 +1474,7 @@ gd-tools coverage report --report-format html --html-open
 | Code | Condition |
 |---|---|
 | 0 | Report generated successfully. |
-| 2 | Configuration or environment error, or no coverage data found. |
+| 2 | Configuration or environment error, no coverage data found, an invalid or empty `--report-format` value, or `--format` combined with `--report-format`. |
 
 **HTML report:**
 
@@ -1470,8 +1486,16 @@ summary plus one page per measured file:
   and missed line/branch counts, sortable by any column and filterable by
   path substring, plus project totals. Files with no branch points are
   labeled; targets omitted from analysis are listed with their reason and fix.
-- **Per-file pages** — source lines colored by coverage state, with
-  line-level anchors from the dashboard and the uncovered-lines panel.
+- **Per-file pages** — the full source of each measured file, with
+  lines colored by coverage state and non-tracked lines rendered as
+  neutral context lines across the whole file. Every source line carries
+  a `#L<n>` anchor, and the uncovered-lines panel links directly to each
+  uncovered and partially covered line.
+- **Source view toggles** — inline **Full source** / **Tracked only** /
+  **Uncovered / partial** toggles switch between the complete file, only
+  the lines tracked for coverage, and only the uncovered and partially
+  covered lines. The toggles are view-only and never change the coverage
+  totals.
 - **Branch-arm detail** — uncovered branches are labeled to match the
   terminal report (`if`/`elif`/`else`, ternary true/false, `and`/`or`
   right-operand/short-circuit arm, `assert_true`/`assert_false`), with
