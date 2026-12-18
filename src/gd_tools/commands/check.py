@@ -111,15 +111,31 @@ def _stage_output(report_format: str) -> Iterator[None]:
 
 
 def _parse_location(location: str | None) -> tuple[str, int | None, int | None]:
-    """Split a compact-failure location into (uri, line, column)."""
+    """Split a compact-failure location into (uri, line, column).
+
+    Trailing numeric ``:line``/``:col`` segments are consumed one at a
+    time from the right, so colons inside the path itself (``res://``
+    prefixes, Windows drive letters) are preserved.
+    """
     if not location:
         return "", None, None
-    parts = location.rsplit(":", 2)
-    if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
-        return parts[0], int(parts[1]), int(parts[2])
-    if len(parts) == 2 and parts[1].isdigit():
-        return parts[0], int(parts[1]), None
-    return location, None, None
+    stripped = location.strip()
+    if stripped.lower().startswith("line "):
+        digits = stripped[5:].strip()
+        if digits.isdigit():
+            return "", int(digits), None
+    path = stripped
+    numbers: list[int] = []
+    while len(numbers) < 2:
+        head, sep, tail = path.rpartition(":")
+        if not sep or not head or len(head) == 1 or not tail.isdigit():
+            break
+        numbers.append(int(tail))
+        path = head
+    numbers.reverse()
+    line = numbers[0] if numbers else None
+    column = numbers[1] if len(numbers) > 1 else None
+    return path, line, column
 
 
 def _stage_sarif_results(
@@ -218,7 +234,8 @@ def _stage_github_lines(
         lint_annotations = lint_annotations.replace(
             "file=res%3A//", "file="
         ).replace("file=res://", "file=")
-        lines.append(lint_annotations)
+        if lint_annotations:
+            lines.append(lint_annotations)
 
     test = stages.get("test", {})
     for failure in test.get("failures", []):
@@ -437,13 +454,6 @@ def check(
             )
         )
         click.echo(f"Error: {message}", err=True)
-        error_lines = [
-            f"{name}: skipped ({stages[name]['reason']})"
-            for name in _STAGE_ORDER
-        ]
-        if report_format == "text":
-            for line in error_lines:
-                output.print_warning(line)
         finish(2)
         return
 
@@ -490,7 +500,7 @@ def check(
                 "diff": False,
             }
             if fmt_failed:
-                exit_code = 1
+                exit_code = max(exit_code, 1)
         except Exception as e:  # runner errors are stage errors, not crashes
             code = getattr(e, "exit_code", 2)
             capture_error(e)
@@ -498,7 +508,7 @@ def check(
             stages["format"] = _error_stage(
                 str(e), code, "failed" if code == 1 else "error"
             )
-            exit_code = code if code in (1, 2) else 2
+            exit_code = max(exit_code, code if code in (1, 2) else 2)
 
     if exit_code != 0 and fail_fast:
         mark_skipped_from(1, "fail-fast")
@@ -525,8 +535,8 @@ def check(
                 "errors": [_issue_data(i) for i in lint_result.errors],
                 "warnings": [_issue_data(i) for i in lint_result.warnings],
             }
-            if lint_failed and exit_code == 0:
-                exit_code = 1
+            if lint_failed:
+                exit_code = max(exit_code, 1)
         except Exception as e:
             code = getattr(e, "exit_code", 2)
             capture_error(e)
@@ -534,8 +544,7 @@ def check(
             stages["lint"] = _error_stage(
                 str(e), code, "failed" if code == 1 else "error"
             )
-            if exit_code == 0:
-                exit_code = code if code in (1, 2) else 2
+            exit_code = max(exit_code, code if code in (1, 2) else 2)
 
     if exit_code != 0 and fail_fast:
         mark_skipped_from(2, "fail-fast")
@@ -548,10 +557,10 @@ def check(
     else:
         refusal = check_coverage_addon_gate() if coverage else None
         if refusal is not None:
+            capture_error(error_entry("AddonVersionError", refusal))
             click.echo(refusal, err=True)
             stages["test"] = _error_stage(refusal, 2, "error")
-            if exit_code == 0:
-                exit_code = 2
+            exit_code = max(exit_code, 2)
         else:
             effective_snapshot_check = bool(
                 config.test.snapshot_check
@@ -575,8 +584,8 @@ def check(
                     ),
                     "status": "failed" if test_failed else "passed",
                 }
-                if test_failed and exit_code == 0:
-                    exit_code = 1
+                if test_failed:
+                    exit_code = max(exit_code, 1)
             except TestFailureError as e:
                 capture_error(e)
                 click.echo(f"Error: {e}", err=True)
@@ -586,8 +595,7 @@ def check(
                     stages["test"] = _test_payload(failed_result, "failed")
                 else:
                     stages["test"] = _error_stage(str(e), 1, "failed")
-                if exit_code == 0:
-                    exit_code = 1
+                exit_code = max(exit_code, 1)
             except CoverageThresholdError as e:
                 capture_error(e)
                 click.echo(f"Error: {e}", err=True)
@@ -608,8 +616,7 @@ def check(
                     stages["test"] = _error_stage(
                         str(e), code, "failed" if code == 1 else "error"
                     )
-                if exit_code == 0:
-                    exit_code = code
+                exit_code = max(exit_code, code)
             except Exception as e:
                 code = getattr(e, "exit_code", 2)
                 capture_error(e)
@@ -617,7 +624,6 @@ def check(
                 stages["test"] = _error_stage(
                     str(e), code, "failed" if code == 1 else "error"
                 )
-                if exit_code == 0:
-                    exit_code = code if code in (1, 2) else 2
+                exit_code = max(exit_code, code if code in (1, 2) else 2)
 
     finish(exit_code)

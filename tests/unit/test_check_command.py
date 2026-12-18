@@ -340,6 +340,69 @@ def test_check_coverage_gate_refusal_is_environment_error():
     mock_test.assert_not_called()
     assert "outdated" in refused.output
 
+    # Under root --json the refusal surfaces as an AddonVersionError
+    # entry, not a generic CommandError (FR-4 parity).
+    with (
+        patch(
+            "gd_tools.commands.check.load_config",
+            return_value=GdToolsConfig(),
+        ),
+        patch(
+            "gd_tools.commands.check.run_format",
+            return_value=_format_result(),
+        ),
+        patch("gd_tools.commands.check.run_lint", return_value=_lint_result()),
+        patch("gd_tools.commands.check.run_native_test_command") as mock_test2,
+        patch(
+            "gd_tools.commands.check.check_coverage_addon_gate",
+            return_value="Error: Coverage addon is outdated. Run gd-tools init.",
+        ),
+    ):
+        refused_json = CliRunner().invoke(
+            cli, ["--json", "check", "--coverage"]
+        )
+    assert refused_json.exit_code == 2
+    mock_test2.assert_not_called()
+    envelope = _parse_envelope(refused_json)
+    assert envelope["ok"] is False
+    assert envelope["errors"][0]["code"] == "AddonVersionError"
+    assert "outdated" in envelope["errors"][0]["message"]
+    assert envelope["data"]["exit_code"] == 2
+    assert envelope["data"]["stages"]["test"]["status"] == "error"
+
+
+def test_check_later_environment_error_takes_precedence_over_failure():
+    """Exit 2 from a later stage must not be masked by an earlier exit 1."""
+    fmt = _format_result(
+        files_needing_format=1, files_needing_format_paths=["res://a.gd"]
+    )
+    result, _ = _invoke(["check"], fmt=fmt, lint=ConfigError("bad config"))
+    assert result.exit_code == 2
+
+
+def test_check_test_environment_error_takes_precedence_over_lint_failure():
+    result, _ = _invoke(
+        ["check"],
+        lint=_lint_result(errors=[_lint_issue()]),
+        test=GdToolsError("Godot binary not found"),
+    )
+    assert result.exit_code == 2
+
+
+def test_check_all_skipped_text_summary_printed_once():
+    result, _ = _invoke(
+        ["check", "--skip-format", "--skip-lint", "--skip-test"]
+    )
+    assert result.exit_code == 2
+    for name in ("format", "lint", "test"):
+        assert result.output.count(f"{name}: skipped") == 1
+
+
+def test_check_github_actions_no_blank_line_when_no_annotations():
+    result, _ = _invoke(["check", "--report-format", "github-actions"])
+    assert result.exit_code == 0
+    assert result.stdout == ""
+
 
 def test_check_coverage_threshold_error_exit_one():
     result, _ = _invoke(
@@ -458,6 +521,97 @@ def test_check_sarif_includes_test_failures():
     (item,) = results
     assert item["ruleId"] == "test-failure"
     assert "TestCalc.test_math" in item["message"]["text"]
+
+
+def _test_detail_with_location(location):
+    return TestDetail(
+        name="test_math",
+        suite="TestCalc",
+        status="fail",
+        message="1 != 2",
+        duration=0.1,
+        diagnostics={"location": location},
+    )
+
+
+@pytest.mark.parametrize(
+    ("location", "expected_uri", "expected_line", "expected_column"),
+    [
+        ("res://path/test.gd:42", "path/test.gd", 42, None),
+        ("res://path/test.gd:42:7", "path/test.gd", 42, 7),
+        (r"C:\proj\test.gd:42", "C:/proj/test.gd", 42, None),
+    ],
+)
+def test_check_sarif_parses_test_failure_locations(
+    location, expected_uri, expected_line, expected_column
+):
+    """Trailing :line/:col split off without mangling res:// or drives."""
+    details = [_test_detail_with_location(location)]
+    result, _ = _invoke(
+        ["check", "--report-format", "sarif"],
+        test=_test_result(passed=0, failed=1, details=details),
+    )
+    assert result.exit_code == 1
+    results = _sarif_results(result)
+    (item,) = results
+    assert item["ruleId"] == "test-failure"
+    physical = item["locations"][0]["physicalLocation"]
+    assert physical["artifactLocation"] == {"uri": expected_uri}
+    assert physical["region"]["startLine"] == expected_line
+    if expected_column is None:
+        assert "startColumn" not in physical["region"]
+    else:
+        assert physical["region"]["startColumn"] == expected_column
+
+
+def test_check_sarif_line_only_location_is_not_a_uri():
+    """``line 42`` has no file: SARIF must not use it as the artifact URI."""
+    details = [_test_detail_with_location("line 42")]
+    result, _ = _invoke(
+        ["check", "--report-format", "sarif"],
+        test=_test_result(passed=0, failed=1, details=details),
+    )
+    assert result.exit_code == 1
+    results = _sarif_results(result)
+    (item,) = results
+    assert item["ruleId"] == "test-failure"
+    assert "locations" not in item
+
+
+@pytest.mark.parametrize(
+    ("location", "expected_annotation"),
+    [
+        (
+            "res://path/test.gd:42",
+            "::error file=path/test.gd,line=42,title=test-failure::",
+        ),
+        (
+            "res://path/test.gd:42:7",
+            "::error file=path/test.gd,line=42,title=test-failure::",
+        ),
+        (
+            r"C:\proj\test.gd:42",
+            "::error file=C%3A/proj/test.gd,line=42,title=test-failure::",
+        ),
+        (
+            "line 42",
+            "::error line=42,title=test-failure::",
+        ),
+    ],
+)
+def test_check_github_actions_parses_test_failure_locations(
+    location, expected_annotation
+):
+    """GitHub annotations carry the parsed file/line, never the raw string."""
+    details = [_test_detail_with_location(location)]
+    result, _ = _invoke(
+        ["check", "--report-format", "github-actions"],
+        test=_test_result(passed=0, failed=1, details=details),
+    )
+    assert result.exit_code == 1
+    assert expected_annotation in result.stdout
+    if location == "line 42":
+        assert "file=line" not in result.stdout
 
 
 def test_check_sarif_under_root_json_stays_envelope():
