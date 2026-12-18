@@ -230,6 +230,27 @@ def _inspect_one(
     version_file = addon_dir / VERSION_FILENAME
     deployed = _read_version_stamp(version_file)
 
+    # A parseable stamp newer than the CLI wins over the legacy
+    # missing-file checks below: a future CLI may have renamed or
+    # dropped a file this CLI still lists, and that must not cause a
+    # downgrade of a newer-than-CLI addon.
+    if deployed:
+        try:
+            is_newer = parse_version(deployed) > parse_version(cli_version)
+        except (InvalidVersion, TypeError, ValueError):
+            is_newer = False
+        if is_newer:
+            status, detail = _classify_version(deployed, cli_version)
+            return AddonStatus(
+                name=spec.name,
+                label=spec.label,
+                status=status,
+                deployed_version=deployed,
+                cli_version=cli_version,
+                needs_update=False,
+                detail=detail,
+            )
+
     missing_files = [
         name for name in spec.files if not (addon_dir / name).is_file()
     ]

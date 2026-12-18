@@ -160,6 +160,27 @@ def test_status_newer_is_compatible_not_outdated(tmp_path: Path):
     assert entry.needs_update is False
 
 
+@pytest.mark.unit
+def test_status_newer_with_missing_legacy_file_is_not_needs_update(
+    tmp_path: Path,
+):
+    """A parseable newer stamp wins over legacy missing-file checks.
+
+    A future CLI may rename/drop a file this CLI still lists; that must
+    not reclassify a newer-than-CLI addon as missing (and downgrade it).
+    """
+    root = _make_project(tmp_path)
+    update_addons(root)
+    _stamp(root, "gd-tools-coverage", "999.0.0")
+    victim = COVERAGE_ADDON_FILES[-1]
+    (root / "addons" / "gd-tools-coverage" / victim).unlink()
+
+    entry = _status_by_name(root, "gd-tools-coverage")
+
+    assert entry.status == "newer"
+    assert entry.needs_update is False
+
+
 # --- Manager update behavior ---
 
 
