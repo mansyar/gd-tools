@@ -44,3 +44,16 @@
 - [x] **P2.T2: Add integration tests and update docs** — covers: FR-3, FR-4, AC-4, AC-5
   - [x] **P2.T2.1: Update/add `init` unit and integration tests for default-on, `--no-agent-setup`, custom `--skill-dir`, and idempotency**
   - [x] **P2.T2.2: Document agent onboarding scaffolding in `README.md` and `docs/USER_GUIDE.md`**
+
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings F1, F2, F3, F4 from `review.md` round 1.
+- **Depends on:** Phase 2
+- **Covers:** F1, F2, F3, F4
+- **Touches:** `src/gd_tools/agent_scaffolding.py`, `src/gd_tools/commands/init.py`, `src/gd_tools/json_envelope.py` (only if a warning-capture helper is needed and none exists), `tests/unit/test_agent_scaffolding.py`, `tests/unit/test_init*.py`, `tests/integration/test_init*.py`, `tests/unit/test_cli_json_payloads.py`, `README.md`, `docs/USER_GUIDE.md`
+- **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit tests/integration -q`
+- **Status:** pending
+
+- [ ] **R1.T1: Resolve F1 (final-component symlink containment)** — covers: F1
+- [ ] **R1.T2: Resolve F2 (IO/decode exit-2 wrapping + preflight)** — covers: F2
+- [ ] **R1.T3: Resolve F3 (backup warning) and F4 (docs qualification)** — covers: F3, F4
