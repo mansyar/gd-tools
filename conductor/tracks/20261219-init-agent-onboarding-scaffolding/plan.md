@@ -52,8 +52,11 @@
 - **Covers:** F1, F2, F3, F4
 - **Touches:** `src/gd_tools/agent_scaffolding.py`, `src/gd_tools/commands/init.py`, `src/gd_tools/json_envelope.py` (only if a warning-capture helper is needed and none exists), `tests/unit/test_agent_scaffolding.py`, `tests/unit/test_init*.py`, `tests/integration/test_init*.py`, `tests/unit/test_cli_json_payloads.py`, `README.md`, `docs/USER_GUIDE.md`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit tests/integration -q`
-- **Status:** pending
+- **Status:** verified
+**Result:** verified
+**Checkpoint:** fff3748a
+**Evidence:** conductor/tracks/20261219-init-agent-onboarding-scaffolding/verification/phase-R1.md
 
-- [ ] **R1.T1: Resolve F1 (final-component symlink containment)** — covers: F1
-- [ ] **R1.T2: Resolve F2 (IO/decode exit-2 wrapping + preflight)** — covers: F2
-- [ ] **R1.T3: Resolve F3 (backup warning) and F4 (docs qualification)** — covers: F3, F4
+- [x] **R1.T1: Resolve F1 (final-component symlink containment)** — covers: F1
+- [x] **R1.T2: Resolve F2 (IO/decode exit-2 wrapping + preflight)** — covers: F2
+- [x] **R1.T3: Resolve F3 (backup warning) and F4 (docs qualification)** — covers: F3, F4

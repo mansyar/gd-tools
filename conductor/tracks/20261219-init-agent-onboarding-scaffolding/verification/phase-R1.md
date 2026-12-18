@@ -44,3 +44,13 @@ surfaces `ConfigError` as a `--json` exit-2 envelope) or
   locally.
 - `htmlcov/` and `.coverage` artifacts from the verification run were
   removed; the working tree contains only the commits listed for this phase.
+
+## Primary verification
+
+- Command: `ruff check src/ tests/ && CI=true pytest tests/unit/test_agent_scaffolding.py tests/integration/test_init_integration.py -q`
+  (run by the primary agent on squashed checkpoint `fff3748a`; full
+  unit+integration run by the fixer: 2421 passed, 11 skipped, coverage
+  94.42%, exit 0)
+- Exit code: 0 (ruff no issues; 56 passed, 8 skipped — symlink tests skip
+  on this Windows host per the repo pattern and run on POSIX CI)
+- Result: pass.
