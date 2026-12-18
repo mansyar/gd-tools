@@ -17,7 +17,7 @@ pytestmark = pytest.mark.unit
 
 CLI_VERSION = "0.9.0"
 STALE_VERSION = "0.8.0"
-NEWER_VERSION = "0.10.0"
+NEWER_VERSION = "1.1.0"
 COVERAGE_ADDON = "gd-tools-coverage"
 NATIVE_ADDON = "gd-tools-test"
 

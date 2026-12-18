@@ -778,7 +778,7 @@ def test_plugin_cfg_version_matches_project_version():
     cfg = configparser.ConfigParser()
     cfg.read(PLUGIN_CFG, encoding="utf-8")
     plugin_version = cfg["plugin"]["version"].strip('"')
-    assert plugin_version == "0.10.0"
+    assert plugin_version == "1.0.0"
 
     with PYPROJECT.open("rb") as handle:
         project = tomllib.load(handle)

@@ -972,7 +972,7 @@ def test_check_editor_plugin_after_init_reports_current(tmp_path: Path):
     assert result.passed is True
     assert result.severity == "critical"
     assert f"v{__version__}" in result.message
-    assert __version__ == "0.10.0"
+    assert __version__ == "1.0.0"
 
 
 @pytest.mark.unit
@@ -1001,7 +1001,7 @@ def test_check_editor_plugin_managed_files_match_init(tmp_path: Path):
     addon_dir.mkdir(parents=True)
     for name in EDITOR_PLUGIN_FILES:
         (addon_dir / name).write_text("# stub\n", encoding="utf-8")
-    (addon_dir / "_version.txt").write_text("0.10.0\n", encoding="utf-8")
+    (addon_dir / "_version.txt").write_text("1.0.0\n", encoding="utf-8")
 
     assert check_editor_plugin(tmp_path).passed is True
 
