@@ -140,4 +140,6 @@ def doctor(fix: bool):
             )
         for error in fix_result.errors:
             output.print_error(f"Fix failed: {error}")
+    if fix_result.config_error is not None:
+        ctx.exit(fix_result.config_error.exit_code)
     ctx.exit(0 if result.all_passed else 1)

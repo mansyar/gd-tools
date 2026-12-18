@@ -755,13 +755,14 @@ def fix_doctor_issues(
         except (OSError, ConfigError) as exc:
             errors.append(f"gd-tools.toml: {exc}")
 
-    # gdlintrc / gdformatrc: create only when missing.
-    for filename, content in (
-        ("gdlintrc", gdlintrc_content(resolved_config)),
-        ("gdformatrc", gdformatrc_content(resolved_config)),
+    # gdlintrc / gdformatrc: create only when missing. The dot-prefixed
+    # spellings (.gdlintrc / .gdformatrc) also satisfy the check.
+    for filename, content, alias in (
+        ("gdlintrc", gdlintrc_content(resolved_config), ".gdlintrc"),
+        ("gdformatrc", gdformatrc_content(resolved_config), ".gdformatrc"),
     ):
         rc_path = root / filename
-        if rc_path.exists():
+        if rc_path.exists() or (root / alias).exists():
             continue
         try:
             rc_path.write_text(content, encoding="utf-8")

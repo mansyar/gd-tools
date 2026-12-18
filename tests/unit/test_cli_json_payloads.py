@@ -827,7 +827,7 @@ def test_doctor_fix_json_payload_outside_project():
         ),
     ):
         result = CliRunner().invoke(cli, ["--json", "doctor", "--fix"])
-    assert result.exit_code == 1
+    assert result.exit_code == 2
     envelope = _parse(result)
     assert envelope["errors"][0]["code"] == "ConfigError"
     assert envelope["errors"][0]["message"] == str(err)

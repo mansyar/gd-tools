@@ -1069,6 +1069,29 @@ def test_fix_creates_missing_addons_and_scaffolding(tmp_path: Path):
 
 
 @pytest.mark.unit
+def test_fix_recognizes_dot_prefixed_rc_files(tmp_path: Path):
+    """Existing .gdlintrc/.gdformatrc satisfy the rc checks (no duplicates)."""
+    _make_fix_project(tmp_path)
+    (tmp_path / ".gdlintrc").write_text("# my lint config\n", encoding="utf-8")
+    (tmp_path / ".gdformatrc").write_text(
+        "# my format config\n", encoding="utf-8"
+    )
+
+    result = fix_doctor_issues(tmp_path)
+
+    assert "gdlintrc" not in result.fixed_names
+    assert "gdformatrc" not in result.fixed_names
+    assert not (tmp_path / "gdlintrc").exists()
+    assert not (tmp_path / "gdformatrc").exists()
+    assert (tmp_path / ".gdlintrc").read_text(encoding="utf-8") == (
+        "# my lint config\n"
+    )
+    assert (tmp_path / ".gdformatrc").read_text(encoding="utf-8") == (
+        "# my format config\n"
+    )
+
+
+@pytest.mark.unit
 def test_fix_is_idempotent_second_run_fixes_nothing(
     tmp_path: Path,
 ):
@@ -1153,6 +1176,7 @@ def test_fix_outside_project_creates_no_files(tmp_path: Path):
     assert result.outside_project is True
     assert result.project_root is None
     assert result.config_error is not None
+    assert result.config_error.exit_code == 2
     assert result.fixed == []
     assert list(empty.iterdir()) == []
 
