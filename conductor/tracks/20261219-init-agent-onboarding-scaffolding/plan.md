@@ -33,11 +33,14 @@
 - **Covers:** FR-3, FR-4, AC-4, AC-5
 - **Touches:** `src/gd_tools/init.py`, `src/gd_tools/commands/init.py`, `tests/unit/test_init*.py`, `tests/integration/test_init*.py`, `tests/unit/test_cli_json_payloads.py`, `README.md`, `docs/USER_GUIDE.md`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit tests/integration -q`
-- **Status:** pending
+- **Status:** verified
+**Result:** verified
+**Checkpoint:** 192cc9a4
+**Evidence:** conductor/tracks/20261219-init-agent-onboarding-scaffolding/verification/phase-2.md
 
-- [ ] **P2.T1: Wire scaffolding flags and `--json` payload into `init`** — covers: FR-3, AC-4
-  - [ ] **P2.T1.1: Add `agent_setup: bool = True` and `skill_dir: str = ".agents/skills/gd-tools"` to `run_init()` and return summary paths**
-  - [ ] **P2.T1.2: Add `--no-agent-setup` and `--skill-dir` options in `commands/init.py` and populate `agent_setup`, `agents_md`, and `skill_path` in `--json` payload**
-- [ ] **P2.T2: Add integration tests and update docs** — covers: FR-3, FR-4, AC-4, AC-5
-  - [ ] **P2.T2.1: Update/add `init` unit and integration tests for default-on, `--no-agent-setup`, custom `--skill-dir`, and idempotency**
-  - [ ] **P2.T2.2: Document agent onboarding scaffolding in `README.md` and `docs/USER_GUIDE.md`**
+- [x] **P2.T1: Wire scaffolding flags and `--json` payload into `init`** — covers: FR-3, AC-4
+  - [x] **P2.T1.1: Add `agent_setup: bool = True` and `skill_dir: str = ".agents/skills/gd-tools"` to `run_init()` and return summary paths**
+  - [x] **P2.T1.2: Add `--no-agent-setup` and `--skill-dir` options in `commands/init.py` and populate `agent_setup`, `agents_md`, and `skill_path` in `--json` payload**
+- [x] **P2.T2: Add integration tests and update docs** — covers: FR-3, FR-4, AC-4, AC-5
+  - [x] **P2.T2.1: Update/add `init` unit and integration tests for default-on, `--no-agent-setup`, custom `--skill-dir`, and idempotency**
+  - [x] **P2.T2.2: Document agent onboarding scaffolding in `README.md` and `docs/USER_GUIDE.md`**

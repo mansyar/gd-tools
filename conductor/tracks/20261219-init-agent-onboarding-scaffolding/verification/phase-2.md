@@ -92,3 +92,13 @@ approach as Phase 1).
 - No `plan.md`/`spec.md`/conductor state files were edited; the only
   writes outside `Touches` are the `test_cli.py` assertion above and
   this evidence file.
+
+## Primary verification
+
+- Command: `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_init.py tests/unit/test_cli_json_payloads.py tests/integration/test_init_integration.py -q`
+  (run by the primary agent on squashed checkpoint `192cc9a4`; full
+  unit+integration run by the phase subagent on the pre-squash tree,
+  2411 passed / 3 skipped, exit 0)
+- Exit code: 0 (ruff no issues; 107 targeted tests passed)
+- Result: pass. Reported deviation (`tests/unit/test_cli.py` mock assertion)
+  accepted as smallest necessary change; phase_guard `ok: true`.
