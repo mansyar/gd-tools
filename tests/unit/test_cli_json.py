@@ -13,6 +13,7 @@ import pytest
 from click.testing import CliRunner
 
 from gd_tools.cli import cli
+from gd_tools.config import GdToolsConfig
 from gd_tools.doctor import DoctorResult
 from gd_tools.errors import GdToolsError
 
@@ -99,6 +100,65 @@ class TestRootParseErrorsJson:
         assert envelope["errors"][0]["code"] == "NoSuchOption"
         assert envelope["errors"][0]["message"]
         assert "Error:" in result.stderr
+
+    def test_root_json_after_project_value_emits_envelope(
+        self, tmp_path: Path
+    ) -> None:
+        """Root ``--json`` after a ``--project`` value is still root."""
+        missing = tmp_path / "no-such-project"
+        result = CliRunner().invoke(
+            cli, ["--project", str(missing), "--json", "doctor"]
+        )
+        assert result.exit_code == 2
+        envelope = _parse_stdout(result)
+        assert envelope["ok"] is False
+        assert envelope["command"] == "doctor"
+        assert envelope["errors"][0]["code"] == "BadParameter"
+
+    def test_root_json_after_short_project_value_emits_envelope(
+        self, tmp_path: Path
+    ) -> None:
+        """Root ``--json`` after a ``-p`` value is still root."""
+        missing = tmp_path / "no-such-project"
+        result = CliRunner().invoke(
+            cli, ["-p", str(missing), "--json", "doctor"]
+        )
+        assert result.exit_code == 2
+        envelope = _parse_stdout(result)
+        assert envelope["ok"] is False
+        assert envelope["command"] == "doctor"
+        assert envelope["errors"][0]["code"] == "BadParameter"
+
+
+class TestSubcommandLocalJsonFlag:
+    """A subcommand's own ``--json`` must not trigger the root envelope.
+
+    Regression tests for R2-M1: scanning every raw token for ``--json``
+    hijacked subcommand-local flags such as ``config show --json``.
+    """
+
+    def test_config_show_json_bad_flag_is_not_root_envelope(self) -> None:
+        result = CliRunner().invoke(
+            cli, ["config", "show", "--json", "--bad-flag"]
+        )
+        assert result.exit_code == 2
+        assert result.stdout == ""
+        assert "No such option" in result.stderr
+        assert "--bad-flag" in result.stderr
+        with pytest.raises(json.JSONDecodeError):
+            json.loads(result.stdout)
+
+    def test_config_show_json_success_uses_local_flag(self) -> None:
+        with patch(
+            "gd_tools.commands.config.load_config",
+            return_value=GdToolsConfig(),
+        ):
+            result = CliRunner().invoke(cli, ["config", "show", "--json"])
+        assert result.exit_code == 0
+        parsed = json.loads(result.stdout)
+        assert isinstance(parsed, dict)
+        assert "schema_version" not in parsed
+        assert "test" in parsed
 
 
 class TestSuccessEnvelope:

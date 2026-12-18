@@ -106,6 +106,7 @@ def migrate(path, apply, config_only):
         try:
             plans = plan_rewrites(project_root, report)
         except MigrationScanError as e:
+            capture_error(e)
             click.echo(f"Error: {e}", err=True)
             ctx.exit(2)
         diffs = {
@@ -129,6 +130,7 @@ def migrate(path, apply, config_only):
             project_root, report, options, config_only=config_only
         )
     except MigrationScanError as e:
+        capture_error(e)
         click.echo(f"Error: {e}", err=True)
         ctx.exit(2)
 

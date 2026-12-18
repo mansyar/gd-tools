@@ -160,6 +160,37 @@ def _command_from_args(args: list[str]) -> str:
     return "cli"
 
 
+def _has_root_json_flag(args: list[str]) -> bool:
+    """Return whether ``--json`` appears in root-option position.
+
+    Only tokens before the first positional subcommand token count, so a
+    subcommand-local ``--json`` (for example ``config show --json``) never
+    triggers the root envelope (R2-M1). Values of ``--project``/``-p`` are
+    skipped so ``--project <path> --json <command>`` is still root.
+
+    Args:
+        args: Raw command-line tokens.
+
+    Returns:
+        True when a ``--json`` token precedes the subcommand token.
+    """
+    value_options = {"--project", "-p"}
+    skip_next = False
+    for arg in args:
+        if skip_next:
+            skip_next = False
+            continue
+        if arg in value_options:
+            skip_next = True
+            continue
+        if arg.startswith("-"):
+            if arg == "--json":
+                return True
+            continue
+        return False
+    return False
+
+
 class GdToolsGroup(click.Group):
     """Custom Click group that converts NotImplementedError to exit code 2.
 
@@ -183,9 +214,10 @@ class GdToolsGroup(click.Group):
         ``--json`` is a root option, so Click parses it in the same pass as
         ``--project`` and every other root option.  A bad root option never
         reaches :meth:`invoke`, where the normal envelope logic lives, and
-        would otherwise leak Click's plain-text error to stdout.  Detect the
-        flag in the raw tokens and parse in non-standalone mode so those
-        errors can be converted to the standard single-line envelope.
+        would otherwise leak Click's plain-text error to stdout.  Detect a
+        root-position ``--json`` (before the subcommand token) in the raw
+        tokens and parse in non-standalone mode so those errors can be
+        converted to the standard single-line envelope.
 
         Args:
             args: Raw command-line tokens, or ``None`` for ``sys.argv``.
@@ -205,7 +237,7 @@ class GdToolsGroup(click.Group):
                 and ``CliRunner`` observe the same status.
         """
         raw_args = list(sys.argv[1:] if args is None else args)
-        if "--json" not in raw_args:
+        if not _has_root_json_flag(raw_args):
             return super().main(
                 args=args,
                 prog_name=prog_name,

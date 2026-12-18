@@ -40,6 +40,11 @@ from gd_tools.errors import (
 )
 from gd_tools.format_runner import FormatResult
 from gd_tools.lint_runner import LintIssue, LintResult
+from gd_tools.migration.scan import (
+    MigrationReport,
+    MigrationScanError,
+    SuiteReport,
+)
 from gd_tools.pre_commit import STATUS_ADDED, InstallResult
 from gd_tools.test_results import TestResult
 
@@ -473,6 +478,92 @@ def test_migrate_json_payload_nothing_to_migrate():
     assert data["suites"] == 0
     assert data["gutconfig_present"] is False
     assert data["has_findings"] is False
+
+
+def _migrate_report_with_suite() -> MigrationReport:
+    return MigrationReport(
+        suites=(SuiteReport(path="res://test_suite.gd", test_count=1),)
+    )
+
+
+def test_migrate_json_plan_scan_error_is_captured():
+    """R2-M2: a downstream plan_rewrites scan error keeps its code."""
+    with (
+        patch(
+            "gd_tools.commands.migrate.find_project_root",
+            return_value=Path.cwd(),
+        ),
+        patch(
+            "gd_tools.commands.migrate.load_config",
+            return_value=GdToolsConfig(),
+        ),
+        patch(
+            "gd_tools.commands.migrate.discover_native_suites",
+            return_value=[],
+        ),
+        patch(
+            "gd_tools.commands.migrate.build_migration_report",
+            return_value=_migrate_report_with_suite(),
+        ),
+        patch(
+            "gd_tools.commands.migrate.plan_rewrites",
+            side_effect=MigrationScanError("plan scan failed"),
+        ),
+    ):
+        result = CliRunner().invoke(cli, ["--json", "migrate"])
+    assert result.exit_code == 2
+    envelope = _parse(result)
+    assert envelope["ok"] is False
+    assert envelope["exit_code"] == 2
+    assert envelope["errors"] == [
+        {
+            "code": "MigrationScanError",
+            "message": "plan scan failed",
+            "hint": None,
+        }
+    ]
+
+
+def test_migrate_json_apply_scan_error_is_captured():
+    """R2-M2: a downstream apply_migration scan error keeps its code."""
+    with (
+        patch(
+            "gd_tools.commands.migrate.find_project_root",
+            return_value=Path.cwd(),
+        ),
+        patch(
+            "gd_tools.commands.migrate.load_config",
+            return_value=GdToolsConfig(),
+        ),
+        patch(
+            "gd_tools.commands.migrate.discover_native_suites",
+            return_value=[],
+        ),
+        patch(
+            "gd_tools.commands.migrate.build_migration_report",
+            return_value=_migrate_report_with_suite(),
+        ),
+        patch(
+            "gd_tools.commands.migrate.plan_rewrites",
+            return_value={},
+        ),
+        patch(
+            "gd_tools.commands.migrate.apply_migration",
+            side_effect=MigrationScanError("apply scan failed"),
+        ),
+    ):
+        result = CliRunner().invoke(cli, ["--json", "migrate", "--apply"])
+    assert result.exit_code == 2
+    envelope = _parse(result)
+    assert envelope["ok"] is False
+    assert envelope["exit_code"] == 2
+    assert envelope["errors"] == [
+        {
+            "code": "MigrationScanError",
+            "message": "apply scan failed",
+            "hint": None,
+        }
+    ]
 
 
 # ---------------------------------------------------------------------------
