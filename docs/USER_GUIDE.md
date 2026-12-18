@@ -384,7 +384,7 @@ Run diagnostic checks on the development environment.
 **Usage:**
 
 ```bash
-gd-tools doctor
+gd-tools doctor [--fix]
 ```
 
 **Checks Performed:**
@@ -414,6 +414,30 @@ symbol.
 |---|---|
 | 0 | All critical checks passed (warning-severity checks may still warn). |
 | 1 | One or more critical checks failed. |
+| 2 | Configuration or environment error (only with `--fix`). |
+
+**Fixing issues (`--fix`):**
+
+`gd-tools doctor --fix` repairs the tool-owned items `doctor` reports and
+then re-runs the checks; the exit code reflects the post-fix result (`0`
+when everything was repaired, `1` when critical checks still fail, `2` on
+a configuration/environment error):
+
+```bash
+gd-tools doctor --fix
+```
+
+- Fixes only gd-tools-owned state: managed addons under `addons/`
+  (coverage/test/editor), `gd-tools.toml`, `gdlintrc`/`gdformatrc`, and the
+  `.gd-tools/` directory.
+- Existing files are never overwritten, and fixes are idempotent --
+  running `--fix` twice changes nothing the second time.
+- Godot itself, your `.gd` scripts, `project.godot`, and other user files
+  are never modified; problems there are reported back as remaining issues.
+
+Under root `--json` the payload gains `fix`, `fixed`, `fixed_checks`,
+`remaining`, `remaining_checks`, and `errors` fields describing what was
+done and what is left.
 
 ### 3.4 gd-tools test
 
@@ -1254,7 +1278,7 @@ gd-tools lint [PATHS]... [OPTIONS]
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--report-format` | choice | `text` | Output format: `text`, `json`, or `github-actions`. |
+| `--report-format` | choice | `text` | Output format: `text`, `json`, `github-actions`, or `sarif` (SARIF 2.1.0 for code-scanning upload). |
 | `--fix` | flag | `false` | Attempt to fix lint issues. Note: `gdlint` is read-only, so this flag prints a warning and has no effect. It also forces a fresh lint, bypassing the cache. |
 | `--lint-config` | path | project `gdlintrc` | Path to a gdlint config file. Defaults to the project's `gdlintrc`/`.gdlintrc` (same file `init` generates), so `disable:` lists and rule settings behave exactly like bare `gdlint`. |
 | `--jobs`, `-j` | integer `>= 1` | up to 8 | Number of parallel lint workers. One worker is used for a single file. |
@@ -1279,6 +1303,9 @@ gd-tools lint src/player.gd src/enemy.gd scripts/
 
 # Output JSON for CI integration
 gd-tools lint --report-format json
+
+# Output SARIF for code-scanning upload (valid SARIF 2.1.0 on stdout)
+gd-tools lint --report-format sarif > results.sarif
 
 # Lint a specific directory
 gd-tools lint src/scripts/
@@ -1313,6 +1340,13 @@ src/enemy.gd:5:3: some-rule: Warning message  [WARN]
   only), or the `[OK] No lint issues found.` message is green when clean.
 - File paths and rule names of any length appear in full — no truncation.
 - Use `--report-format json` for stable, machine-readable output.
+- Use `--report-format sarif` to emit a single SARIF 2.1.0 document
+  (`$schema`, `version: "2.1.0"`, `runs[0].tool.driver`,
+  `runs[0].results`) on stdout for GitHub code-scanning upload. Resource
+  URIs are POSIX-normalized with any `res://` prefix stripped, and a
+  clean run emits a valid document with `results: []`. Under root
+  `--json` the SARIF body moves to stderr and stdout carries only the
+  envelope.
 
 **Exit Codes:**
 
@@ -2368,6 +2402,159 @@ Error: --verbose and --quiet are mutually exclusive.
 | 1 | Tool failure (test failures, lint errors, etc.) -- same as without the flag. |
 | 2 | `--verbose` and `--quiet` used together, or configuration/environment error. |
 
+### 3.13 gd-tools addons
+
+Inspect and refresh the addons gd-tools manages (the coverage and native
+test addons and the editor plugin). Both subcommands must run inside a
+Godot project; outside one they exit `2`.
+
+**Usage:**
+
+```bash
+gd-tools addons status [--check]
+gd-tools addons update [--dry-run]
+```
+
+**`status`** reports one row per managed addon with a status of
+`current`, `missing`, `outdated`, `unparseable`, or `newer`.
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--check` | flag | `false` | Exit `1` when any addon is missing, outdated, or unparseable (a checker gate for CI). `newer` addons never fail the check. |
+
+**`update`** refreshes managed addons to the versions bundled with the
+installed CLI.
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--dry-run` | flag | `false` | Report what would change without writing anything. |
+
+A deployed addon that is *newer* than the CLI-bundled version is left
+alone -- `update` never downgrades. Locally modified addon files are
+backed up under the addon's `.backups/` directory before being replaced,
+exactly as with `gd-tools init`.
+
+**Examples:**
+
+```bash
+# Report managed-addon versions
+gd-tools addons status
+
+# CI gate: fail when an addon needs updating
+gd-tools addons status --check
+
+# Preview an update, then apply it
+gd-tools addons update --dry-run
+gd-tools addons update
+```
+
+**Exit Codes:**
+
+| Code | Condition |
+|---|---|
+| 0 | Success (for `status --check`: every addon current or newer). |
+| 1 | `status --check` found an addon that is missing, outdated, or unparseable. |
+| 2 | Configuration or environment error (e.g. not inside a Godot project). |
+
+### 3.14 gd-tools check
+
+Run the format check, lint, and test stages sequentially in one pass,
+reusing the existing `format --check`, `lint`, and native test runners.
+This is the single command to wire into CI/pre-commit instead of
+chaining three steps.
+
+**Usage:**
+
+```bash
+gd-tools check [PATHS]... [OPTIONS]
+```
+
+**Arguments:**
+
+| Argument | Required | Default | Description |
+|---|---|---|---|
+| `paths` | no | project root (per stage) | Files or directories handed to the format and lint stages. |
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--skip-format` | flag | `false` | Skip the format check stage. |
+| `--skip-lint` | flag | `false` | Skip the lint stage. |
+| `--skip-test` | flag | `false` | Skip the test stage (static checks only; no Godot run). |
+| `--coverage` | flag | `false` | Collect coverage in the test stage (gated by the coverage-addon version check, exit `2` on refusal). |
+| `--changed` | flag | `false` | Test stage only: run suites affected by local changes. |
+| `--fail-fast` | flag | `false` | Stop after the first failing stage; remaining stages are reported as `skipped` with reason `fail-fast`. |
+| `--no-cache` | flag | `false` | Disable caching for the format and lint stages (and the test stage). |
+| `--jobs`, `-j` | integer `>= 1` | stage defaults | Parallel workers for the format and lint stages. |
+| `--report-format` | choice | `text` | Aggregate output: `text`, `json`, `sarif`, or `github-actions`. |
+
+**Output formats:**
+
+- `text` (default): per-stage results plus a summary line per stage
+  (`format: passed`, `lint: failed`, `test: skipped (fail-fast)`, ...).
+- `json`: the aggregate payload alone on stdout --
+  `{all_passed, status, failed_stages, skipped_stages, stages: {format:
+  {...}, lint: {...}, test: {...}}}` -- even without root `--json`.
+- `sarif`: one SARIF 2.1.0 document on stdout combining format findings
+  (rule `format-check`), lint issues (their lint rule ids), and test
+  failures (rule `test-failure`). Human-readable stage output goes to
+  stderr, so stdout stays valid SARIF; a clean run emits `results: []`.
+- `github-actions`: `::error` annotations for format findings, lint
+  issues, and test failures; the short summary line goes to stderr.
+
+With root `--json` (`gd-tools --json check ...`) the aggregate report is
+the envelope `data` payload (`data.stages.<stage>` per stage) and stdout
+carries only the single-line envelope, whatever `--report-format` says.
+
+**Examples:**
+
+```bash
+# Full pass: format check, lint, tests
+gd-tools check
+
+# Stop at the first failing stage
+gd-tools check --fail-fast
+
+# Static checks only
+gd-tools check --skip-test
+
+# Tests with coverage, changed files only
+gd-tools check --coverage --changed
+
+# Machine-readable aggregate report
+gd-tools check --report-format json
+
+# Code-scanning upload
+gd-tools check --report-format sarif > results.sarif
+```
+
+**CI recipe (GitHub Actions):**
+
+```yaml
+- name: Check
+  run: gd-tools check --report-format github-actions
+
+- name: Upload SARIF
+  if: always()
+  uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: results.sarif
+```
+
+For the SARIF step, generate the file in a prior step
+(`gd-tools check --report-format sarif > results.sarif || true` so the
+upload still runs when stages fail -- the exit code above is what fails
+the build).
+
+**Exit Codes:**
+
+| Code | Condition |
+|---|---|
+| 0 | Every stage that ran passed. |
+| 1 | Any stage failed (files need formatting, lint errors, failing tests, coverage threshold missed). |
+| 2 | Configuration/environment error (bad config, Godot not found, coverage-addon gate refusal) -- including all stages skipped via flags. |
+
 
 ## 4. Examples
 
@@ -2527,6 +2714,9 @@ gd-tools lint
 
 # Format check -- exits 1 if any file needs formatting
 gd-tools format --check
+
+# Or all three stages in one command (see section 3.14)
+gd-tools check
 ```
 
 To auto-format locally before committing:
@@ -2583,6 +2773,10 @@ a summary `::error` is emitted before the per-file warnings:
 > Note: `%` characters in annotation text are escaped as `%25` per
 > the workflow log-command spec; GitHub renders them as `%` in the
 > annotation UI.
+
+**Unified check annotations.** `gd-tools check --report-format
+github-actions` emits annotations for every stage (format findings, lint
+issues, and test failures) in one step; see section 3.14.
 
 **Example workflow steps:**
 
