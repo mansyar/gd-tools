@@ -52,11 +52,14 @@
 - **Covers:** FR-1, FR-4, FR-5, AC-1, AC-4, AC-5, AC-6
 - **Touches:** `src/gd_tools/commands/check.py`, `src/gd_tools/cli.py`, `tests/unit/test_check_command.py`, `tests/integration/test_check_cli.py`, `README.md`, `docs/USER_GUIDE.md`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit tests/integration -q`
-- **Status:** pending
+- **Status:** verified
+- **Result:** `gd-tools check` (format -> lint -> test, exit 0/1/2, `--fail-fast`, skip flags, `--report-format text|json|sarif|github-actions`, root `--json` parity) plus README/USER_GUIDE docs for check, doctor --fix, addons, SARIF. Delegate range `73599301..4fd092bf` kept as fallback.
+- **Checkpoint:** `36c11620`
+- **Evidence:** `conductor/tracks/20261219-unified-check-doctor-fix-addons-sarif/verification/phase-3.md`
 
-- [ ] **P3.T1: Implement `gd-tools check` command** — covers: FR-1, FR-4, AC-1, AC-4, AC-5
-  - [ ] **P3.T1.1: Write failing unit and integration tests for stage orchestration, skip flags, `--fail-fast`, exit codes `0`/`1`/`2`, `--json`, and `--report-format sarif`**
-  - [ ] **P3.T1.2: Implement `src/gd_tools/commands/check.py` reusing `run_format`, `run_lint`, native test runner, and `sarif.py`, and register in `cli.py`**
-- [ ] **P3.T2: Document `check`, `doctor --fix`, `addons`, and SARIF** — covers: FR-5, AC-6
-  - [ ] **P3.T2.1: Update `README.md` command table and examples**
-  - [ ] **P3.T2.2: Update `docs/USER_GUIDE.md` with flags, exit codes, and CI/SARIF recipes**
+- [x] **P3.T1: Implement `gd-tools check` command** — covers: FR-1, FR-4, AC-1, AC-4, AC-5
+  - [x] **P3.T1.1: Write failing unit and integration tests for stage orchestration, skip flags, `--fail-fast`, exit codes `0`/`1`/`2`, `--json`, and `--report-format sarif`**
+  - [x] **P3.T1.2: Implement `src/gd_tools/commands/check.py` reusing `run_format`, `run_lint`, native test runner, and `sarif.py`, and register in `cli.py`**
+- [x] **P3.T2: Document `check`, `doctor --fix`, `addons`, and SARIF** — covers: FR-5, AC-6
+  - [x] **P3.T2.1: Update `README.md` command table and examples**
+  - [x] **P3.T2.2: Update `docs/USER_GUIDE.md` with flags, exit codes, and CI/SARIF recipes**

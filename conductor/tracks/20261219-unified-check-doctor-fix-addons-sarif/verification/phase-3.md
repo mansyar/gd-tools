@@ -83,3 +83,17 @@ even without root `--json` (per the spec assumption), and under root
   `res://` prefix stripped from the file property, including its
   percent-encoded spelling), test failures emit plain `::error` lines.
 - Not pushed; branch left for the conductor's PR step.
+
+## Primary verification
+
+- Primary re-ran `ruff check src/ tests/` (pass), `black --check src/ tests/`
+  (pass, 226 files unchanged), and targeted suites
+  `test_check_command.py` + `test_check_cli.py` (34 passed, `--no-cov`).
+  Delegate's full run at `36c11620`: 2461 passed, 3 skipped, coverage 94.04%.
+- Scope guard: `git diff --name-only aeae783..HEAD` limited to Phase 3
+  Touches plus this evidence file; `src/gd_tools/init.py` untouched.
+  No deviations recorded.
+- Acceptance criteria: AC-1, AC-4, AC-5, AC-6, FR-1, FR-4, FR-5 verified
+  by the delegate's tests as tabled above.
+- Squash: kept delegate range (`73599301..4fd092bf`) as `fallback_range`
+  (local reset prohibited by tower mandate).
