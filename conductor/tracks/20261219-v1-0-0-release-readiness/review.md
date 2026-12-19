@@ -139,3 +139,9 @@ Freshness reuse applied per `conductor-review` §3.1: `git diff --name-only a897
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | PASS WITH FINDINGS | 0 | 0 | 0 | 5 | 0 |
+
+## Round 1 disposition (primary)
+
+- Fixed in f0663bc5: integrated.md AC-4/AC-5/AC-6 labels aligned to spec; plan.md phase checkpoints/evidence added; tech-stack.md plugin.cfg notes updated to 1.0.0; stale '# --- performance ---' comment corrected.
+- Accepted debt: no explicit regression test for root parse error + subcommand --json (smoke-verified by reviewer; tracked as follow-up).
+
