@@ -19,16 +19,19 @@
   "base_sha": "686e66125d6bcbc7536e35c3b19431b5a973a38e",
   "progress": {
     "phases_total": 3,
-    "phases_verified": 2,
+    "phases_verified": 3,
     "tasks_total": 6,
-    "tasks_done": 4
+    "tasks_done": 6
   },
   "commits": [
     "3e96098e",
     "cfc68aaa",
     "8f169315",
     "4679749f",
-    "42fcb5aa"
+    "42fcb5aa",
+    "6e1bb9b7",
+    "2d9311a7",
+    "4d5be0c9"
   ],
   "last_checkpoint": null,
   "review_verdict": null,

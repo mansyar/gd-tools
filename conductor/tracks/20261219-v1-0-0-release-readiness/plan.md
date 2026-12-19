@@ -44,10 +44,10 @@
 - **Covers:** FR-4, FR-5, NFR-1, AC-4, AC-5, AC-6
 - **Touches:** `CHANGELOG.md`, `README.md`, `docs/USER_GUIDE.md`, `docs/PRD.md`, `docs/TDD.md`, `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, `docs/gd-tools.schema.json`, `conductor/roadmap.md`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_schema.py -q && python -m build`
-- **Status:** pending
+- **Status:** complete
 
-- [ ] **P3.T1: Write `v1.0.0` changelog and refresh living docs** — covers: FR-4, AC-4
-  - [ ] **P3.T1.1: Add `## v1.0.0 (2026-12-19)` to `CHANGELOG.md` summarizing PRs #57–#72**
-  - [ ] **P3.T1.2: Refresh stale headers/status in `docs/PRD.md`, `docs/TDD.md`, `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, `README.md`, and `docs/USER_GUIDE.md`; verify `docs/gd-tools.schema.json` matches the model; fix blank line in `conductor/roadmap.md:25`**
-- [ ] **P3.T2: Verify `v1.0.0` packaging build** — covers: FR-5, NFR-1, AC-5, AC-6
-  - [ ] **P3.T2.1: Run `python -m build` (and `twine check dist/*` if installed), record results in evidence, clean untracked `dist/` artifacts, and confirm no `v1.0.0` tag was created**
+- [x] **P3.T1: Write `v1.0.0` changelog and refresh living docs** — covers: FR-4, AC-4
+  - [x] **P3.T1.1: Add `## v1.0.0 (2026-12-19)` to `CHANGELOG.md` summarizing PRs #57–#72**
+  - [x] **P3.T1.2: Refresh stale headers/status in `docs/PRD.md`, `docs/TDD.md`, `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, `README.md`, and `docs/USER_GUIDE.md`; verify `docs/gd-tools.schema.json` matches the model; fix blank line in `conductor/roadmap.md:25`**
+- [x] **P3.T2: Verify `v1.0.0` packaging build** — covers: FR-5, NFR-1, AC-5, AC-6
+  - [x] **P3.T2.1: Run `python -m build` (and `twine check dist/*` if installed), record results in evidence, clean untracked `dist/` artifacts, and confirm no `v1.0.0` tag was created**
