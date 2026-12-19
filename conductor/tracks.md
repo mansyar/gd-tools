@@ -411,4 +411,4 @@ _Archived tracks live in `./archive/`._
 
 - [x] **Track: Upgrade HTML coverage report with full source context and multi-format output** — [20261219-html-coverage-full-source-multi-format](./archive/20261219-html-coverage-full-source-multi-format/index.md) — feature — medium
 
-- [~] **Track: Prepare v1.0.0 release readiness, CI hardening, and docs truth pass** — [20261219-v1-0-0-release-readiness](./tracks/20261219-v1-0-0-release-readiness/index.md) — chore — high
+- [x] **Track: Prepare v1.0.0 release readiness, CI hardening, and docs truth pass** — [20261219-v1-0-0-release-readiness](./archive/20261219-v1-0-0-release-readiness/index.md) — chore — high
