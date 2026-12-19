@@ -210,7 +210,7 @@ def test_short_lists_are_not_shuffled(monkeypatch):
     assert lengths == [2, 2]
 
 
-# --- performance ---
+# --- scale correctness ---
 
 
 def test_ordering_handles_a_large_suite_set():

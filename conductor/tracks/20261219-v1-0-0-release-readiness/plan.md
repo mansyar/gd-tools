@@ -14,7 +14,7 @@
 - **Covers:** FR-1, FR-2, NFR-2, AC-1, AC-2
 - **Touches:** `tests/unit/test_native_ordering.py`, `.github/workflows/e2e-nightly.yml`, `.github/workflows/release.yml`, `src/gd_tools/cli.py`, `src/gd_tools/commands/migrate.py`, `tests/unit/test_cli_json.py`, `tests/unit/test_cli_json_payloads.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit -q`
-- **Status:** complete
+- **Status:** complete (checkpoint `236fef1b`; evidence `verification/phase-1.md`)
 
 - [x] **P1.T1: Harden CI timing and nightly timeout** — covers: FR-1, NFR-2, AC-1
   - [x] **P1.T1.1: Replace brittle `< 0.05` assertion in `tests/unit/test_native_ordering.py` while keeping large-suite correctness checks**
@@ -30,7 +30,7 @@
 - **Covers:** FR-3, AC-3
 - **Touches:** `pyproject.toml`, `src/gd_tools/addons/gd-tools-editor/plugin.cfg`, `tests/unit/test_doctor.py`, `tests/unit/test_init.py`, `tests/unit/test_editor_plugin_capture_polish.py`, `tests/unit/test_coverage_addon_gate.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit tests/integration -q`
-- **Status:** complete
+- **Status:** complete (checkpoint `57bffb3f`; evidence `verification/phase-2.md`)
 
 - [x] **P2.T1: Bump package and editor plugin version to `1.0.0`** — covers: FR-3
   - [x] **P2.T1.1: Update `pyproject.toml` (`version`, `[tool.commitizen] version`, `Development Status :: 5 - Production/Stable`) and `src/gd_tools/addons/gd-tools-editor/plugin.cfg`**
@@ -44,7 +44,7 @@
 - **Covers:** FR-4, FR-5, NFR-1, AC-4, AC-5, AC-6
 - **Touches:** `CHANGELOG.md`, `README.md`, `docs/USER_GUIDE.md`, `docs/PRD.md`, `docs/TDD.md`, `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, `docs/gd-tools.schema.json`, `conductor/roadmap.md`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_schema.py -q && python -m build`
-- **Status:** complete
+- **Status:** complete (checkpoint `a897bef8`; evidence `verification/phase-3.md`)
 
 - [x] **P3.T1: Write `v1.0.0` changelog and refresh living docs** — covers: FR-4, AC-4
   - [x] **P3.T1.1: Add `## v1.0.0 (2026-12-19)` to `CHANGELOG.md` summarizing PRs #57–#72**

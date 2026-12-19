@@ -26,9 +26,9 @@ plan P3.T2.1); no `v1.0.0` git tag exists and nothing was uploaded.
 | AC-1 | No timing-flaky tests in CI; nightly E2E `timeout-minutes` is `30` | `verification/phase-1.md`; `.github/workflows/e2e-nightly.yml` | pass |
 | AC-2 | `config show --json` not treated as root `--json`; downstream `MigrationScanError` captured | `verification/phase-1.md`; regression tests in `tests/unit/test_cli_json.py`, `tests/unit/test_cli_json_payloads.py` | pass |
 | AC-3 | `pyproject.toml` version/classifier and `plugin.cfg` version are `1.0.0`; version-pinned tests updated; `NEWER_VERSION` > `1.0.0` | `verification/phase-2.md`; `importlib.metadata.version('gd-tools-cli') == 1.0.0` | pass |
-| AC-4 | `## v1.0.0 (2026-12-19)` changelog summarizing PRs #57–#72 from archived specs | `verification/phase-3.md`; `CHANGELOG.md` | pass |
-| AC-5 | Living docs refreshed to v1.0.0; schema snapshot verified; roadmap blank line fixed | `verification/phase-3.md` | pass |
-| AC-6 | `python -m build` and `twine check dist/*` pass; no tag/upload in this track | this file; `verification/phase-3.md` | pass |
+| AC-4 | `CHANGELOG.md` includes `v1.0.0` covering PRs #57–#72; living docs reflect shipped v1.0.0 with no stale current-status claims; schema snapshot current; roadmap `## Next` table has no broken blank line | `verification/phase-3.md`; `CHANGELOG.md` | pass |
+| AC-5 | `python -m build` exits 0 building 1.0.0 artifacts (`twine check dist/*` exits 0), recorded in evidence, no untracked build outputs left | this file; `verification/phase-3.md` | pass |
+| AC-6 | No git tag `v1.0.0` created or pushed during this track | `git tag -l v1.0.0` empty; `verification/phase-3.md` | pass |
 
 ## Cross-phase contracts
 
