@@ -1074,7 +1074,7 @@ def test_bundled_plugin_cfg_declares_current_version_and_script():
     """plugin.cfg matches the package version and needs no [editor] keys."""
     from gd_tools import __version__
 
-    assert __version__ == "0.10.0"
+    assert __version__ == "1.0.0"
     cfg = (
         Path(__file__).parent.parent.parent
         / "src"
@@ -1104,7 +1104,7 @@ def test_install_editor_plugin_deploys_byte_identical_files(tmp_path: Path):
         ).read_bytes(), name
     assert (target_dir / "_version.txt").read_text(
         encoding="utf-8"
-    ) == "0.10.0\n"
+    ) == "1.0.0\n"
 
 
 def test_pyproject_package_data_includes_plugin_cfg():

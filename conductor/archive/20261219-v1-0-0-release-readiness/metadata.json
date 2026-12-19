@@ -1,0 +1,46 @@
+{
+  "id": "20261219-v1-0-0-release-readiness",
+  "title": "Prepare v1.0.0 release readiness, CI hardening, and docs truth pass",
+  "type": "chore",
+  "status": "complete",
+  "priority": "high",
+  "depends_on": [
+    "20261214-cli-discovery-config-bugs",
+    "20261214-native-runtime-orchestrator-cache-bugs",
+    "20261214-coverage-accuracy-report-fixes",
+    "20261214-prune-unnecessary-unit-tests"
+  ],
+  "created_at": "2026-12-18T23:18:38Z",
+  "updated_at": "2026-12-19T00:41:50Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "chore/20261219-v1-0-0-release-readiness",
+  "base_branch": "main",
+  "base_sha": "686e66125d6bcbc7536e35c3b19431b5a973a38e",
+  "progress": {
+    "phases_total": 3,
+    "phases_verified": 3,
+    "tasks_total": 6,
+    "tasks_done": 6
+  },
+  "commits": [
+    "3e96098e",
+    "cfc68aaa",
+    "8f169315",
+    "4679749f",
+    "42fcb5aa",
+    "6e1bb9b7",
+    "2d9311a7",
+    "4d5be0c9"
+  ],
+  "last_checkpoint": "dd1743ec",
+  "review_verdict": "PASS WITH FINDINGS",
+  "review_rounds": 1,
+  "doc_sync": "complete",
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/73",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-19T00:41:50Z",
+  "archive_path": "conductor/archive/20261219-v1-0-0-release-readiness"
+}

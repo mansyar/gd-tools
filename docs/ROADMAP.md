@@ -1,8 +1,8 @@
 # ROADMAP: gd-tools Development Plan
 
-**Version:** 0.5.0
-**Date:** 2026-10-01
-**Status:** Native test runtime is the supported default; the GUT compatibility bridge was removed in v0.6.0
+**Version:** 1.0.0
+**Date:** 2026-12-19
+**Status:** Native test runtime is the supported default; the GUT compatibility bridge was removed in v0.6.0; v1.0.0 release readiness (2026-12-19) covers PRs #57–#72 — see [CHANGELOG.md](../CHANGELOG.md)
 **Related docs:** [PRD.md](./PRD.md), [ROADMAP_v1.md](./ROADMAP_v1.md) (archived v1 roadmap, Tracks 0-22), [AUDIT_REPORT.md](./AUDIT_REPORT.md), [ARCHITECTURE.md](./ARCHITECTURE.md)
 
 ---

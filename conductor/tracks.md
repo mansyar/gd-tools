@@ -410,3 +410,5 @@ _Archived tracks live in `./archive/`._
 - [x] **Track: Add unified check command, doctor --fix, addons update, and JSON/SARIF parity** — [20261219-unified-check-doctor-fix-addons-sarif](./archive/20261219-unified-check-doctor-fix-addons-sarif/index.md) — feature — high
 
 - [x] **Track: Upgrade HTML coverage report with full source context and multi-format output** — [20261219-html-coverage-full-source-multi-format](./archive/20261219-html-coverage-full-source-multi-format/index.md) — feature — medium
+
+- [x] **Track: Prepare v1.0.0 release readiness, CI hardening, and docs truth pass** — [20261219-v1-0-0-release-readiness](./archive/20261219-v1-0-0-release-readiness/index.md) — chore — high

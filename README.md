@@ -28,6 +28,10 @@ bridge was removed in v0.6.0; run `gd-tools migrate` to move them onto
 
 One install, one config, one mental model.
 
+**Version:** 1.0.0 (2026-12-19) — see [CHANGELOG.md](./CHANGELOG.md) for
+the changes since v0.10.0. The PyPI badge above reflects the published
+release once the post-merge publish step completes.
+
 ## 2. Features
 
 | Feature | Description |
