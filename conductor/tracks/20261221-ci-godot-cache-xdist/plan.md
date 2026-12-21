@@ -77,3 +77,19 @@ The primary appends after acceptance:
 **Checkpoint:** b4d087d3
 **Evidence:** conductor/tracks/20261221-ci-godot-cache-xdist/verification/phase-3.md
 -->
+
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings F1, F3, F4, F5 (F2 live PR CI evidence remains deferred to post-PR CI watch).
+- **Depends on:** Phase 3
+- **Covers:** F1, F3, F4, F5
+- **Touches:** `.github/actions/install-godot/action.yml`, `.github/workflows/ci.yml`, `.github/workflows/e2e-nightly.yml`, `docs/TESTING_STRATEGY.md`, `tests/unit/test_ci_config.py`
+- **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest`
+- **Status:** pending
+
+- [ ] **R1.T1: Resolve F1 — harden `check-godot` cache probe** — covers: F1
+  - [ ] **R1.T1.1:** In `install-godot` `check-godot`, verify the cached binary is executable on POSIX and passes a `--version` probe before setting `ready=true`, falling back to download when invalid; add/update contract assertions in `tests/unit/test_ci_config.py`.
+- [ ] **R1.T2: Resolve F3 and F4 — remove stale `cache: pip` and fix docs typo** — covers: F3, F4
+  - [ ] **R1.T2.1:** Remove `cache: pip` from all five uv-based jobs in `ci.yml` and `e2e-nightly.yml`, mirror removal in the `docs/TESTING_STRATEGY.md` snippet, and change "both OSes" to "all three OSes".
+- [ ] **R1.T3: Resolve F5 — strengthen contract test assertions** — covers: F5
+  - [ ] **R1.T3.1:** Add JUnit artifact name, `matrix-unit` `-n auto`, and coverage `fail_under >= 80` assertions to `tests/unit/test_ci_config.py` (and forbid stale `cache: pip` if straightforward).
