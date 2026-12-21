@@ -107,19 +107,69 @@ def detect_godot_version(config: GdToolsConfig) -> str:
 # --- Phase 3: Coverage Addon Deployment ---
 
 
+def _install_addon_file(
+    source_file: Path,
+    target_file: Path,
+    backups_dir: Path,
+) -> None:
+    """Deploy one managed addon file without rewriting identical bytes.
+
+    Skips the copy when the destination already exists with bytes equal
+    to the bundled source, preserving its mtime and creating no backup.
+    A modified destination is backed up and a warning printed before it
+    is overwritten; a missing destination is simply copied.
+
+    Args:
+        source_file: Bundled addon file to deploy.
+        target_file: Destination path inside the project.
+        backups_dir: Directory that receives modified-file backups.
+    """
+    bundled_bytes = source_file.read_bytes()
+    if target_file.exists():
+        if target_file.read_bytes() == bundled_bytes:
+            return
+        backups_dir.mkdir(parents=True, exist_ok=True)
+        backup_path = backups_dir / f"{target_file.name}.bak"
+        shutil.copy2(target_file, backup_path)
+        console.print(
+            f"[yellow]Warning: {target_file.name} was modified. "
+            f"Backed up to {backup_path} before overwriting.[/yellow]"
+        )
+    shutil.copy2(source_file, target_file)
+
+
+def _write_version_file(target_dir: Path) -> None:
+    """Stamp the addon directory with the current package version.
+
+    Leaves ``_version.txt`` untouched when it already holds the current
+    version stamp so a repeated ``init`` does not churn its mtime.
+
+    Args:
+        target_dir: Addon directory to stamp.
+    """
+    version_file = target_dir / "_version.txt"
+    expected = f"{__version__}\n"
+    if version_file.exists():
+        try:
+            if version_file.read_text(encoding="utf-8") == expected:
+                return
+        except (OSError, UnicodeDecodeError):
+            pass
+    version_file.write_text(expected, encoding="utf-8")
+
+
 def install_coverage_addon(project_root: Path) -> None:
     """Copy bundled coverage addon files to the project.
 
     Copies the GDScript files from the package data to
-    ``project_root/addons/gd-tools-coverage/``. Always overwrites
-    existing files to ensure they are up-to-date. If an existing file
-    differs from the bundled version (indicating user modification),
-    a backup copy is saved to ``addons/gd-tools-coverage/.backups/``
-    before overwriting, and a yellow warning is printed. Files from
-    earlier versions that gd-tools no longer deploys (see
-    ``REMOVED_COVERAGE_FILES``) are backed up and removed. Also writes
-    a ``_version.txt`` file stamping the deployed addon with the current
-    package version.
+    ``project_root/addons/gd-tools-coverage/``. Existing files whose
+    bytes match the bundled version are left untouched; differing files
+    (indicating user modification) are backed up to
+    ``addons/gd-tools-coverage/.backups/`` before overwriting, with a
+    yellow warning printed. Files from earlier versions that gd-tools
+    no longer deploys (see ``REMOVED_COVERAGE_FILES``) are backed up and
+    removed. Also writes a ``_version.txt`` file stamping the deployed
+    addon with the current package version.
 
     Args:
         project_root: Path to the Godot project root.
@@ -129,24 +179,13 @@ def install_coverage_addon(project_root: Path) -> None:
     target_dir.mkdir(parents=True, exist_ok=True)
     backups_dir = target_dir / ".backups"
     for gd_file in COVERAGE_ADDON_FILES:
-        target_file = target_dir / gd_file
-        source_file = source_dir / gd_file
-        if target_file.exists():
-            existing_bytes = target_file.read_bytes()
-            bundled_bytes = source_file.read_bytes()
-            if existing_bytes != bundled_bytes:
-                backups_dir.mkdir(parents=True, exist_ok=True)
-                backup_path = backups_dir / f"{gd_file}.bak"
-                shutil.copy2(target_file, backup_path)
-                console.print(
-                    f"[yellow]Warning: {gd_file} was modified. "
-                    f"Backed up to {backup_path}"
-                    f" before overwriting.[/yellow]"
-                )
-        shutil.copy2(source_file, target_file)
+        _install_addon_file(
+            source_dir / gd_file,
+            target_dir / gd_file,
+            backups_dir,
+        )
     _remove_stale_addon_files(target_dir, backups_dir)
-    version_file = target_dir / "_version.txt"
-    version_file.write_text(f"{__version__}\n", encoding="utf-8")
+    _write_version_file(target_dir)
 
 
 def _remove_stale_addon_files(target_dir: Path, backups_dir: Path) -> None:
@@ -187,23 +226,12 @@ def install_native_test_addon(project_root: Path) -> None:
     target_dir.mkdir(parents=True, exist_ok=True)
     backups_dir = target_dir / ".backups"
     for file_name in NATIVE_TEST_ADDON_FILES:
-        source_file = source_dir / file_name
-        target_file = target_dir / file_name
-        if (
-            target_file.exists()
-            and target_file.read_bytes() != source_file.read_bytes()
-        ):
-            backups_dir.mkdir(parents=True, exist_ok=True)
-            backup_path = backups_dir / f"{file_name}.bak"
-            shutil.copy2(target_file, backup_path)
-            console.print(
-                f"[yellow]Warning: {file_name} was modified. "
-                f"Backed up to {backup_path} before overwriting.[/yellow]"
-            )
-        shutil.copy2(source_file, target_file)
-    (target_dir / "_version.txt").write_text(
-        f"{__version__}\n", encoding="utf-8"
-    )
+        _install_addon_file(
+            source_dir / file_name,
+            target_dir / file_name,
+            backups_dir,
+        )
+    _write_version_file(target_dir)
 
 
 def install_editor_plugin(project_root: Path) -> None:
@@ -225,23 +253,12 @@ def install_editor_plugin(project_root: Path) -> None:
     target_dir.mkdir(parents=True, exist_ok=True)
     backups_dir = target_dir / ".backups"
     for file_name in EDITOR_PLUGIN_FILES:
-        source_file = source_dir / file_name
-        target_file = target_dir / file_name
-        if (
-            target_file.exists()
-            and target_file.read_bytes() != source_file.read_bytes()
-        ):
-            backups_dir.mkdir(parents=True, exist_ok=True)
-            backup_path = backups_dir / f"{file_name}.bak"
-            shutil.copy2(target_file, backup_path)
-            console.print(
-                f"[yellow]Warning: {file_name} was modified. "
-                f"Backed up to {backup_path} before overwriting.[/yellow]"
-            )
-        shutil.copy2(source_file, target_file)
-    (target_dir / "_version.txt").write_text(
-        f"{__version__}\n", encoding="utf-8"
-    )
+        _install_addon_file(
+            source_dir / file_name,
+            target_dir / file_name,
+            backups_dir,
+        )
+    _write_version_file(target_dir)
 
 
 def register_coverage_autoload(project_root: Path) -> None:

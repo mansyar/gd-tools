@@ -1,5 +1,6 @@
 """Unit tests for the init command module."""
 
+import os
 import shutil
 from pathlib import Path
 from unittest.mock import patch
@@ -430,6 +431,53 @@ def test_smart_backup_creates_backups_dir(tmp_path: Path):
     assert (backups_dir / "coverage.gd.bak").exists()
 
 
+def test_install_coverage_addon_preserves_mtime_when_identical(
+    tmp_path: Path,
+):
+    """Re-running coverage install over identical files leaves mtimes alone."""
+    install_coverage_addon(tmp_path)
+    target_dir = tmp_path / "addons" / "gd-tools-coverage"
+    tracked = ["coverage.gd", "coverage_core.gd", "_version.txt"]
+    old_ns = 1_600_000_000_000_000_000
+    for name in tracked:
+        os.utime(target_dir / name, ns=(old_ns, old_ns))
+    backups_dir = target_dir / ".backups"
+    if backups_dir.exists():
+        shutil.rmtree(backups_dir)
+
+    install_coverage_addon(tmp_path)
+
+    for name in tracked:
+        assert (target_dir / name).stat().st_mtime_ns == old_ns, name
+    assert not backups_dir.exists() or not any(backups_dir.iterdir())
+
+
+def test_install_coverage_addon_updates_mtime_when_modified(
+    tmp_path: Path,
+):
+    """A modified coverage file is backed up and overwritten on re-init."""
+    install_coverage_addon(tmp_path)
+    target_dir = tmp_path / "addons" / "gd-tools-coverage"
+    modified = "# user customization\n"
+    (target_dir / "coverage.gd").write_text(modified)
+    old_ns = 1_600_000_000_000_000_000
+    os.utime(target_dir / "coverage.gd", ns=(old_ns, old_ns))
+
+    install_coverage_addon(tmp_path)
+
+    assert (target_dir / "coverage.gd").stat().st_mtime_ns != old_ns
+    assert (target_dir / ".backups" / "coverage.gd.bak").read_text() == modified
+    bundled = (
+        Path(__file__).parent.parent.parent
+        / "src"
+        / "gd_tools"
+        / "addons"
+        / "gd-tools-coverage"
+        / "coverage.gd"
+    ).read_bytes()
+    assert (target_dir / "coverage.gd").read_bytes() == bundled
+
+
 def test_install_coverage_addon_creates_target_dir(tmp_path: Path):
     """Test install_coverage_addon creates the target directory."""
     assert not (tmp_path / "addons" / "gd-tools-coverage").exists()
@@ -708,6 +756,27 @@ def test_install_native_test_addon_does_not_backup_unchanged_files(
     assert not backups_dir.exists() or not any(backups_dir.iterdir())
 
 
+def test_install_native_test_addon_preserves_mtime_when_identical(
+    tmp_path: Path,
+):
+    """Re-running native install over identical files leaves mtimes alone."""
+    install_native_test_addon(tmp_path)
+    target_dir = tmp_path / "addons" / "gd-tools-test"
+    tracked = [*NATIVE_TEST_ADDON_FILES, "_version.txt"]
+    old_ns = 1_600_000_000_000_000_000
+    for name in tracked:
+        os.utime(target_dir / name, ns=(old_ns, old_ns))
+    backups_dir = target_dir / ".backups"
+    if backups_dir.exists():
+        shutil.rmtree(backups_dir)
+
+    install_native_test_addon(tmp_path)
+
+    for name in tracked:
+        assert (target_dir / name).stat().st_mtime_ns == old_ns, name
+    assert not backups_dir.exists() or not any(backups_dir.iterdir())
+
+
 # --- run_init ---
 
 
@@ -946,6 +1015,53 @@ def test_install_editor_plugin_does_not_backup_unchanged_files(tmp_path: Path):
     install_editor_plugin(tmp_path)
 
     assert not backups_dir.exists() or not any(backups_dir.iterdir())
+
+
+def test_install_editor_plugin_preserves_mtime_when_identical(
+    tmp_path: Path,
+):
+    """Re-running editor install over identical files leaves mtimes alone."""
+    install_editor_plugin(tmp_path)
+    target_dir = tmp_path / "addons" / "gd-tools-editor"
+    tracked = [*EDITOR_PLUGIN_FILES, "_version.txt"]
+    old_ns = 1_600_000_000_000_000_000
+    for name in tracked:
+        os.utime(target_dir / name, ns=(old_ns, old_ns))
+    backups_dir = target_dir / ".backups"
+    if backups_dir.exists():
+        shutil.rmtree(backups_dir)
+
+    install_editor_plugin(tmp_path)
+
+    for name in tracked:
+        assert (target_dir / name).stat().st_mtime_ns == old_ns, name
+    assert not backups_dir.exists() or not any(backups_dir.iterdir())
+
+
+def test_install_editor_plugin_backs_up_and_overwrites_modified_file(
+    tmp_path: Path,
+):
+    """A modified editor file is backed up and overwritten on re-init."""
+    install_editor_plugin(tmp_path)
+    target_dir = tmp_path / "addons" / "gd-tools-editor"
+    modified = "# user customization\n"
+    (target_dir / "dock.gd").write_text(modified)
+    old_ns = 1_600_000_000_000_000_000
+    os.utime(target_dir / "dock.gd", ns=(old_ns, old_ns))
+
+    install_editor_plugin(tmp_path)
+
+    assert (target_dir / "dock.gd").stat().st_mtime_ns != old_ns
+    assert (target_dir / ".backups" / "dock.gd.bak").read_text() == modified
+    bundled = (
+        Path(__file__).parent.parent.parent
+        / "src"
+        / "gd_tools"
+        / "addons"
+        / "gd-tools-editor"
+        / "dock.gd"
+    ).read_bytes()
+    assert (target_dir / "dock.gd").read_bytes() == bundled
 
 
 def test_install_editor_plugin_lists_every_bundled_script() -> None:
