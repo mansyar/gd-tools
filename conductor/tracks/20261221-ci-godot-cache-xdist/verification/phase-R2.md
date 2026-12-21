@@ -5,7 +5,7 @@
 - **Date:** 2026-12-21
 - **Branch:** t3/ci-godot-cache-xdist
 - **Base commit:** 186e2bd8
-- **Head commit:** R2 fast-path commit (`fix(conductor): Resolve review findings F6,F7`)
+- **Head commit:** `25d1dddf`
 - **Result:** verified
 
 ## Commands
