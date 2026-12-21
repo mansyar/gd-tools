@@ -577,7 +577,7 @@ def test_format_diff_output(mocker):
 - `.gd-tools/` created + added to `.gitignore`
 - Network failure during GUT download → error with retry hint
 
-**Mocking strategy:** Mock `requests.get` (network), `shutil.which` /
+**Mocking strategy:** Mock `urllib.request.urlopen` (network), `shutil.which` /
 `subprocess.run` (Godot), use `tmp_path` for filesystem.
 
 ```python
@@ -1229,7 +1229,7 @@ func test_divide_by_zero():
 | Component         | Unit Tests         | Integration Tests  | E2E Tests       |
 |-------------------|--------------------|--------------------|-----------------|
 | `subprocess.run`  | Mock (no Godot)    | Real (Godot runs)  | Real             |
-| `requests.get`    | Mock (no network)  | Real (downloads)   | Real             |
+| `urllib.request.urlopen` | Mock (no network) | Real (downloads) | Real       |
 | `shutil.which`    | Mock (control PATH) | Real               | Real             |
 | `os.environ`      | Mock (monkeypatch)  | Real               | Real             |
 | Filesystem        | `tmp_path`         | `tmp_path`         | `tmp_path`      |
@@ -1247,11 +1247,11 @@ mocker.patch("subprocess.run", return_value=CompletedProcess(
     stderr=""
 ))
 
-# Network mocking for GUT download
+# Network mocking for HTTP fetches
 mock_response = mocker.Mock()
-mock_response.status_code = 200
-mock_response.content = b"fake-zip-data"
-mocker.patch("requests.get", return_value=mock_response)
+mock_response.__enter__.return_value = mock_response
+mock_response.read.return_value = b'{"info": {"version": "1.0.0"}}'
+mocker.patch("urllib.request.urlopen", return_value=mock_response)
 
 # Environment variable mocking
 monkeypatch.setenv("GODOT_BIN", "/fake/godot")

@@ -34,7 +34,6 @@ dependencies = [
     "tomli; python_version < '3.11'",
     "tomli_w",
     "pydantic >= 2.0",
-    "requests",
     "packaging",
     "watchdog",
 ]
@@ -112,7 +111,7 @@ target-version = ["py310"]
 [tool.commitizen]
 name = "cz_conventional_commits"
 version = "1.0.0"
-version_files = ["pyproject.toml:version"]
+version_files = ["pyproject.toml:version", "src/gd_tools/_version.py:__version__"]
 changelog_file = "CHANGELOG.md"
 tag_format = "v$version"
 update_changelog_on_bump = true

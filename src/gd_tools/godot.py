@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,12 +35,15 @@ class GodotInfo:
 
 # --- Version Detection ---
 
+# In-process cache of successful version probes keyed by
+# (resolved binary path, mtime_ns, size). Guarded by a lock so concurrent
+# callers probe an unchanged binary at most once.
+_version_cache: dict[tuple[str, int, int], str] = {}
+_version_cache_lock = threading.Lock()
 
-def get_godot_version(binary: str) -> str:
-    """Get the Godot version string from the binary.
 
-    Runs ``godot --version`` and parses the output into a normalized
-    ``major.minor.patch`` string.
+def _probe_godot_version(binary: str) -> str:
+    """Run ``binary --version`` and parse the normalized version string.
 
     Args:
         binary: Path to the Godot binary.
@@ -84,6 +88,44 @@ def get_godot_version(binary: str) -> str:
     major, minor = match.group(1), match.group(2)
     patch = match.group(3) or "0"
     return f"{major}.{minor}.{patch}"
+
+
+def get_godot_version(binary: str) -> str:
+    """Get the Godot version string from the binary.
+
+    Runs ``godot --version`` and parses the output into a normalized
+    ``major.minor.patch`` string. Successful probes are cached in-process
+    keyed by ``(resolved path, mtime_ns, size)``; failed probes are never
+    cached.
+
+    Args:
+        binary: Path to the Godot binary.
+
+    Returns:
+        Normalized version string (e.g., "4.5.1").
+
+    Raises:
+        GodotNotFoundError: If the binary fails to run or produces
+            unparseable output.
+    """
+    try:
+        stat_result = os.stat(binary)
+    except OSError:
+        # Unstattable path (e.g. missing binary): probe without caching.
+        return _probe_godot_version(binary)
+
+    cache_key = (
+        os.path.realpath(binary),
+        stat_result.st_mtime_ns,
+        stat_result.st_size,
+    )
+    with _version_cache_lock:
+        cached = _version_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        version = _probe_godot_version(binary)
+        _version_cache[cache_key] = version
+        return version
 
 
 def check_version_compatible(version: str) -> bool:

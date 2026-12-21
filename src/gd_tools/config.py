@@ -8,10 +8,8 @@ See TDD §3.2 for model definitions and PRD §6 for config format.
 import json
 import sys
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-import tomli_w
-import yaml
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -20,9 +18,17 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from rich.table import Table
 
 from gd_tools.errors import ConfigError
+from gd_tools.project_root import (
+    find_project_root,
+)
+from gd_tools.project_root import (
+    set_explicit_project_root as set_explicit_project_root,
+)
+
+if TYPE_CHECKING:
+    from rich.table import Table
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -253,66 +259,6 @@ class GdToolsConfig(BaseModel):
         return v
 
 
-# Module-level explicit project root (set by the CLI's global
-# ``--project`` option). When set, ``find_project_root`` returns it
-# directly instead of walking up from the working directory.
-_explicit_project_root: Path | None = None
-
-
-def set_explicit_project_root(path: Path | None) -> None:
-    """Anchor project discovery to an explicit root directory.
-
-    Args:
-        path: Directory to treat as the project root, or ``None`` to
-            clear the anchor and restore cwd-based discovery.
-    """
-    global _explicit_project_root
-    _explicit_project_root = path.resolve() if path is not None else None
-
-
-def find_project_root(
-    start_path: Path | None = None,
-) -> Path:
-    """Walk up from start_path to find the nearest project.godot.
-
-    When an explicit project root has been set (via
-    :func:`set_explicit_project_root`, wired to the CLI's global
-    ``--project`` option), it is returned directly and the walk is
-    skipped.
-
-    Args:
-        start_path: Directory to start searching from.
-            Defaults to the current working directory.
-
-    Returns:
-        The directory containing ``project.godot``.
-
-    Raises:
-        ConfigError: If ``project.godot`` is not found in any
-            parent directory, or if the explicit root does not
-            contain ``project.godot``.
-    """
-    if _explicit_project_root is not None:
-        if (_explicit_project_root / "project.godot").is_file():
-            return _explicit_project_root
-        raise ConfigError(
-            "--project directory does not contain project.godot: "
-            f"{_explicit_project_root}"
-        )
-    if start_path is None:
-        start_path = Path.cwd()
-    current = start_path.resolve()
-    while True:
-        if (current / "project.godot").is_file():
-            return current
-        if current == current.parent:
-            raise ConfigError(
-                "project.godot not found in any parent "
-                f"directory starting from {start_path}"
-            )
-        current = current.parent
-
-
 def load_config(
     project_root: Path | None = None,
 ) -> GdToolsConfig:
@@ -371,6 +317,8 @@ def save_config(
     """
     config_file = project_root / "gd-tools.toml"
     data = config.model_dump(exclude_none=True)
+    import tomli_w
+
     with open(config_file, "wb") as f:
         tomli_w.dump(data, f)
 
@@ -403,6 +351,8 @@ def gdlintrc_content(config: GdToolsConfig) -> str:
     Returns:
         YAML string with the ``excluded_directories`` set.
     """
+    import yaml
+
     data = {"excluded_directories": set(config.lint.exclude)}
     return yaml.dump(data, default_flow_style=False, sort_keys=True)
 
@@ -441,6 +391,8 @@ def gdformatrc_content(config: GdToolsConfig) -> str:
         YAML string with the ``excluded_directories`` set and
         ``line_length``, newline-terminated.
     """
+    import yaml
+
     data = {
         "excluded_directories": set(config.format.exclude),
         "line_length": config.format.max_line_length,
@@ -532,10 +484,10 @@ def validate_paths(
 # --- Config Formatting Helpers ---
 
 
-def format_config_table(config: GdToolsConfig) -> Table:
+def format_config_table(config: GdToolsConfig) -> "Table":
     """Build a Rich table displaying the resolved configuration.
 
-    The table has three columns — Section, Key, Value — and one row
+    The table has three columns - Section, Key, Value - and one row
     per setting across all five sections (godot, test, lint, format,
     coverage).
 
@@ -545,6 +497,8 @@ def format_config_table(config: GdToolsConfig) -> Table:
     Returns:
         A Rich ``Table`` ready to be printed by a ``Console``.
     """
+    from rich.table import Table
+
     table = Table(title="gd-tools Configuration")
     table.add_column("Section", style="cyan")
     table.add_column("Key", style="white")
@@ -570,6 +524,8 @@ def format_config_toml(config: GdToolsConfig) -> str:
     Returns:
         A TOML string representing the configuration.
     """
+    import tomli_w
+
     data = config.model_dump()
 
     def _strip_none(obj):

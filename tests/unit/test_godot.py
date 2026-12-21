@@ -4,7 +4,10 @@ Covers GodotInfo dataclass, binary resolution chain, version
 detection/validation, and the subprocess wrapper.
 """
 
+import os
 import subprocess
+import threading
+import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -20,6 +23,17 @@ from gd_tools.godot import (
     get_godot_version,
     run_godot,
 )
+
+
+@pytest.fixture(autouse=True)
+def _clear_version_cache():
+    """Isolate the in-process version cache between tests."""
+    import gd_tools.godot as godot_module
+
+    godot_module._version_cache.clear()
+    yield
+    godot_module._version_cache.clear()
+
 
 # --- GodotInfo dataclass ---
 
@@ -463,6 +477,166 @@ def test_get_godot_version_timeout_raises(mock_run):
     """Test GodotNotFoundError raised when --version times out."""
     with pytest.raises(GodotNotFoundError, match="did not respond"):
         get_godot_version("/usr/bin/godot")
+
+
+# --- get_godot_version cache ---
+
+
+@pytest.mark.unit
+@patch("gd_tools.godot.subprocess.run")
+def test_get_godot_version_caches_unchanged_binary(mock_run, tmp_path):
+    """Two calls against an unchanged binary spawn one subprocess."""
+    binary = tmp_path / "godot"
+    binary.write_text("fake", encoding="utf-8")
+    mock_run.return_value = MagicMock(stdout="4.5.1-stable\n", returncode=0)
+
+    assert get_godot_version(str(binary)) == "4.5.1"
+    assert get_godot_version(str(binary)) == "4.5.1"
+    assert mock_run.call_count == 1
+
+
+@pytest.mark.unit
+@patch("gd_tools.godot.subprocess.run")
+def test_get_godot_version_reprobes_on_mtime_change(mock_run, tmp_path):
+    """A changed mtime triggers a fresh version probe."""
+    binary = tmp_path / "godot"
+    binary.write_text("fake", encoding="utf-8")
+    mock_run.side_effect = [
+        MagicMock(stdout="4.5.1-stable\n", returncode=0),
+        MagicMock(stdout="4.6.0-stable\n", returncode=0),
+    ]
+
+    assert get_godot_version(str(binary)) == "4.5.1"
+    stat = binary.stat()
+    os.utime(
+        binary,
+        ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000),
+    )
+    assert get_godot_version(str(binary)) == "4.6.0"
+    assert mock_run.call_count == 2
+
+
+@pytest.mark.unit
+@patch("gd_tools.godot.subprocess.run")
+def test_get_godot_version_reprobes_on_size_change(mock_run, tmp_path):
+    """A changed size with the same mtime triggers a fresh version probe."""
+    binary = tmp_path / "godot"
+    binary.write_text("fake", encoding="utf-8")
+    original_mtime = binary.stat().st_mtime_ns
+    mock_run.side_effect = [
+        MagicMock(stdout="4.5.1-stable\n", returncode=0),
+        MagicMock(stdout="4.6.0-stable\n", returncode=0),
+    ]
+
+    assert get_godot_version(str(binary)) == "4.5.1"
+    binary.write_text("fake-longer", encoding="utf-8")
+    os.utime(binary, ns=(original_mtime, original_mtime))
+    assert get_godot_version(str(binary)) == "4.6.0"
+    assert mock_run.call_count == 2
+
+
+@pytest.mark.unit
+@patch("gd_tools.godot.subprocess.run")
+def test_get_godot_version_probes_distinct_paths_separately(mock_run, tmp_path):
+    """Different binary paths use separate cache entries."""
+    first = tmp_path / "godot-a"
+    second = tmp_path / "godot-b"
+    first.write_text("fake", encoding="utf-8")
+    second.write_text("fake", encoding="utf-8")
+    mock_run.side_effect = [
+        MagicMock(stdout="4.5.1-stable\n", returncode=0),
+        MagicMock(stdout="4.6.0-stable\n", returncode=0),
+    ]
+
+    assert get_godot_version(str(first)) == "4.5.1"
+    assert get_godot_version(str(second)) == "4.6.0"
+    assert mock_run.call_count == 2
+
+
+@pytest.mark.unit
+@patch("gd_tools.godot.subprocess.run")
+def test_get_godot_version_failure_not_cached(mock_run, tmp_path):
+    """A failed probe is not cached, so a later probe can succeed."""
+    binary = tmp_path / "godot"
+    binary.write_text("fake", encoding="utf-8")
+    mock_run.side_effect = [
+        MagicMock(stdout="", stderr="boom", returncode=1),
+        MagicMock(stdout="4.5.1-stable\n", returncode=0),
+    ]
+
+    with pytest.raises(GodotNotFoundError, match="exited with code 1"):
+        get_godot_version(str(binary))
+    assert get_godot_version(str(binary)) == "4.5.1"
+    assert mock_run.call_count == 2
+
+
+@pytest.mark.unit
+@patch("gd_tools.godot.subprocess.run")
+def test_get_godot_version_reprobes_when_binary_disappears(mock_run, tmp_path):
+    """A cached binary that disappears is re-probed and fails normally."""
+    binary = tmp_path / "godot"
+    binary.write_text("fake", encoding="utf-8")
+    mock_run.return_value = MagicMock(stdout="4.5.1-stable\n", returncode=0)
+    assert get_godot_version(str(binary)) == "4.5.1"
+
+    binary.unlink()
+    mock_run.side_effect = OSError("gone")
+    with pytest.raises(
+        GodotNotFoundError, match="Failed to execute Godot binary"
+    ):
+        get_godot_version(str(binary))
+    assert mock_run.call_count == 2
+
+
+@pytest.mark.unit
+@patch("gd_tools.godot.subprocess.run")
+def test_get_godot_version_cache_is_thread_safe(mock_run, tmp_path):
+    """Concurrent callers probe an unchanged binary only once."""
+    binary = tmp_path / "godot"
+    binary.write_text("fake", encoding="utf-8")
+
+    def slow_probe(*args, **kwargs):
+        time.sleep(0.02)
+        return MagicMock(stdout="4.5.1-stable\n", returncode=0)
+
+    mock_run.side_effect = slow_probe
+    results = []
+    errors = []
+
+    def worker():
+        try:
+            results.append(get_godot_version(str(binary)))
+        except Exception as exc:  # pragma: no cover - failure diagnostics
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert errors == []
+    assert results == ["4.5.1"] * 8
+    assert mock_run.call_count == 1
+
+
+@pytest.mark.unit
+@patch("gd_tools.godot.subprocess.run")
+def test_find_godot_reuses_cached_version(mock_run, tmp_path):
+    """Repeated find_godot calls reuse the cached version probe."""
+    binary = tmp_path / "godot"
+    binary.write_text("fake", encoding="utf-8")
+    config = GodotConfig(binary=str(binary))
+    mock_run.return_value = MagicMock(stdout="4.5.1-stable\n", returncode=0)
+
+    with patch("gd_tools.godot._is_executable", return_value=True):
+        first = find_godot(config)
+        second = find_godot(config)
+
+    assert first.version == "4.5.1"
+    assert second.version == "4.5.1"
+    assert first.path == str(binary)
+    assert mock_run.call_count == 1
 
 
 # --- check_version_compatible ---

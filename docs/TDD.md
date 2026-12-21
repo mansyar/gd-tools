@@ -39,6 +39,7 @@ src/gd_tools/
 ├── update_check.py           # PyPI update notification
 ├── addon_check.py            # Stale addon version detection
 ├── config.py                 # Pydantic models for gd-tools.toml
+├── project_root.py           # Zero-dependency project root discovery
 ├── godot.py                  # Godot binary detection + invocation
 ├── init.py                   # `gd-tools init` bootstrap flow
 ├── doctor.py                 # `gd-tools doctor` diagnostics
@@ -81,10 +82,11 @@ src/gd_tools/
 ```
 cli.py
 ├── config.py
+├── project_root.py (zero-dependency)
 ├── output.py (→ rich: Console, Table, Text; → verbosity: get_verbosity)
 ├── verbosity.py (Verbosity enum, get_verbosity/set_verbosity)
-├── update_check.py (-> packaging, requests)
-├── addon_check.py (-> packaging, config)
+├── update_check.py (-> packaging, urllib.request)
+├── addon_check.py (-> packaging, project_root)
 ├── godot.py
 ├── init.py (→ config, godot, output, verbosity)
 ├── doctor.py (→ config, godot)
@@ -1756,10 +1758,11 @@ across `test_reporter.py`, `test_orchestrator.py`, and `test_cli.py`.
 
 ### 3.17 `update_check.py` — PyPI Update Notification
 
-> **Implemented:** Track 19 (`update_check_20260714`, archived). See
-> `src/gd_tools/update_check.py` (113 lines). All 5 acceptance criteria
-> passed. 14 unit tests in `test_update_check.py`, 4 CLI integration
-> tests in `test_cli.py`. `update_check.py` at 95% coverage.
+> **Implemented:** Track 19 (`update_check_20260714`, archived); updated for
+> non-blocking stdlib refresh in track
+> `20261221-fast-cli-startup-lazy-loading` (Phase 2). See
+> `src/gd_tools/update_check.py`. Unit tests in `test_update_check.py` cover
+> fresh/stale/corrupt/offline/atomic/worker/spawn behavior.
 
 ```python
 PYPI_URL = "https://pypi.org/pypi/gd-tools-cli/json"
@@ -1769,36 +1772,40 @@ CACHE_DIR = Path.home() / ".gd-tools"
 CACHE_FILENAME = "update-check.json"
 
 def check_for_update() -> Optional[str]:
-    """Check PyPI for a newer version of gd-tools-cli.
-    Returns the latest version string if an update is available,
-    or None otherwise. The check is cached for 24 hours and
-    fails silently on any error.
+    """Return the latest version from a fresh (< 24h) cache if newer,
+    or None. Never performs network I/O: a missing/stale/corrupt cache
+    schedules a detached background refresh and returns None immediately.
 
     Disabling: Set GD_TOOLS_NO_UPDATE_CHECK=1 to skip the check.
-    Dev installs: Skipped when __version__ == "0.0.0"."""
+    Also suppressed in JSON mode, quiet mode, and dev installs
+    (__version__ == "0.0.0")."""
 
 def _read_cached_version() -> Optional[str]:
     """Read cached latest version from ~/.gd-tools/update-check.json.
     Returns None if cache is missing, expired (>24h), corrupt, or
     missing the 'latest_version' key."""
 
+def _spawn_refresh() -> None:
+    """Spawn `python -m gd_tools.update_check --refresh` detached with
+    stdio to DEVNULL, platform-safe detach flags, and no network wait."""
+
 def _fetch_latest_version() -> Optional[str]:
-    """Fetch latest version from PyPI JSON API.
-    Returns None on any network or parsing error (timeout,
-    RequestException, ValueError, KeyError)."""
+    """Fetch latest version from the PyPI JSON API using stdlib
+    urllib.request. Returns None on any network or parsing error."""
 
 def _write_cache(version: str) -> None:
-    """Write latest version + timestamp to cache file.
-    Creates cache directory if it does not exist."""
+    """Atomically write latest version + timestamp via temp file +
+    os.replace. Creates cache directory if it does not exist."""
 ```
 
 #### CLI Integration
 
 The update check is integrated into the CLI via `GdToolsGroup.invoke()`
 in `cli.py`. Before dispatching to the subcommand, `check_for_update()` is
-called. If a newer version is found, a notification is printed to
-**stderr** (via `click.echo(..., err=True)`) and execution continues
-normally -- the check never blocks or fails the command.
+called. If a newer version is found in a fresh cache, a notification is
+printed to **stderr** (via `click.echo(..., err=True)`) and execution
+continues normally -- the check never blocks on network I/O or fails the
+command. Missing/stale cache entries only schedule the detached worker.
 
 ```python
 class GdToolsGroup(click.Group):
@@ -2482,7 +2489,7 @@ GUT_DOWNLOAD_URL = "https://github.com/bitwes/Gut/archive/refs/tags/v{version}.z
 def download_gut(version: str, dest: Path) -> Path:
     """Download GUT release zip.
     1. Build URL: GUT_DOWNLOAD_URL.format(version=version)
-    2. Download with requests.get(url, stream=True)
+    2. Download with urllib.request.urlopen(url)
     3. Save to dest/gut-{version}.zip
     4. Return path to downloaded zip"""
 

@@ -1,6 +1,9 @@
 """Unit tests for the gd_tools CLI skeleton."""
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -26,6 +29,38 @@ from gd_tools.test_results import TestResult
 
 pytestmark = pytest.mark.unit
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_ALL_COMMANDS = [
+    "addons",
+    "check",
+    "clean",
+    "completion",
+    "config",
+    "coverage",
+    "doctor",
+    "format",
+    "init",
+    "install-hooks",
+    "lint",
+    "migrate",
+    "test",
+    "version",
+]
+
+
+def _run_isolated_cli_script(script: str) -> subprocess.CompletedProcess:
+    """Run a Python snippet in a fresh interpreter importing this checkout."""
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(_REPO_ROOT / "src")
+    env["GD_TOOLS_NO_UPDATE_CHECK"] = "1"
+    return subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        cwd=_REPO_ROOT,
+        env=env,
+    )
+
 
 def test_cli_is_group():
     """Test that cli is a Click group."""
@@ -47,8 +82,63 @@ def test_help_shows_all_commands():
     runner = CliRunner()
     result = runner.invoke(cli, ["--help"])
     assert result.exit_code == 0
-    for cmd in ["init", "doctor", "test", "lint", "format", "coverage"]:
+    for cmd in _ALL_COMMANDS:
         assert cmd in result.output
+
+
+def test_help_command_order_matches_click_default():
+    """Root help keeps Click's alphabetical command listing."""
+    runner = CliRunner()
+    result = runner.invoke(cli, ["--help"])
+    assert result.exit_code == 0
+    positions = [result.output.index(f"  {cmd}") for cmd in _ALL_COMMANDS]
+    assert positions == sorted(positions)
+
+
+def test_version_and_help_import_no_command_modules_or_gdtoolkit():
+    """--version and --help stay isolated from commands and gdtoolkit."""
+    for args in (["--version"], ["--help"]):
+        script = (
+            "import sys\n"
+            "from click.testing import CliRunner\n"
+            "from gd_tools.cli import cli\n"
+            f"result = CliRunner().invoke(cli, {args!r})\n"
+            "assert result.exit_code == 0, result.output\n"
+            "bad = [m for m in sys.modules if m.startswith('gd_tools.commands') "
+            "or m == 'gdtoolkit' or m.startswith('gdtoolkit.')]\n"
+            "assert not bad, bad\n"
+        )
+        result = _run_isolated_cli_script(script)
+        assert result.returncode == 0, result.stderr
+
+
+def test_invoking_one_subcommand_imports_only_that_command():
+    """Resolving one subcommand does not import sibling command modules."""
+    script = (
+        "import sys\n"
+        "from click.testing import CliRunner\n"
+        "from gd_tools.cli import cli\n"
+        "result = CliRunner().invoke(cli, ['doctor', '--help'])\n"
+        "assert result.exit_code == 0, result.output\n"
+        "loaded = [m for m in sys.modules if "
+        "m.startswith('gd_tools.commands.')]\n"
+        "assert 'gd_tools.commands.doctor' in loaded, loaded\n"
+        "others = [m for m in loaded if m != 'gd_tools.commands.doctor']\n"
+        "assert not others, others\n"
+    )
+    result = _run_isolated_cli_script(script)
+    assert result.returncode == 0, result.stderr
+
+
+def test_shell_completion_lists_commands():
+    """Shell completion returns every registered command lazily."""
+    from click.shell_completion import get_completion_class
+
+    comp_class = get_completion_class("bash")
+    assert comp_class is not None
+    comp = comp_class(cli, {}, "gd-tools", "_GD_TOOLS_COMPLETE")
+    values = {item.value for item in comp.get_completions([], "")}
+    assert set(_ALL_COMMANDS) <= values
 
 
 def test_init_help_shows_non_interactive():
@@ -1664,7 +1754,7 @@ def test_notification_does_not_affect_exit_code():
     assert result.exit_code == 0
 
 
-def test_env_var_disables_notification_in_cli(mock_requests_get, monkeypatch):
+def test_env_var_disables_notification_in_cli(monkeypatch):
     """GD_TOOLS_NO_UPDATE_CHECK=1 disables the update check entirely."""
     from gd_tools.update_check import check_for_update as real_check_for_update
 
@@ -1672,14 +1762,16 @@ def test_env_var_disables_notification_in_cli(mock_requests_get, monkeypatch):
     runner = CliRunner()
     with (
         patch("gd_tools.cli.check_for_update", new=real_check_for_update),
-        mock_requests_get(json_data={"info": {"version": "1.0.0"}}) as mock_get,
+        patch("gd_tools.update_check._spawn_refresh") as spawn_refresh,
+        patch("gd_tools.update_check.urllib.request.urlopen") as urlopen,
         patch("gd_tools.commands.doctor.run_doctor") as mock_run,
     ):
         mock_run.return_value = DoctorResult(checks=[], all_passed=True)
         result = runner.invoke(cli, ["doctor"])
     assert result.exit_code == 0
     assert "A new version of gd-tools" not in result.output
-    mock_get.assert_not_called()
+    spawn_refresh.assert_not_called()
+    urlopen.assert_not_called()
 
 
 # --- Multi-path CLI tests (FR-4, FR-5, FR-6) ---

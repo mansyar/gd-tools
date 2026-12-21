@@ -217,7 +217,7 @@ Mock external dependencies --- never invoke real Godot binaries or network
 requests in unit tests.
 
 - **Godot subprocess:** Mock `subprocess.run` or use `unittest.mock.patch`.
-- **Network requests:** Mock `requests.get` (e.g., update-check tests).
+- **Network requests:** Mock `urllib.request.urlopen` (e.g., update-check tests).
 - **File system:** Use `tmp_path` or `tmp_path_factory` fixtures for file I/O.
 - **Environment variables:** Use `monkeypatch.setenv` / `monkeypatch.delenv`.
 

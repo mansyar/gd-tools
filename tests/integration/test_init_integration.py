@@ -6,6 +6,7 @@ plugin enabling run against real files in tmp_path.
 """
 
 import json
+import os
 from pathlib import Path
 from unittest.mock import patch
 
@@ -82,6 +83,50 @@ def test_init_idempotent(tmp_path):
 
     # gd-tools.toml: exists and not duplicated
     assert (tmp_path / "gd-tools.toml").exists()
+
+
+def test_init_identical_rerun_preserves_addon_mtimes(tmp_path):
+    """Re-running init over identical addon files rewrites nothing."""
+    _setup_project(tmp_path)
+    _run_init(tmp_path)
+
+    addon_dirs = {
+        "gd-tools-coverage": [
+            "coverage.gd",
+            "coverage_core.gd",
+            "_version.txt",
+        ],
+        "gd-tools-test": [
+            "gd_tools_test.gd",
+            "gd_tools_test_runner.gd",
+            "gd_tools_native_coverage.gd",
+            "_version.txt",
+        ],
+        "gd-tools-editor": [
+            "plugin.cfg",
+            "plugin.gd",
+            "dock.gd",
+            "coverage_overlay.gd",
+            "_version.txt",
+        ],
+    }
+    old_ns = 1_600_000_000_000_000_000
+    for addon, names in addon_dirs.items():
+        target_dir = tmp_path / "addons" / addon
+        for name in names:
+            os.utime(target_dir / name, ns=(old_ns, old_ns))
+
+    _run_init(tmp_path)
+
+    for addon, names in addon_dirs.items():
+        target_dir = tmp_path / "addons" / addon
+        for name in names:
+            assert (target_dir / name).stat().st_mtime_ns == old_ns, (
+                addon,
+                name,
+            )
+        backups_dir = target_dir / ".backups"
+        assert not backups_dir.exists() or not any(backups_dir.iterdir())
 
 
 def test_init_native_project_does_not_install_gut(tmp_path):

@@ -5,6 +5,8 @@ checks, run_doctor orchestration, and format_doctor_table output.
 See TDD S3.6 and PRD S8.
 """
 
+import threading
+import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -218,43 +220,71 @@ def test_check_godot_version_fails_when_godot_not_found(mock_find_godot):
 
 
 @pytest.mark.unit
-@patch("gd_tools.doctor.subprocess.run")
-def test_check_gdtoolkit_passes_when_installed(mock_run):
-    """Test check_gdtoolkit passes when both gdlint and gdformat exist."""
-    mock_run.return_value = MagicMock()
-    result = check_gdtoolkit()
+@patch("gd_tools.doctor.importlib.util.find_spec")
+@patch("gd_tools.doctor.shutil.which")
+def test_check_gdtoolkit_passes_when_installed(mock_which, mock_spec):
+    """Test check_gdtoolkit passes when both executables and package exist."""
+    mock_which.return_value = "/usr/bin/tool"
+    mock_spec.return_value = MagicMock()
+    with patch("subprocess.run") as mock_run:
+        result = check_gdtoolkit()
+    mock_run.assert_not_called()
     assert result.passed is True
     assert result.name == "GD Toolkit"
+    assert mock_which.call_count == 2
+    mock_spec.assert_called_once_with("gdtoolkit")
 
 
 @pytest.mark.unit
-@patch("gd_tools.doctor.subprocess.run")
-def test_check_gdtoolkit_fails_when_gdlint_missing(mock_run):
-    """Test check_gdtoolkit fails when gdlint is not installed."""
-    mock_run.side_effect = [FileNotFoundError("gdlint not found"), MagicMock()]
+@patch("gd_tools.doctor.importlib.util.find_spec")
+@patch("gd_tools.doctor.shutil.which")
+def test_check_gdtoolkit_fails_when_gdlint_missing(mock_which, mock_spec):
+    """Test check_gdtoolkit fails when gdlint is not on PATH."""
+    mock_which.side_effect = lambda tool: (
+        None if tool == "gdlint" else "/usr/bin/gdformat"
+    )
+    mock_spec.return_value = MagicMock()
     result = check_gdtoolkit()
     assert result.passed is False
     assert "gdlint" in result.message
 
 
 @pytest.mark.unit
-@patch("gd_tools.doctor.subprocess.run")
-def test_check_gdtoolkit_fails_when_gdformat_missing(mock_run):
-    """Test check_gdtoolkit fails when gdformat is not installed."""
-    mock_run.side_effect = [
-        MagicMock(),
-        FileNotFoundError("gdformat not found"),
-    ]
+@patch("gd_tools.doctor.importlib.util.find_spec")
+@patch("gd_tools.doctor.shutil.which")
+def test_check_gdtoolkit_fails_when_gdformat_missing(mock_which, mock_spec):
+    """Test check_gdtoolkit fails when gdformat is not on PATH."""
+    mock_which.side_effect = lambda tool: (
+        None if tool == "gdformat" else "/usr/bin/gdlint"
+    )
+    mock_spec.return_value = MagicMock()
     result = check_gdtoolkit()
     assert result.passed is False
     assert "gdformat" in result.message
 
 
 @pytest.mark.unit
-@patch("gd_tools.doctor.subprocess.run")
-def test_check_gdtoolkit_critical_severity(mock_run):
+@patch("gd_tools.doctor.importlib.util.find_spec")
+@patch("gd_tools.doctor.shutil.which")
+def test_check_gdtoolkit_fails_when_package_missing(mock_which, mock_spec):
+    """Test check_gdtoolkit fails when the gdtoolkit package is absent."""
+    mock_which.return_value = "/usr/bin/tool"
+    mock_spec.return_value = None
+    result = check_gdtoolkit()
+    assert result.passed is False
+    assert "gdtoolkit" in result.message
+    assert result.severity == "critical"
+
+
+@pytest.mark.unit
+@patch("gd_tools.doctor.importlib.util.find_spec")
+@patch("gd_tools.doctor.shutil.which")
+def test_check_gdtoolkit_critical_severity(mock_which, mock_spec):
     """Test check_gdtoolkit has critical severity on failure."""
-    mock_run.side_effect = FileNotFoundError("gdlint not found")
+    mock_which.side_effect = lambda tool: (
+        None if tool == "gdlint" else "/usr/bin/gdformat"
+    )
+    mock_spec.return_value = MagicMock()
     result = check_gdtoolkit()
     assert result.severity == "critical"
     assert "pip install gdtoolkit" in result.fix_hint
@@ -739,8 +769,96 @@ def test_run_doctor_never_raises_on_check_exception(_mock_doctor_deps):
     assert len(result.checks) == 9
     failed = [c for c in result.checks if not c.passed]
     assert len(failed) == 1
-    assert "boom" in failed[0].message
+    assert failed[0].name == "Godot Binary"
+    assert "Unexpected error: boom" in failed[0].message
+    assert failed[0].severity == "critical"
     assert result.all_passed is False
+
+
+@pytest.mark.unit
+def test_run_doctor_resolves_godot_once(_mock_doctor_deps):
+    """Test run_doctor calls find_godot at most once per run."""
+    run_doctor()
+    _mock_doctor_deps["godot"].assert_called_once()
+
+
+@pytest.mark.unit
+def test_run_doctor_shares_resolved_godot_with_both_checks():
+    """Test binary and version checks share one resolved GodotInfo."""
+    pass_result = CheckResult(name="test", passed=True, message="OK")
+    info = GodotInfo(path="/usr/bin/godot", version="4.6.2", is_valid=True)
+    with (
+        patch("gd_tools.doctor.find_project_root", return_value=Path("/p")),
+        patch("gd_tools.doctor.load_config", return_value=GdToolsConfig()),
+        patch("gd_tools.doctor.find_godot", return_value=info) as mock_godot,
+        patch(
+            "gd_tools.doctor.check_native_test_addon",
+            return_value=pass_result,
+        ),
+        patch("gd_tools.doctor.check_legacy_gut", return_value=pass_result),
+        patch("gd_tools.doctor.check_coverage_addon", return_value=pass_result),
+        patch("gd_tools.doctor.check_editor_plugin", return_value=pass_result),
+        patch("gd_tools.doctor.check_gd_tools_toml", return_value=pass_result),
+        patch("gd_tools.doctor.check_gdtoolkit", return_value=pass_result),
+        patch("gd_tools.doctor.check_autoload", return_value=pass_result),
+    ):
+        result = run_doctor()
+
+    mock_godot.assert_called_once()
+    by_name = {check.name: check for check in result.checks}
+    assert by_name["Godot Binary"].passed is True
+    assert "/usr/bin/godot" in by_name["Godot Binary"].message
+    assert "4.6.2" in by_name["Godot Binary"].message
+    assert by_name["Godot Version"].passed is True
+    assert "4.6.2" in by_name["Godot Version"].message
+
+
+@pytest.mark.unit
+def test_run_doctor_runs_checks_concurrently_in_canonical_order(
+    _mock_doctor_deps,
+):
+    """Checks run concurrently while results keep canonical order."""
+    keys = [
+        "binary",
+        "version",
+        "native_addon",
+        "legacy_gut",
+        "cov",
+        "editor_addon",
+        "toml",
+        "gdtoolkit",
+        "autoload",
+    ]
+    canonical_names = [
+        "Godot Binary",
+        "Godot Version",
+        "Native Test Addon",
+        "Legacy GUT",
+        "Coverage Addon",
+        "Editor Plugin",
+        "gd-tools.toml",
+        "GD Toolkit",
+        "Autoload",
+    ]
+    barrier = threading.Barrier(len(keys), timeout=3)
+
+    def make_check(name, delay):
+        def _check(*args, **kwargs):
+            barrier.wait()
+            time.sleep(delay)
+            return CheckResult(name=name, passed=True, message="OK")
+
+        return _check
+
+    for index, (key, name) in enumerate(zip(keys, canonical_names)):
+        delay = (len(keys) - index) * 0.005
+        _mock_doctor_deps[key].side_effect = make_check(name, delay)
+
+    result = run_doctor()
+
+    assert [c.name for c in result.checks] == canonical_names
+    assert all(c.passed for c in result.checks)
+    assert all(c.message == "OK" for c in result.checks)
 
 
 @pytest.mark.unit

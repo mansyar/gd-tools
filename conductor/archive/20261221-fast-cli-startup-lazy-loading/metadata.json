@@ -1,0 +1,31 @@
+{
+  "id": "20261221-fast-cli-startup-lazy-loading",
+  "title": "Fast CLI startup, lazy Click loading, non-blocking update check, and parallel doctor/init",
+  "type": "refactor",
+  "status": "complete",
+  "priority": "high",
+  "depends_on": [],
+  "created_at": "2026-12-21T08:08:51Z",
+  "updated_at": "2026-12-21T09:22:44Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "t3/fast-cli-startup-lazy-loading",
+  "base_branch": "main",
+  "base_sha": "5973e0c44522eca3e6eccbbc827d16081396e665",
+  "progress": {
+    "phases_total": 4,
+    "phases_verified": 4,
+    "tasks_total": 10,
+    "tasks_done": 10
+  },
+  "last_checkpoint": "a3d42f9e",
+  "review_verdict": "PASS WITH FINDINGS",
+  "review_rounds": 1,
+  "doc_sync": "updated",
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/74",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-21T09:22:44Z",
+  "archive_path": "conductor/archive/20261221-fast-cli-startup-lazy-loading"
+}

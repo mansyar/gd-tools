@@ -1,8 +1,5 @@
 """gd-tools: A modern development workflow CLI for GDScript projects."""
 
-from importlib.metadata import PackageNotFoundError, version
+from ._version import __version__
 
-try:
-    __version__ = version("gd-tools-cli")
-except PackageNotFoundError:
-    __version__ = "0.0.0"
+__all__ = ["__version__"]
