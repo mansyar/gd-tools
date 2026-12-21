@@ -240,7 +240,8 @@ class TestSuccessEnvelope:
     def test_direct_helper_calls_are_suppressed_in_json_mode(self) -> None:
         """update_check/addon_check guards hold even when called directly."""
         with (
-            patch("gd_tools.update_check.requests.get") as requests_get,
+            patch("gd_tools.update_check._spawn_refresh") as spawn_refresh,
+            patch("gd_tools.update_check.urllib.request.urlopen") as urlopen,
             patch("gd_tools.addon_check.find_project_root") as find_root,
         ):
             from gd_tools.addon_check import check_addon_version
@@ -248,7 +249,8 @@ class TestSuccessEnvelope:
 
             with patch("gd_tools.update_check.is_json_mode", return_value=True):
                 assert check_for_update() is None
-            requests_get.assert_not_called()
+            spawn_refresh.assert_not_called()
+            urlopen.assert_not_called()
 
             with patch("gd_tools.addon_check.is_json_mode", return_value=True):
                 check_addon_version()
@@ -342,6 +344,29 @@ class TestDefaultOutputUnchanged:
         assert "A new version" in result.stderr
         with pytest.raises(json.JSONDecodeError):
             json.loads(result.stdout)
+
+    def test_stale_cache_background_refresh_leaves_output_unchanged(
+        self, tmp_path: Path
+    ) -> None:
+        """AC-6: Background refresh activity does not alter CLI output/exit."""
+        from gd_tools.update_check import check_for_update as real_check
+
+        (tmp_path / "update-check.json").write_text("{bad", encoding="utf-8")
+        with (
+            patch("gd_tools.cli.check_for_update", new=real_check),
+            patch("gd_tools.update_check.CACHE_DIR", tmp_path),
+            patch("gd_tools.update_check._spawn_refresh") as spawn_refresh,
+            patch("gd_tools.cli.check_addon_version"),
+            patch(
+                "gd_tools.commands.doctor.run_doctor",
+                return_value=_doctor_result(),
+            ),
+        ):
+            result = CliRunner().invoke(cli, ["doctor"])
+        assert result.exit_code == 0
+        assert "gd-tools Doctor" in result.stdout
+        assert "A new version" not in result.output
+        spawn_refresh.assert_called_once_with()
 
     def test_version_subcommand_json_flag_unchanged(self) -> None:
         result = CliRunner().invoke(cli, ["version", "--json"])

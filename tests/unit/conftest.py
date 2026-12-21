@@ -7,7 +7,7 @@ Fixtures provided:
 - ``read_fixture``: Load text fixture files from ``tests/fixtures/``.
 - ``read_json_fixture``: Load and parse JSON fixture files.
 - ``mock_subprocess_run``: Factory for mocking ``subprocess.run``.
-- ``mock_requests_get``: Factory for mocking ``requests.get``.
+- ``mock_urlopen``: Factory for mocking ``urllib.request.urlopen``.
 - ``mock_godot_on_path``: Context manager that patches ``shutil.which``
   to return a fake Godot binary path.
 """
@@ -70,27 +70,36 @@ def mock_subprocess_run():
 
 
 @pytest.fixture
-def mock_requests_get():
-    """Factory for mocking ``requests.get``.
+def mock_urlopen():
+    """Factory for mocking ``urllib.request.urlopen``.
 
     Usage::
 
-        def test_download(mock_requests_get):
-            with mock_requests_get(content=b"zip-data"):
+        def test_fetch(mock_urlopen):
+            with mock_urlopen(json_data={"info": {"version": "1.0.0"}}):
                 ...
     """
 
     def _mock(
-        status_code: int = 200,
-        content: bytes = b"",
+        payload: bytes = b"",
         json_data=None,
+        side_effect=None,
     ):
         response = MagicMock()
-        response.status_code = status_code
-        response.content = content
         if json_data is not None:
-            response.json.return_value = json_data
-        return patch("requests.get", return_value=response)
+            payload = json.dumps(json_data).encode("utf-8")
+        response.read.return_value = payload
+        response.__enter__.return_value = response
+        response.__exit__.return_value = False
+        if side_effect is not None:
+            return patch(
+                "gd_tools.update_check.urllib.request.urlopen",
+                side_effect=side_effect,
+            )
+        return patch(
+            "gd_tools.update_check.urllib.request.urlopen",
+            return_value=response,
+        )
 
     return _mock
 

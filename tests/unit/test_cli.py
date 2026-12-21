@@ -1754,7 +1754,7 @@ def test_notification_does_not_affect_exit_code():
     assert result.exit_code == 0
 
 
-def test_env_var_disables_notification_in_cli(mock_requests_get, monkeypatch):
+def test_env_var_disables_notification_in_cli(monkeypatch):
     """GD_TOOLS_NO_UPDATE_CHECK=1 disables the update check entirely."""
     from gd_tools.update_check import check_for_update as real_check_for_update
 
@@ -1762,14 +1762,16 @@ def test_env_var_disables_notification_in_cli(mock_requests_get, monkeypatch):
     runner = CliRunner()
     with (
         patch("gd_tools.cli.check_for_update", new=real_check_for_update),
-        mock_requests_get(json_data={"info": {"version": "1.0.0"}}) as mock_get,
+        patch("gd_tools.update_check._spawn_refresh") as spawn_refresh,
+        patch("gd_tools.update_check.urllib.request.urlopen") as urlopen,
         patch("gd_tools.commands.doctor.run_doctor") as mock_run,
     ):
         mock_run.return_value = DoctorResult(checks=[], all_passed=True)
         result = runner.invoke(cli, ["doctor"])
     assert result.exit_code == 0
     assert "A new version of gd-tools" not in result.output
-    mock_get.assert_not_called()
+    spawn_refresh.assert_not_called()
+    urlopen.assert_not_called()
 
 
 # --- Multi-path CLI tests (FR-4, FR-5, FR-6) ---
