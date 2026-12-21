@@ -23,7 +23,7 @@
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
 | RM-26 | Batched multi-suite native test workers, smart import cache, and flat-array coverage collector (docs/PERFORMANCE_ROADMAP.md#rm-26) | feature | high | — | — | user |
-| RM-27 | Fast CLI startup, lazy Click loading, non-blocking update check, and parallel doctor/init (docs/PERFORMANCE_ROADMAP.md#rm-27) | refactor | high | — | — | user |
+| RM-27 | Fast CLI startup, lazy Click loading, non-blocking update check, and parallel doctor/init (docs/PERFORMANCE_ROADMAP.md#rm-27) | refactor | high | - | 20261221-fast-cli-startup-lazy-loading | user |
 | RM-28 | Fix lint/format/coverage cache hot paths and add ProcessPoolExecutor + parallel check stages (docs/PERFORMANCE_ROADMAP.md#rm-28) | refactor | high | — | — | user |
 | RM-29 | Wire incremental DependencyGraph into watch mode with regex parser and disk cache (docs/PERFORMANCE_ROADMAP.md#rm-29) | refactor | high | — | — | user |
 | RM-30 | Cache Godot binaries in CI, session-import E2E fixtures, and enable xdist on integration/E2E (docs/PERFORMANCE_ROADMAP.md#rm-30) | chore | high | — | — | user |
