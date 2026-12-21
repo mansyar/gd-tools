@@ -120,6 +120,8 @@ runs:
 
         install_dir="$GITHUB_WORKSPACE/.godot-bin"
         mkdir -p "$install_dir"
+        # Replace any stale/corrupt cached binary so it adopts extracted mode.
+        rm -f "${install_dir}/${target_name}"
         cp "$extracted" "${install_dir}/${target_name}"
 
         echo "Installed Godot ${GODOT_VERSION} into ${install_dir}"

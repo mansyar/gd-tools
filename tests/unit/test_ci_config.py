@@ -82,7 +82,7 @@ def test_install_godot_download_skips_on_valid_cache_hit():
     assert '-s "$GITHUB_WORKSPACE/.godot-bin/${target_name}"' in check_run
     assert '[ -x "$cached_bin" ]' in check_run
     assert '"$cached_bin" --version' in check_run
-    assert check_run.index("--version") < check_run.index(
+    assert check_run.index('"$cached_bin" --version') < check_run.index(
         'echo "ready=true" >> "$GITHUB_OUTPUT"'
     )
     assert 'echo "ready=true" >> "$GITHUB_OUTPUT"' in check_run
@@ -95,6 +95,10 @@ def test_install_godot_download_falls_back_for_all_platforms():
     install_run = _step_by_id(steps, "install")["run"]
 
     assert "curl -fsSL --retry 3" in install_run
+    assert 'rm -f "${install_dir}/${target_name}"' in install_run
+    assert install_run.index(
+        'rm -f "${install_dir}/${target_name}"'
+    ) < install_run.index('cp "$extracted" "${install_dir}/${target_name}"')
     assert "chmod +x" in install_run
     assert "codesign --force --sign -" in install_run
     assert "xattr -dr com.apple.quarantine" in install_run
