@@ -31,7 +31,19 @@ runs:
           target_name="godot"
         fi
         if [ -s "$GITHUB_WORKSPACE/.godot-bin/${target_name}" ]; then
-          echo "ready=true" >> "$GITHUB_OUTPUT"
+          cached_bin="$GITHUB_WORKSPACE/.godot-bin/${target_name}"
+          # Only trust a cached binary that is executable on POSIX and
+          # answers a --version probe; corrupt, truncated, or non-executable
+          # entries fall through to a clean download/extract.
+          if [ "$RUNNER_OS" = "Windows" ] || [ -x "$cached_bin" ]; then
+            if "$cached_bin" --version >/dev/null 2>&1; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
         else
           echo "ready=false" >> "$GITHUB_OUTPUT"
         fi

@@ -1312,7 +1312,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-          cache: pip
       - uses: astral-sh/setup-uv@v6
       - run: uv pip install --system -e ".[dev]"
       - run: ruff check src/ tests/
@@ -1349,7 +1348,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
       - uses: astral-sh/setup-uv@v6
       - run: uv pip install --system -e ".[dev]"
       - run: pytest tests/unit/ -m unit --no-cov --junitxml=junit-matrix.xml -n auto
@@ -1369,7 +1367,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-          cache: pip
       - uses: astral-sh/setup-uv@v6
       - run: uv pip install --system -e ".[dev]"
       - name: Install Godot
@@ -1377,7 +1374,7 @@ jobs:
         with:
           version: ${{ matrix.godot-version }}
       # Linux runs under xvfb-run -a for windowed playtest-coverage tests;
-      # both OSes run pytest with -n auto.
+      # all three OSes run pytest with -n auto.
       - run: pytest tests/integration/ -m integration --no-cov --durations=20 --junitxml=junit-integration.xml -n auto
 
   # Stage 3: PR E2E smoke tests (requires Godot + sample project) —
@@ -1396,7 +1393,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-          cache: pip
       - uses: astral-sh/setup-uv@v6
       - run: uv pip install --system -e ".[dev]"
       - name: Install Godot

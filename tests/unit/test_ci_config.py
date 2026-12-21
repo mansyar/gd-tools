@@ -80,6 +80,11 @@ def test_install_godot_download_skips_on_valid_cache_hit():
     check_run = check_step["run"]
     assert "GITHUB_WORKSPACE/.godot-bin" in check_run
     assert '-s "$GITHUB_WORKSPACE/.godot-bin/${target_name}"' in check_run
+    assert '[ -x "$cached_bin" ]' in check_run
+    assert '"$cached_bin" --version' in check_run
+    assert check_run.index("--version") < check_run.index(
+        'echo "ready=true" >> "$GITHUB_OUTPUT"'
+    )
     assert 'echo "ready=true" >> "$GITHUB_OUTPUT"' in check_run
     assert 'echo "ready=false" >> "$GITHUB_OUTPUT"' in check_run
 
@@ -177,6 +182,12 @@ def test_every_ci_and_nightly_job_installs_with_uv():
         ), f"{job_name} is missing the uv system install"
         assert "pip install -e" not in run_text.replace("uv pip", "")
         assert job["timeout-minutes"] > 0
+
+        for step in steps:
+            if str(step.get("uses", "")).startswith("actions/setup-python@"):
+                assert (
+                    step.get("with", {}).get("cache") != "pip"
+                ), f"{job_name} retains stale cache: pip"
 
 
 def test_integration_and_e2e_jobs_enable_xdist():
@@ -277,3 +288,39 @@ def test_godot_matrix_and_artifact_names_are_preserved():
     nightly = _nightly_jobs()["e2e-full"]["strategy"]["matrix"]
     assert nightly["godot-version"] == ["4.5.2", "4.6.1", "4.7.1"]
     assert nightly["os"] == ["ubuntu-latest", "windows-latest"]
+
+    def _artifact_names(job: dict) -> list[str]:
+        return [
+            str(step.get("with", {}).get("name", ""))
+            for step in job["steps"]
+            if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+        ]
+
+    assert "junit-results-unit" in _artifact_names(jobs["lint-format-unit"])
+    assert (
+        "junit-results-${{ matrix.os }}-${{ matrix.python-version }}"
+        in _artifact_names(jobs["matrix-unit"])
+    )
+    assert (
+        "junit-results-integration-${{ matrix.godot-version }}-"
+        "${{ matrix.os }}" in _artifact_names(jobs["integration"])
+    )
+    assert (
+        "junit-results-e2e-${{ matrix.godot-version }}-${{ matrix.os }}"
+        in _artifact_names(jobs["e2e"])
+    )
+    assert (
+        "junit-results-e2e-full-${{ matrix.godot-version }}-${{ matrix.os }}"
+        in _artifact_names(_nightly_jobs()["e2e-full"])
+    )
+
+    matrix_unit_runs = [
+        str(step.get("run", ""))
+        for step in jobs["matrix-unit"]["steps"]
+        if "pytest tests/unit/" in str(step.get("run", ""))
+    ]
+    assert len(matrix_unit_runs) == 1
+    assert "-n auto" in matrix_unit_runs[0]
+
+    data = tomllib.loads(PYPROJECT_PATH.read_text(encoding="utf-8"))
+    assert data["tool"]["coverage"]["report"]["fail_under"] >= 80
