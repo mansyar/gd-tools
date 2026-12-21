@@ -1873,10 +1873,11 @@ def test_generate_plan_process_workers_match_serial(tmp_path, capsys):
         "res://b_other.gd",
         "res://e_tracked.gd",
     ]
+    serial_text = " ".join(serial_out.out.split())
     assert parallel_out.out == serial_out.out
     assert parallel_out.err == serial_out.err
-    assert "syntax error" in serial_out.out
-    assert "no trackable coverage points" in serial_out.out
+    assert "syntax error" in serial_text
+    assert "no trackable coverage points" in serial_text
 
 
 def test_generate_plan_cached_cold_process_matches_serial_sidecar(tmp_path):
@@ -2008,14 +2009,15 @@ def test_cached_plan_partial_miss_process_matches_serial(tmp_path, capsys):
     )
     parallel_out = capsys.readouterr()
 
+    serial_text = " ".join(serial_out.out.split())
     assert parallel_plan == serial_plan
     assert parallel_status == serial_status
     assert parallel_status.hit is False
     assert parallel_status.reason == "4 changed"
     assert parallel_out.out == serial_out.out
     assert parallel_out.err == serial_out.err
-    assert "syntax error" in serial_out.out
-    assert "no trackable coverage points" in serial_out.out
+    assert "syntax error" in serial_text
+    assert "no trackable coverage points" in serial_text
     meta_serial = json.loads(
         (serial_dir / "plan.meta.json").read_text(encoding="utf-8")
     )
