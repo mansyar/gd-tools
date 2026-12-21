@@ -331,7 +331,7 @@ def test_run_format_multiple_paths_deduplicates(tmp_path):
 def test_run_format_default_paths(monkeypatch):
     """Test run_format with None paths defaults to current directory."""
     monkeypatch.setattr(
-        "gd_tools.format_runner.discover_gd_files", lambda *a, **kw: []
+        "gd_tools.format_runner.discover_gd_files_many", lambda *a, **kw: []
     )
     config = GdToolsConfig()
     result = run_format(config, None)
