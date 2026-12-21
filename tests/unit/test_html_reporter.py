@@ -990,6 +990,62 @@ def test_html_has_no_external_references(tmp_path):
             ), f"{html_file.name} contains external reference {marker!r}"
 
 
+def test_html_report_computes_each_file_summary_once(tmp_path, monkeypatch):
+    """Each file summary is computed once for the report and its totals."""
+    from gd_tools.coverage import reporter
+    from gd_tools.coverage.html_reporter import generate_html_report
+
+    plan = read_plan_json(_PLAN_FIXTURE)
+    data = read_coverage_json(_PARTIAL_COV)
+    calls: list[int] = []
+    real_compute = reporter.compute_file_summary
+
+    def counting_compute(file_plan, file_data):
+        calls.append(file_plan.file_id)
+        return real_compute(file_plan, file_data)
+
+    monkeypatch.setattr(reporter, "compute_file_summary", counting_compute)
+
+    generate_html_report(plan, data, tmp_path)
+
+    assert calls == [file_plan.file_id for file_plan in plan.files]
+
+
+def test_html_precomputed_summaries_match_default(tmp_path):
+    """Passing precomputed summaries produces identical HTML output."""
+    from gd_tools.coverage import reporter
+    from gd_tools.coverage.html_reporter import generate_html_report
+
+    plan = read_plan_json(_PLAN_FIXTURE)
+    data = read_coverage_json(_PARTIAL_COV)
+    default_dir = tmp_path / "default"
+    cached_dir = tmp_path / "cached"
+    default_dir.mkdir()
+    cached_dir.mkdir()
+
+    default_index = generate_html_report(plan, data, default_dir)
+    file_summaries = reporter.compute_file_summaries(plan, data)
+    summary = reporter.compute_summary(
+        plan, data, file_summaries=file_summaries
+    )
+    cached_index = generate_html_report(
+        plan,
+        data,
+        cached_dir,
+        file_summaries=file_summaries,
+        summary=summary,
+    )
+
+    assert default_index.read_text(encoding="utf-8") == cached_index.read_text(
+        encoding="utf-8"
+    )
+    for default_file in sorted(default_dir.glob("file_*.html")):
+        cached_file = cached_dir / default_file.name
+        assert default_file.read_text(
+            encoding="utf-8"
+        ) == cached_file.read_text(encoding="utf-8")
+
+
 def _read_source(output_dir: Path, file_plan) -> None:
     """Create a stub source file so the reporter can render source text."""
     res_path = file_plan.path.removeprefix("res://")

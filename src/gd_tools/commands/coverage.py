@@ -3,6 +3,7 @@
 import sys
 import webbrowser
 from pathlib import Path
+from typing import Any
 
 import click
 
@@ -187,6 +188,7 @@ def report(report_format, format_alias, output_dir, html_open):
             ]
         output_paths = []
         html_output_path = None
+        report_cache: dict[str, Any] = {}
         for fmt in formats:
             result = generate_coverage_report(
                 config,
@@ -197,6 +199,7 @@ def report(report_format, format_alias, output_dir, html_open):
                     if config.coverage.min_percent > 0
                     else None
                 ),
+                report_cache=report_cache,
             )
             output_paths.append(result.output_path)
             if fmt == "github-actions":

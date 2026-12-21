@@ -9,7 +9,11 @@ from unittest.mock import patch
 
 import pytest
 
-from gd_tools.coverage.plan_generator import PLAN_VERSION
+from gd_tools.coverage.plan_generator import (
+    CoveragePlan,
+    PLAN_VERSION,
+    read_plan_json,
+)
 from gd_tools.errors import (
     ConfigError,
     CoverageThresholdError,
@@ -20,6 +24,7 @@ from gd_tools.errors import (
 from gd_tools.native_test.command import (
     _generate_native_report,
     _narrow_changed_suites,
+    _prepare_coverage,
     _test_directories,
     _write_junit_xml,
     run_native_test_command,
@@ -1209,6 +1214,82 @@ def test_native_report_still_reconciles_when_threshold_fails(tmp_path):
     assert excinfo.value is error
     report_coverage.assert_called_once()
     assert report_coverage.call_args.args[2] is summary
+
+
+def test_prepare_coverage_exposes_in_memory_plan(tmp_path):
+    """_prepare_coverage publishes the generated plan for later reuse."""
+    (tmp_path / "a.gd").write_text(
+        "extends Node\nfunc _ready():\n    print(1)\n", encoding="utf-8"
+    )
+    cache: dict[str, CoveragePlan] = {}
+
+    settings, output_dir = _prepare_coverage(
+        _config(),
+        tmp_path,
+        coverage=True,
+        no_cache=False,
+        plan_cache=cache,
+    )
+
+    assert settings is not None
+    assert output_dir is not None
+    assert cache["plan"] == read_plan_json(str(output_dir / "plan.json"))
+
+
+def test_native_report_reuses_in_memory_plan(tmp_path):
+    """The native report accepts the plan without re-reading plan.json."""
+    plan = CoveragePlan(version=PLAN_VERSION, generated_by="gd-tools", files=[])
+    coverage_dir = tmp_path / ".gd-tools" / "coverage"
+    coverage_dir.mkdir(parents=True)
+    (coverage_dir / "plan.json").write_text(
+        json.dumps(
+            {
+                "version": PLAN_VERSION,
+                "generated_by": "gd-tools",
+                "files": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    coverage_path = tmp_path / "coverage.json"
+    coverage_path.write_text(
+        json.dumps({"version": 1, "generated_at": "t", "files": []}),
+        encoding="utf-8",
+    )
+    result = _native_result().model_copy(
+        update={"coverage_data_path": coverage_path}
+    )
+    report = SimpleNamespace(
+        summary=object(),
+        file_summaries=[],
+        output_path=tmp_path / "coverage_report.txt",
+    )
+    with (
+        patch(
+            "gd_tools.native_test.command.plan_generator.read_plan_json"
+        ) as read_plan,
+        patch(
+            "gd_tools.native_test.command.reporter.generate_report",
+            return_value=report,
+        ) as generate_report,
+        patch(
+            "gd_tools.native_test.command._report_coverage"
+        ) as report_coverage,
+    ):
+        _generate_native_report(
+            _config(),
+            tmp_path,
+            result,
+            coverage=True,
+            min_percent=None,
+            show_uncovered=False,
+            no_cache=False,
+            plan=plan,
+        )
+
+    read_plan.assert_not_called()
+    assert generate_report.call_args.args[0] is plan
+    report_coverage.assert_called_once()
 
 
 def test_run_native_command_forwards_snapshot_update_to_orchestrator(tmp_path):

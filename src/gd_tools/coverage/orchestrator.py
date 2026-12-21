@@ -64,6 +64,8 @@ def generate_coverage_report(
     report_format: str | None = None,
     output_dir: str | None = None,
     annotate_min_percent: int | None = None,
+    *,
+    report_cache: dict[str, Any] | None = None,
 ) -> ReportResult:
     """Regenerate reports from existing coverage data without re-running tests.
 
@@ -81,6 +83,10 @@ def generate_coverage_report(
             ``github-actions`` format to emit per-file ``::warning``
             annotations for files below the threshold.  Only used by that
             format; ``None`` disables annotations.
+        report_cache: Optional caller-owned cache reused across repeated
+            format generations. When the same dict is passed for several
+            formats, ``plan.json`` and ``coverage.json`` are read once and
+            their computed file/overall summaries are shared.
 
     Returns:
         The :class:`ReportResult` from report generation.
@@ -102,17 +108,47 @@ def generate_coverage_report(
         report_format if report_format is not None else config.coverage.format
     )
 
-    # Read existing plan and coverage data.
-    plan = plan_generator.read_plan_json(str(output_path / "plan.json"))
-    data = reporter.read_coverage_json(output_path / "coverage.json")
+    if report_cache is None:
+        # Read existing plan and coverage data.
+        plan = plan_generator.read_plan_json(str(output_path / "plan.json"))
+        data = reporter.read_coverage_json(output_path / "coverage.json")
+        # Generate report.
+        return reporter.generate_report(
+            plan,
+            data,
+            output_path,
+            effective_format,
+            annotate_min_percent=annotate_min_percent,
+        )
 
-    # Generate report.
+    plan = report_cache.get("plan")
+    if plan is None:
+        plan = plan_generator.read_plan_json(str(output_path / "plan.json"))
+        report_cache["plan"] = plan
+    data = report_cache.get("data")
+    if data is None:
+        data = reporter.read_coverage_json(output_path / "coverage.json")
+        report_cache["data"] = data
+    file_summaries = report_cache.get("file_summaries")
+    if file_summaries is None:
+        file_summaries = reporter.compute_file_summaries(plan, data)
+        report_cache["file_summaries"] = file_summaries
+    summary = report_cache.get("summary")
+    if summary is None:
+        summary = reporter.compute_summary(
+            plan, data, file_summaries=file_summaries
+        )
+        report_cache["summary"] = summary
+
+    # Generate report reusing the cached reads and computed summaries.
     return reporter.generate_report(
         plan,
         data,
         output_path,
         effective_format,
         annotate_min_percent=annotate_min_percent,
+        file_summaries=file_summaries,
+        summary=summary,
     )
 
 
@@ -287,7 +323,10 @@ def _report_coverage(
     if omissions.has_omissions:
         excluded = frozenset(t.file_id for t in omissions.omitted)
         instrumented_summary = reporter.compute_summary(
-            plan, data, exclude_ids=excluded
+            plan,
+            data,
+            exclude_ids=excluded,
+            file_summaries=file_summaries,
         )
 
     _print_coverage_inline(
@@ -430,20 +469,12 @@ def show_coverage_summary(
     plan = plan_generator.read_plan_json(str(output_dir / "plan.json"))
     data = reporter.read_coverage_json(output_dir / "coverage.json")
 
-    # Compute summary.
-    summary = reporter.compute_summary(plan, data)
-
-    # Compute per-file summaries for uncovered detail.
-    coverage_by_id = {fc.file_id: fc for fc in data.files}
-    file_summaries: list[FileSummary] = []
-    for file_plan in plan.files:
-        file_data = coverage_by_id.get(
-            file_plan.file_id,
-            reporter.FileCoverage(file_id=file_plan.file_id, hits={}),
-        )
-        file_summaries.append(
-            reporter.compute_file_summary(file_plan, file_data)
-        )
+    # Compute per-file summaries once and reuse them for both the
+    # overall summary and the uncovered detail below.
+    file_summaries = reporter.compute_file_summaries(plan, data)
+    summary = reporter.compute_summary(
+        plan, data, file_summaries=file_summaries
+    )
 
     # Compact uncovered summaries are collected before any threshold
     # check so callers can report them on both success and failure.

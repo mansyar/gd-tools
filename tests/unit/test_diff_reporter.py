@@ -133,13 +133,13 @@ def test_save_baseline_stamps_utc_saved_at(coverage_dir: Path, tmp_path: Path):
 
 
 def test_save_baseline_stamps_git_metadata(coverage_dir: Path, tmp_path: Path):
-    """Git branch and commit are stamped when git succeeds."""
-    responses = [_mock_git_process("main\n"), _mock_git_process("abc1234\n")]
+    """Git branch and commit are stamped from one metadata call."""
+    response = _mock_git_process("# branch.oid abc1234\n# branch.head main\n")
     baseline_path = tmp_path / "baseline.json"
     with patch(
         "gd_tools.coverage.diff_reporter.subprocess.run",
-        side_effect=responses,
-    ):
+        return_value=response,
+    ) as run:
         meta = save_baseline(
             plan_path=coverage_dir / "plan.json",
             data_path=coverage_dir / "coverage.json",
@@ -147,6 +147,29 @@ def test_save_baseline_stamps_git_metadata(coverage_dir: Path, tmp_path: Path):
         )
 
     assert meta.git_branch == "main"
+    assert meta.git_commit == "abc1234"
+    assert run.call_count == 1
+
+
+def test_save_baseline_detached_head_uses_head_branch(
+    coverage_dir: Path, tmp_path: Path
+):
+    """A detached HEAD keeps the previous rev-parse branch fallback."""
+    response = _mock_git_process(
+        "# branch.oid abc1234\n# branch.head (detached)\n"
+    )
+    baseline_path = tmp_path / "baseline.json"
+    with patch(
+        "gd_tools.coverage.diff_reporter.subprocess.run",
+        return_value=response,
+    ):
+        meta = save_baseline(
+            plan_path=coverage_dir / "plan.json",
+            data_path=coverage_dir / "coverage.json",
+            baseline_path=baseline_path,
+        )
+
+    assert meta.git_branch == "HEAD"
     assert meta.git_commit == "abc1234"
 
 
@@ -290,6 +313,28 @@ def test_load_baseline_rejects_malformed_nested_data(tmp_path: Path):
                 "version": 1,
                 "baseline_meta": {},
                 "plan": {"version": 99, "files": []},
+                "data": {"version": 1, "files": []},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(CoveragePlanError):
+        load_baseline(baseline_path)
+
+
+def test_load_baseline_rejects_malformed_nested_plan(tmp_path: Path):
+    """A valid-version plan with a malformed files field is rejected."""
+    baseline_path = tmp_path / "baseline.json"
+    baseline_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "baseline_meta": {},
+                "plan": {
+                    "version": PLAN_VERSION,
+                    "generated_by": "gd-tools",
+                    "files": "not-a-list",
+                },
                 "data": {"version": 1, "files": []},
             }
         ),
@@ -733,3 +778,52 @@ def test_save_baseline_failure_keeps_previous_file(tmp_path, monkeypatch):
         "coverage.json",
         "plan.json",
     ]
+
+
+def test_compute_diff_computes_each_file_summary_once(monkeypatch):
+    """Both overall summaries reuse the per-file summaries computed once."""
+    from gd_tools.coverage import reporter
+    import gd_tools.coverage.diff_reporter as diff_reporter_module
+
+    base = _make_snapshot(
+        [
+            _make_file_plan(0, "res://a.gd", statements=2),
+            _make_file_plan(1, "res://b.gd", statements=2),
+        ],
+        [
+            _make_file_data(0, [0], 2),
+            _make_file_data(1, [0, 1], 2),
+        ],
+    )
+    head = _make_snapshot(
+        [
+            _make_file_plan(0, "res://a.gd", statements=2),
+            _make_file_plan(1, "res://b.gd", statements=2),
+        ],
+        [
+            _make_file_data(0, [0, 1], 2),
+            _make_file_data(1, [0, 1], 2),
+        ],
+    )
+    calls: list[int] = []
+    reporter_real = reporter.compute_file_summary
+    diff_real = diff_reporter_module.compute_file_summary
+
+    def count_reporter(file_plan, file_data):
+        calls.append(file_plan.file_id)
+        return reporter_real(file_plan, file_data)
+
+    def count_diff(file_plan, file_data):
+        calls.append(file_plan.file_id)
+        return diff_real(file_plan, file_data)
+
+    monkeypatch.setattr(reporter, "compute_file_summary", count_reporter)
+    monkeypatch.setattr(
+        diff_reporter_module, "compute_file_summary", count_diff
+    )
+
+    result = compute_diff(base, head)
+
+    assert len(calls) == 4
+    assert result.base_summary.covered_lines == 3
+    assert result.head_summary.covered_lines == 4

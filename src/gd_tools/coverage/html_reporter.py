@@ -14,7 +14,9 @@ from gd_tools.coverage.reporter import (
     _format_line_ranges,
     CoverageData,
     FileCoverage,
-    compute_file_summary,
+    FileSummary,
+    CoverageSummary,
+    compute_file_summaries,
     compute_summary,
 )
 
@@ -73,6 +75,9 @@ def generate_html_report(
     plan: CoveragePlan,
     data: CoverageData,
     output_dir: Path,
+    *,
+    file_summaries: list[FileSummary] | None = None,
+    summary: CoverageSummary | None = None,
 ) -> Path:
     """Generate an HTML coverage report with index and per-file pages.
 
@@ -88,6 +93,10 @@ def generate_html_report(
         plan: The instrumentation plan defining tracked lines.
         data: The runtime coverage data with hit counts.
         output_dir: Directory where HTML files are written.
+        file_summaries: Optional precomputed per-file summaries aligned
+            with ``plan.files``; computed once when omitted.
+        summary: Optional precomputed overall summary; derived from the
+            per-file summaries when omitted.
 
     Returns:
         Path to the generated ``index.html``.
@@ -95,16 +104,12 @@ def generate_html_report(
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    summary = compute_summary(plan, data)
+    if file_summaries is None:
+        file_summaries = compute_file_summaries(plan, data)
+    if summary is None:
+        summary = compute_summary(plan, data, file_summaries=file_summaries)
 
     coverage_by_id = {fc.file_id: fc for fc in data.files}
-    file_summaries = []
-    for file_plan in plan.files:
-        file_data = coverage_by_id.get(
-            file_plan.file_id,
-            FileCoverage(file_id=file_plan.file_id, hits={}),
-        )
-        file_summaries.append(compute_file_summary(file_plan, file_data))
 
     branch_flags = {
         file_plan.file_id: file_has_branch_points(file_plan)

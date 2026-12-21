@@ -9,8 +9,9 @@ from rich.table import Table
 from gd_tools.coverage.plan_generator import CoveragePlan
 from gd_tools.coverage.reporter import (
     CoverageData,
-    FileCoverage,
-    compute_file_summary,
+    CoverageSummary,
+    FileSummary,
+    compute_file_summaries,
     compute_summary,
 )
 
@@ -40,6 +41,8 @@ def generate_terminal_report(
     data: CoverageData,
     *,
     color: bool = True,
+    file_summaries: list[FileSummary] | None = None,
+    summary: CoverageSummary | None = None,
 ) -> str:
     """Generate a Rich table coverage report as a string.
 
@@ -52,6 +55,10 @@ def generate_terminal_report(
         data: The runtime coverage data.
         color: Whether to emit ANSI color codes (default ``True``);
             when ``False`` the report is plain text with no ANSI codes.
+        file_summaries: Optional precomputed per-file summaries aligned
+            with ``plan.files``; computed once when omitted.
+        summary: Optional precomputed overall summary; derived from the
+            per-file summaries when omitted.
 
     Returns:
         A formatted Rich table string, containing ANSI color codes
@@ -79,16 +86,12 @@ def generate_terminal_report(
     table.add_column("Branches Hit", justify="right")
     table.add_column("Branch %", justify="right")
 
-    summary = compute_summary(plan, data)
-    coverage_by_id = {fc.file_id: fc for fc in data.files}
+    if file_summaries is None:
+        file_summaries = compute_file_summaries(plan, data)
+    if summary is None:
+        summary = compute_summary(plan, data, file_summaries=file_summaries)
 
-    for file_plan in plan.files:
-        file_data = coverage_by_id.get(
-            file_plan.file_id,
-            FileCoverage(file_id=file_plan.file_id, hits={}),
-        )
-        fs = compute_file_summary(file_plan, file_data)
-
+    for file_plan, fs in zip(plan.files, file_summaries):
         line_color = _color_for_rate(fs.line_rate)
         branch_color = _color_for_rate(fs.branch_rate)
 

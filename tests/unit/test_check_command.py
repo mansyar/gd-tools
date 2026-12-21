@@ -9,13 +9,19 @@ Integration coverage with the real format/lint runners lives in
 
 from __future__ import annotations
 
+import _thread
 import json
+import sys
+import threading
+import time
 from unittest.mock import patch
 
+import click
 import pytest
 from click.testing import CliRunner
 
 from gd_tools.cli import cli
+from gd_tools.commands.check import check as check_command
 from gd_tools.config import GdToolsConfig
 from gd_tools.errors import (
     ConfigError,
@@ -85,11 +91,12 @@ def _test_result(*, total=3, passed=3, failed=0, skipped=0, details=None):
     )
 
 
-def _invoke(args, *, fmt=None, lint=None, test=None, order=None):
+def _invoke(args, *, fmt=None, lint=None, test=None, order=None, config=None):
     """Invoke ``check`` with stubbed runners; optionally record order."""
     fmt = fmt if fmt is not None else _format_result()
     lint = lint if lint is not None else _lint_result()
     test = test if test is not None else _test_result()
+    config = config if config is not None else GdToolsConfig()
 
     def _stage(name, value):
         def run(*_a, **_kw):
@@ -104,7 +111,7 @@ def _invoke(args, *, fmt=None, lint=None, test=None, order=None):
     patches = (
         patch(
             "gd_tools.commands.check.load_config",
-            return_value=GdToolsConfig(),
+            return_value=config,
         ),
         patch(
             "gd_tools.commands.check.run_format",
@@ -149,7 +156,9 @@ def test_check_all_pass_exit_zero_and_stage_order():
     order = []
     result, mocks = _invoke(["check"], order=order)
     assert result.exit_code == 0, result.output
-    assert order == ["format", "lint", "test"]
+    # Format and lint run sequentially; test starts concurrently.
+    assert set(order) == {"format", "lint", "test"}
+    assert order.index("format") < order.index("lint")
     # The format stage always runs in check mode.
     _, kwargs = mocks["run_format"].call_args
     assert kwargs["check"] is True
@@ -163,7 +172,8 @@ def test_check_format_failure_exit_one_continues_without_fail_fast():
     order = []
     result, _ = _invoke(["check"], fmt=fmt, order=order)
     assert result.exit_code == 1
-    assert order == ["format", "lint", "test"]
+    assert set(order) == {"format", "lint", "test"}
+    assert order.index("format") < order.index("lint")
 
 
 def test_check_lint_failure_exit_one():
@@ -283,6 +293,401 @@ def test_check_fail_fast_text_summary_reports_skipped_stages():
     result, _ = _invoke(["check", "--fail-fast"], fmt=fmt)
     assert result.exit_code == 1
     assert "skipped" in result.output.lower()
+
+
+def test_check_fail_fast_runs_stages_sequentially_in_order():
+    order = []
+    result, _ = _invoke(["check", "--fail-fast"], order=order)
+    assert result.exit_code == 0, result.output
+    assert order == ["format", "lint", "test"]
+
+
+def test_check_fail_fast_stage_exception_stops_sequence():
+    result, mocks = _invoke(
+        ["--json", "check", "--fail-fast"],
+        fmt=GdToolsError("format boom"),
+    )
+    assert result.exit_code == 2
+    mocks["run_lint"].assert_not_called()
+    mocks["run_native_test_command"].assert_not_called()
+    data = _parse_envelope(result)["data"]
+    assert data["stages"]["format"]["status"] == "error"
+    assert data["stages"]["lint"]["reason"] == "fail-fast"
+    assert data["stages"]["test"]["reason"] == "fail-fast"
+
+
+def _invoke_custom(
+    args,
+    *,
+    format_fn=None,
+    lint_fn=None,
+    test_fn=None,
+    config=None,
+):
+    """Invoke ``check`` with custom stage callables."""
+    with (
+        patch(
+            "gd_tools.commands.check.load_config",
+            return_value=config if config is not None else GdToolsConfig(),
+        ),
+        patch(
+            "gd_tools.commands.check.run_format",
+            side_effect=format_fn or (lambda *_a, **_k: _format_result()),
+        ),
+        patch(
+            "gd_tools.commands.check.run_lint",
+            side_effect=lint_fn or (lambda *_a, **_k: _lint_result()),
+        ),
+        patch(
+            "gd_tools.commands.check.run_native_test_command",
+            side_effect=test_fn or (lambda *_a, **_k: _test_result()),
+        ),
+        patch(
+            "gd_tools.commands.check.check_coverage_addon_gate",
+            return_value=None,
+        ),
+    ):
+        return CliRunner().invoke(cli, args)
+
+
+def test_check_non_fail_fast_overlaps_format_and_test():
+    barrier = threading.Barrier(2, timeout=5)
+    seen = []
+
+    def run_format(*_args, **_kwargs):
+        barrier.wait()
+        seen.append("format")
+        return _format_result()
+
+    def run_test(*_args, **_kwargs):
+        barrier.wait()
+        seen.append("test")
+        return _test_result()
+
+    result = _invoke_custom(
+        ["check", "--skip-lint"], format_fn=run_format, test_fn=run_test
+    )
+    assert result.exit_code == 0, result.output
+    assert set(seen) == {"format", "test"}
+
+
+def test_check_non_fail_fast_overlaps_lint_and_test():
+    barrier = threading.Barrier(2, timeout=5)
+    seen = []
+
+    def run_lint(*_args, **_kwargs):
+        barrier.wait()
+        seen.append("lint")
+        return _lint_result()
+
+    def run_test(*_args, **_kwargs):
+        barrier.wait()
+        seen.append("test")
+        return _test_result()
+
+    result = _invoke_custom(
+        ["check", "--skip-format"], lint_fn=run_lint, test_fn=run_test
+    )
+    assert result.exit_code == 0, result.output
+    assert set(seen) == {"lint", "test"}
+
+
+def test_check_buffered_output_emitted_in_stage_order():
+    test_done = threading.Event()
+
+    def run_format(*_args, **_kwargs):
+        assert test_done.wait(timeout=5), "test stage did not finish first"
+        print("format-output")
+        return _format_result()
+
+    def run_lint(*_args, **_kwargs):
+        print("lint-output")
+        return _lint_result()
+
+    def run_test(*_args, **_kwargs):
+        print("test-output")
+        test_done.set()
+        return _test_result()
+
+    result = _invoke_custom(
+        ["check"],
+        format_fn=run_format,
+        lint_fn=run_lint,
+        test_fn=run_test,
+    )
+    assert result.exit_code == 0, result.output
+    out = result.output
+    assert (
+        out.index("format-output")
+        < out.index("lint-output")
+        < out.index("test-output")
+    )
+
+
+def test_check_concurrent_errors_captured_in_stage_order():
+    test_started = threading.Event()
+
+    def run_format(*_args, **_kwargs):
+        assert test_started.wait(timeout=5)
+        raise GdToolsError("format boom")
+
+    def run_test(*_args, **_kwargs):
+        test_started.set()
+        raise GdToolsError("test boom")
+
+    result = _invoke_custom(
+        ["--json", "check", "--skip-lint"],
+        format_fn=run_format,
+        test_fn=run_test,
+    )
+    assert result.exit_code == 2
+    envelope = _parse_envelope(result)
+    assert [entry["message"] for entry in envelope["errors"]] == [
+        "format boom",
+        "test boom",
+    ]
+
+
+def test_check_concurrent_stages_serialized_in_stage_order():
+    result, _ = _invoke(["--json", "check"])
+    assert result.exit_code == 0, result.output
+    stages = _parse_envelope(result)["data"]["stages"]
+    assert list(stages) == ["format", "lint", "test"]
+
+
+@pytest.mark.parametrize(
+    "report_format", ["text", "json", "sarif", "github-actions"]
+)
+def test_check_output_independent_of_completion_order(report_format):
+    fmt = _format_result(
+        files_needing_format=1, files_needing_format_paths=["res://a.gd"]
+    )
+    lint = _lint_result(errors=[_lint_issue()])
+    test = _test_result(passed=2, failed=1)
+
+    def run_case(*, test_first: bool):
+        test_done = threading.Event()
+        format_done = threading.Event()
+
+        def run_format(*_args, **_kwargs):
+            if test_first:
+                assert test_done.wait(timeout=5)
+            format_done.set()
+            return fmt
+
+        def run_lint(*_args, **_kwargs):
+            return lint
+
+        def run_test(*_args, **_kwargs):
+            if test_first:
+                test_done.set()
+            else:
+                assert format_done.wait(timeout=5)
+            return test
+
+        return _invoke_custom(
+            ["check", "--report-format", report_format],
+            format_fn=run_format,
+            lint_fn=run_lint,
+            test_fn=run_test,
+        )
+
+    first = run_case(test_first=True)
+    second = run_case(test_first=False)
+    assert first.exit_code == 1, first.output
+    assert second.exit_code == 1, second.output
+    assert first.output == second.output
+
+
+def _run_interrupted_check(*, fail_fast: bool):
+    """Invoke ``check`` on this (main) thread and interrupt its test stage."""
+    test_started = threading.Event()
+    test_release = threading.Event()
+    test_cleaned = threading.Event()
+    ran_on_main_thread = False
+
+    def blocking_test(*_args, **_kwargs):
+        nonlocal ran_on_main_thread
+        ran_on_main_thread = (
+            threading.current_thread() is threading.main_thread()
+        )
+        test_started.set()
+        deadline = time.monotonic() + 2.0
+        try:
+            while not test_release.is_set() and time.monotonic() < deadline:
+                time.sleep(0.01)
+        finally:
+            test_cleaned.set()
+        return _test_result()
+
+    def send_interrupt():
+        if test_started.wait(timeout=5):
+            _thread.interrupt_main()
+
+    interrupter = threading.Thread(target=send_interrupt, daemon=True)
+    original_out = sys.stdout
+    original_err = sys.stderr
+    raised: BaseException | None = None
+    elapsed = 0.0
+
+    with (
+        patch(
+            "gd_tools.commands.check.load_config",
+            return_value=GdToolsConfig(),
+        ),
+        patch(
+            "gd_tools.commands.check.run_format",
+            return_value=_format_result(),
+        ),
+        patch("gd_tools.commands.check.run_lint", return_value=_lint_result()),
+        patch(
+            "gd_tools.commands.check.run_native_test_command",
+            side_effect=blocking_test,
+        ),
+        patch(
+            "gd_tools.commands.check.check_coverage_addon_gate",
+            return_value=None,
+        ),
+    ):
+        ctx = click.Context(check_command, info_name="check")
+        interrupter.start()
+        started = time.monotonic()
+        try:
+            with ctx:
+                check_command.callback(
+                    (),
+                    False,
+                    False,
+                    False,
+                    False,
+                    False,
+                    fail_fast,
+                    False,
+                    None,
+                    "text",
+                )
+        except BaseException as exc:
+            raised = exc
+        finally:
+            elapsed = time.monotonic() - started
+            test_release.set()
+            interrupter.join(timeout=5)
+
+    return (
+        raised,
+        elapsed,
+        test_cleaned.is_set(),
+        ran_on_main_thread,
+        sys.stdout is original_out,
+        sys.stderr is original_err,
+    )
+
+
+def test_check_non_fail_fast_interrupt_propagates_and_cleans_up():
+    """Ctrl+C while the concurrent test stage blocks cancels promptly,
+    restores process streams, and propagates like the fail-fast path."""
+    outcomes = {
+        fail_fast: _run_interrupted_check(fail_fast=fail_fast)
+        for fail_fast in (False, True)
+    }
+    for fail_fast, outcome in outcomes.items():
+        (
+            raised,
+            elapsed,
+            cleaned,
+            ran_on_main_thread,
+            stdout_restored,
+            stderr_restored,
+        ) = outcome
+        assert isinstance(raised, KeyboardInterrupt), (fail_fast, raised)
+        assert elapsed < 1.0, (fail_fast, elapsed)
+        assert cleaned, fail_fast
+        assert ran_on_main_thread, fail_fast
+        assert stdout_restored, fail_fast
+        assert stderr_restored, fail_fast
+
+
+# ---------------------------------------------------------------------------
+# Shared file discovery
+# ---------------------------------------------------------------------------
+
+
+def test_check_shares_one_discovery_pass_between_format_and_lint():
+    with patch(
+        "gd_tools.commands.check.discover_gd_files_many",
+        return_value=["res://shared.gd"],
+    ) as discover:
+        result, mocks = _invoke(["check"])
+    assert result.exit_code == 0, result.output
+    assert discover.call_count == 1
+    assert discover.call_args.args[1] == GdToolsConfig().format.exclude
+    fmt_kwargs = mocks["run_format"].call_args.kwargs
+    lint_kwargs = mocks["run_lint"].call_args.kwargs
+    assert fmt_kwargs["_precomputed_files"] == ["res://shared.gd"]
+    assert lint_kwargs["_precomputed_files"] == ["res://shared.gd"]
+    assert fmt_kwargs["_precomputed_files"] is lint_kwargs["_precomputed_files"]
+
+
+def test_check_skipping_a_stage_leaves_discovery_to_runner():
+    with patch("gd_tools.commands.check.discover_gd_files_many") as discover:
+        result, mocks = _invoke(["check", "--skip-format"])
+    assert result.exit_code == 0, result.output
+    discover.assert_not_called()
+    assert "_precomputed_files" not in mocks["run_lint"].call_args.kwargs
+
+
+def test_check_different_excludes_discover_per_stage():
+    config = GdToolsConfig()
+    config.format.exclude = ["fmt_excluded"]
+    config.lint.exclude = ["lint_excluded"]
+    with patch(
+        "gd_tools.commands.check.discover_gd_files_many",
+        side_effect=[["fmt.gd"], ["lint.gd"]],
+    ) as discover:
+        result, mocks = _invoke(["check"], config=config)
+    assert result.exit_code == 0, result.output
+    assert [call.args[1] for call in discover.call_args_list] == [
+        ["fmt_excluded"],
+        ["lint_excluded"],
+    ]
+    fmt_kwargs = mocks["run_format"].call_args.kwargs
+    lint_kwargs = mocks["run_lint"].call_args.kwargs
+    assert fmt_kwargs["_precomputed_files"] == ["fmt.gd"]
+    assert lint_kwargs["_precomputed_files"] == ["lint.gd"]
+
+
+def test_check_shared_discovery_error_is_recorded_as_stage_error():
+    with patch(
+        "gd_tools.commands.check.discover_gd_files_many",
+        side_effect=OSError("discovery boom"),
+    ):
+        result, mocks = _invoke(["--json", "check"])
+    assert result.exit_code == 2
+    envelope = _parse_envelope(result)
+    data = envelope["data"]
+    for stage in ("format", "lint"):
+        assert data["stages"][stage]["status"] == "error"
+        assert "discovery boom" in data["stages"][stage]["error"]
+    assert data["stages"]["test"]["status"] == "passed"
+    mocks["run_format"].assert_not_called()
+    mocks["run_lint"].assert_not_called()
+    assert envelope["errors"]
+
+
+def test_check_fail_fast_shared_discovery_error_stops_sequence():
+    with patch(
+        "gd_tools.commands.check.discover_gd_files_many",
+        side_effect=OSError("discovery boom"),
+    ):
+        result, mocks = _invoke(["--json", "check", "--fail-fast"])
+    assert result.exit_code == 2
+    data = _parse_envelope(result)["data"]
+    assert data["stages"]["format"]["status"] == "error"
+    assert data["stages"]["lint"]["reason"] == "fail-fast"
+    assert data["stages"]["test"]["reason"] == "fail-fast"
+    mocks["run_format"].assert_not_called()
+    mocks["run_lint"].assert_not_called()
+    mocks["run_native_test_command"].assert_not_called()
 
 
 # ---------------------------------------------------------------------------

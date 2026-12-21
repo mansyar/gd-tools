@@ -14,8 +14,9 @@ import os
 import threading
 import time
 from collections.abc import Callable, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
 
@@ -27,14 +28,14 @@ from gdtoolkit.linter import DEFAULT_CONFIG, lint_code
 from lark.exceptions import LarkError
 
 from gd_tools import __version__, output
-from gd_tools.atomic_io import atomic_write_text
 from gd_tools.config import ConfigError, GdToolsConfig, find_project_root
-from gd_tools.file_discovery import discover_gd_files
+from gd_tools.file_discovery import discover_gd_files_many
 from gd_tools.gh_annotations import (
     escape_gh_message_data,
     escape_gh_property,
 )
 from gd_tools.sarif import SarifResult, format_sarif_report
+from gd_tools.tool_cache_store import ToolCacheStore
 
 _GDLINT_RC_NAMES = ("gdlintrc", ".gdlintrc")
 
@@ -144,21 +145,31 @@ class LintResult:
 # --- Parallel execution and content-hash cache (FR-2 / NFR-1 / NFR-2) ---
 
 LINT_CACHE_VERSION = 1
-"""Schema version of each ``.gd-tools/cache/lint/*.json`` entry."""
+"""Schema version of each SQLite cache payload for lint results."""
 
 _DEFAULT_JOBS = min(8, os.cpu_count() or 1)
 """Default worker count, capped to keep memory use predictable."""
+
+_PROCESS_POOL_MIN_FILES = 4
+"""Minimum uncached files before dispatching work to process workers."""
+
+_PROCESS_POOL_MIN_TOTAL_BYTES = 32 * 1024
+"""Minimum total source bytes needed to amortize process startup overhead."""
 
 _LINT_LOCK = threading.Lock()
 """gdtoolkit's Lark parser keeps shared state; serialize its calls so
 parallel workers cannot corrupt each other's results."""
 
 
+@lru_cache(maxsize=1)
 def _tool_versions() -> tuple[str, str]:
     """Return gd-tools and gdtoolkit versions for cache invalidation.
 
-    The gdtoolkit version is ``"unknown"`` when distribution metadata is
-    unavailable, so it remains a stable cache key.
+    The result is cached for the process so repeated file processing does
+    not re-query distribution metadata. The gdtoolkit version is
+    ``"unknown"`` when distribution metadata is unavailable, so it
+    remains a stable cache key. Call ``_tool_versions.cache_clear()`` to
+    reset the process-local cache (used by tests).
     """
     try:
         gdtoolkit_version = importlib.metadata.version("gdtoolkit")
@@ -206,12 +217,9 @@ def _config_hash(lint_config: Mapping) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _cache_path_for(cache_root: Path, file_path: str) -> Path:
-    """Return the cache entry path for a discovered file."""
-    key = hashlib.sha256(
-        str(Path(file_path).resolve()).encode("utf-8")
-    ).hexdigest()
-    return cache_root / f"{key}.json"
+def _cache_key_for(file_path: str | Path) -> str:
+    """Return the cache key for a discovered file."""
+    return str(Path(file_path).resolve())
 
 
 def _issue_to_json(issue: LintIssue) -> dict[str, object]:
@@ -249,7 +257,7 @@ def _issue_from_json(data: object) -> LintIssue | None:
 
 
 def _read_cached_issues(
-    cache_path: Path,
+    store: ToolCacheStore,
     file_path: str,
     stat: os.stat_result,
     config_hash: str,
@@ -268,11 +276,8 @@ def _read_cached_issues(
     issue is rebound to the path of the current invocation, because the same
     file can be discovered under different path spellings.
     """
-    try:
-        data = json.loads(cache_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-        return None, False
-    if not isinstance(data, dict):
+    data = store.get(_cache_key_for(file_path))
+    if data is None:
         return None, False
 
     gd_version, gdtoolkit_version = _tool_versions()
@@ -325,9 +330,10 @@ def _read_cached_issues(
 
 
 def _write_cached_issues(
-    cache_path: Path,
+    store: ToolCacheStore,
     file_path: str,
-    stat: os.stat_result,
+    mtime_ns: int,
+    size: int,
     config_hash: str,
     content_hash: str,
     issues: list[LintIssue],
@@ -339,18 +345,13 @@ def _write_cached_issues(
         "gd_tools_version": gd_version,
         "gdtoolkit_version": gdtoolkit_version,
         "config_hash": config_hash,
-        "path": str(Path(file_path).resolve()),
-        "mtime_ns": stat.st_mtime_ns,
-        "size": stat.st_size,
+        "path": _cache_key_for(file_path),
+        "mtime_ns": mtime_ns,
+        "size": size,
         "sha256": content_hash,
         "issues": [_issue_to_json(i) for i in issues],
     }
-    try:
-        atomic_write_text(
-            cache_path, json.dumps(entry, indent=2, sort_keys=True)
-        )
-    except OSError:
-        pass
+    store.set(_cache_key_for(file_path), entry)
 
 
 @dataclass
@@ -361,19 +362,132 @@ class _FileOutcome:
     warning: str | None = None
 
 
-def _lint_one_file(
+@dataclass
+class _LintWorkItem:
+    """Picklable input for one uncached file in a lint worker."""
+
+    file_path: str
+    code: str
+    content_hash: str
+    mtime_ns: int
+    size: int
+
+
+@dataclass
+class _LintPrepared:
+    """Per-file paired cache state and optional work for a worker."""
+
+    file_path: str
+    outcome: _FileOutcome | None
+    write_cache: bool
+    mtime_ns: int = 0
+    size: int = 0
+    content_hash: str = ""
+    item: _LintWorkItem | None = None
+
+
+def _worker_init() -> None:
+    """Import gdtoolkit once per worker process before tasks run."""
+    import gdtoolkit.linter  # noqa: F401
+
+
+def _create_process_executor(max_workers: int) -> ProcessPoolExecutor:
+    """Create the lint process pool (patched by tests to avoid spawning)."""
+    return ProcessPoolExecutor(
+        max_workers=max_workers,
+        initializer=_worker_init,
+    )
+
+
+def _chunk_work(
+    items: list[_LintWorkItem], chunks: int
+) -> list[list[_LintWorkItem]]:
+    """Split work items into ``chunks`` contiguous, near-even groups."""
+    if not items:
+        return []
+    chunks = max(1, min(chunks, len(items)))
+    size, remainder = divmod(len(items), chunks)
+    grouped: list[list[_LintWorkItem]] = []
+    start = 0
+    for index in range(chunks):
+        end = start + size + (1 if index < remainder else 0)
+        grouped.append(items[start:end])
+        start = end
+    return grouped
+
+
+def _plain_config_value(value: object) -> object:
+    """Convert mappings (e.g. ``MappingProxyType``) into picklable dicts."""
+    if isinstance(value, Mapping):
+        return {
+            str(key): _plain_config_value(item) for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_plain_config_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_plain_config_value(item) for item in value)
+    return value
+
+
+def _lint_code_for_item(
+    item: _LintWorkItem, lint_config: Mapping
+) -> _FileOutcome:
+    """Lint already-loaded source, mapping parser errors to issues."""
+    try:
+        with _LINT_LOCK:
+            problems = lint_code(item.code, lint_config)
+    except LarkError as e:
+        return _FileOutcome(
+            [
+                LintIssue(
+                    file=item.file_path,
+                    line=getattr(e, "line", 0),
+                    column=getattr(e, "column", 0),
+                    rule="SYNTAX_ERROR",
+                    message=str(e),
+                    severity="error",
+                )
+            ]
+        )
+    return _FileOutcome(
+        [
+            LintIssue(
+                file=item.file_path,
+                line=problem.line,
+                column=problem.column,
+                rule=problem.name,
+                message=problem.description,
+                severity="error",
+            )
+            for problem in problems
+        ]
+    )
+
+
+def _lint_worker_chunk(
+    args: tuple[dict[str, object], list[_LintWorkItem]],
+) -> list[_FileOutcome]:
+    """Lint one chunk of files inside a worker process."""
+    lint_config, items = args
+    return [_lint_code_for_item(item, lint_config) for item in items]
+
+
+def _prepare_lint_file(
     file_path: str,
-    lint_config: Mapping,
-    cache_root: Path | None,
+    store: ToolCacheStore | None,
     config_hash: str,
     use_cache: bool,
-) -> _FileOutcome:
-    """Lint one file, using and refreshing its cache entry when allowed."""
+) -> _LintPrepared:
+    """Resolve a cache hit or read the file into a picklable work item."""
     path = Path(file_path)
     try:
         stat = path.stat()
     except OSError as e:
-        return _FileOutcome([], f"Warning: Skipping {file_path}: {e}")
+        return _LintPrepared(
+            file_path,
+            _FileOutcome([], f"Warning: Skipping {file_path}: {e}"),
+            False,
+        )
 
     # The source is read at most once and only when needed: a true fast
     # cache hit must not pay for a read, a hash or a cache rewrite.
@@ -395,63 +509,84 @@ def _lint_one_file(
 
     issues: list[LintIssue] | None = None
     fast_hit = False
-    if use_cache and cache_root is not None:
+    if use_cache and store is not None:
         issues, fast_hit = _read_cached_issues(
-            _cache_path_for(cache_root, file_path),
+            store,
             file_path,
             stat,
             config_hash,
             load_source,
         )
 
-    if issues is None:
-        loaded = load_source()
-        if loaded is None:
-            return _FileOutcome(
-                [], f"Warning: Skipping {file_path}: {source_error}"
-            )
-        code = loaded[1]
-        try:
-            with _LINT_LOCK:
-                problems = lint_code(code, lint_config)
-        except LarkError as e:
-            issues = [
-                LintIssue(
-                    file=file_path,
-                    line=getattr(e, "line", 0),
-                    column=getattr(e, "column", 0),
-                    rule="SYNTAX_ERROR",
-                    message=str(e),
-                    severity="error",
-                )
-            ]
-        else:
-            issues = [
-                LintIssue(
-                    file=file_path,
-                    line=problem.line,
-                    column=problem.column,
-                    rule=problem.name,
-                    message=problem.description,
-                    severity="error",
-                )
-                for problem in problems
-            ]
-
-    if cache_root is not None and not fast_hit:
-        # A true fast hit already wrote the current stat data; rewriting it
-        # would only add I/O and race windows to the warm path. Touch hits
-        # still refresh their entry because the stat data has changed.
-        loaded = load_source()
-        _write_cached_issues(
-            _cache_path_for(cache_root, file_path),
+    if issues is not None:
+        content_hash = ""
+        if store is not None and not fast_hit:
+            # A touch hit still refreshes its entry with the current stat
+            # data; the validated read already has the content hash.
+            loaded = load_source()
+            content_hash = loaded[0] if loaded is not None else ""
+        return _LintPrepared(
             file_path,
-            stat,
-            config_hash,
-            loaded[0] if loaded is not None else "",
-            issues,
+            _FileOutcome(issues),
+            store is not None and not fast_hit,
+            mtime_ns=stat.st_mtime_ns,
+            size=stat.st_size,
+            content_hash=content_hash,
         )
-    return _FileOutcome(issues)
+
+    loaded = load_source()
+    if loaded is None:
+        return _LintPrepared(
+            file_path,
+            _FileOutcome([], f"Warning: Skipping {file_path}: {source_error}"),
+            False,
+        )
+    content_hash, code = loaded
+    return _LintPrepared(
+        file_path,
+        None,
+        store is not None,
+        mtime_ns=stat.st_mtime_ns,
+        size=stat.st_size,
+        content_hash=content_hash,
+        item=_LintWorkItem(
+            file_path=file_path,
+            code=code,
+            content_hash=content_hash,
+            mtime_ns=stat.st_mtime_ns,
+            size=stat.st_size,
+        ),
+    )
+
+
+def _should_use_process_pool(
+    file_count: int, total_bytes: int, jobs: int
+) -> bool:
+    """Return True when a batch is large enough for process workers."""
+    return (
+        jobs > 1
+        and file_count >= _PROCESS_POOL_MIN_FILES
+        and total_bytes >= _PROCESS_POOL_MIN_TOTAL_BYTES
+    )
+
+
+def _lint_uncached(
+    items: list[_LintWorkItem], lint_config: Mapping, jobs: int
+) -> list[_FileOutcome]:
+    """Lint uncached items serially or across process chunks."""
+    total_bytes = sum(item.size for item in items)
+    if _should_use_process_pool(len(items), total_bytes, jobs):
+        worker_config = _plain_config_value(lint_config)
+        worker_count = min(jobs, len(items))
+        chunks = _chunk_work(items, worker_count)
+        tasks = [(worker_config, chunk) for chunk in chunks]
+        with _create_process_executor(worker_count) as executor:
+            chunk_outcomes = list(executor.map(_lint_worker_chunk, tasks))
+        outcomes: list[_FileOutcome] = []
+        for chunk_outcome in chunk_outcomes:
+            outcomes.extend(chunk_outcome)
+        return outcomes
+    return [_lint_code_for_item(item, lint_config) for item in items]
 
 
 def _fallback_cache_root(paths: list[str]) -> Path:
@@ -478,13 +613,16 @@ def run_lint(
     jobs: int | None = None,
     use_cache: bool = True,
     cache_dir: str | Path | None = None,
+    _precomputed_files: list[str] | None = None,
 ) -> LintResult:
     """Run gdlint on ``paths``, respecting config excludes.
 
-    Discovers ``.gd`` files via :func:`discover_gd_files`, reads each
-    file, and invokes ``gdtoolkit.linter.lint_code`` to check for
-    issues.  All gdlint problems are treated as errors (gdlint does
-    not distinguish severities).
+    Discovers ``.gd`` files via :func:`discover_gd_files_many` (unless
+    ``_precomputed_files`` is supplied by a caller that already
+    discovered them), reads each file, and invokes
+    ``gdtoolkit.linter.lint_code`` to check for issues.  All gdlint
+    problems are treated as errors (gdlint does not distinguish
+    severities).
 
     The gdlint rule config is resolved from ``lint_config_path`` when
     given, else from ``lint_config`` when given, else from the
@@ -505,14 +643,16 @@ def run_lint(
             over ``lint_config_path``.
         lint_config_path: Explicit path to a gdlint config file.
             Takes precedence over every other source.
-        jobs: Number of parallel workers. ``1`` (or a single file)
-            runs serially. Defaults to ``min(8, os.cpu_count())``.
-            Must be at least 1.
+        jobs: Number of parallel workers. ``1``, a single file, or a
+            batch below the process-pool threshold runs serially.
+            Defaults to ``min(8, os.cpu_count())``. Must be at least 1.
         use_cache: When true (the default), reuse valid per-file cache
             entries. Writes still refresh entries so later runs can hit.
         cache_dir: Explicit lint cache root. Defaults to
             ``.gd-tools/cache/lint`` under the project root, falling back
             to a common ancestor of the lint paths, then the cwd.
+        _precomputed_files: Internal file list shared across stages;
+            skips discovery when supplied. Public callers should omit it.
 
     Returns:
         :class:`LintResult` with file count and issue lists.
@@ -541,11 +681,11 @@ def run_lint(
             project_root = None
         lint_config = load_gdlint_config(project_root=project_root)
 
-    excludes = config.lint.exclude
-    gd_files: list[str] = []
-    for p in paths:
-        gd_files.extend(discover_gd_files(p, excludes))
-    gd_files = list(dict.fromkeys(gd_files))
+    if _precomputed_files is not None:
+        gd_files = list(dict.fromkeys(_precomputed_files))
+    else:
+        excludes = config.lint.exclude
+        gd_files = discover_gd_files_many(paths, excludes)
 
     if cache_dir is not None:
         cache_root: Path | None = Path(cache_dir)
@@ -561,18 +701,43 @@ def run_lint(
     console = Console(stderr=True, soft_wrap=True)
     start_time = time.perf_counter()
 
-    def lint_file(file_path: str) -> _FileOutcome:
-        return _lint_one_file(
-            file_path, lint_config, cache_root, config_hash, use_cache
-        )
+    store = ToolCacheStore(cache_root)
 
-    if jobs == 1 or len(gd_files) <= 1:
-        outcomes = [lint_file(file_path) for file_path in gd_files]
-    else:
-        with ThreadPoolExecutor(max_workers=jobs) as executor:
-            # executor.map preserves discovery order regardless of which
-            # worker finishes first.
-            outcomes = list(executor.map(lint_file, gd_files))
+    try:
+        prepared = [
+            _prepare_lint_file(file_path, store, config_hash, use_cache)
+            for file_path in gd_files
+        ]
+        work = [
+            (index, entry.item)
+            for index, entry in enumerate(prepared)
+            if entry.item is not None
+        ]
+        if work:
+            outcomes_by_index = _lint_uncached(
+                [item for _index, item in work], lint_config, jobs
+            )
+            for (index, _item), outcome in zip(work, outcomes_by_index):
+                prepared[index].outcome = outcome
+
+        outcomes: list[_FileOutcome] = []
+        for entry in prepared:
+            outcome = entry.outcome
+            if outcome is None:
+                raise RuntimeError(f"No lint outcome for {entry.file_path}")
+            if entry.write_cache and store is not None:
+                _write_cached_issues(
+                    store,
+                    entry.file_path,
+                    entry.mtime_ns,
+                    entry.size,
+                    config_hash,
+                    entry.content_hash,
+                    outcome.issues,
+                )
+            outcomes.append(outcome)
+    finally:
+        store.close()
 
     errors: list[LintIssue] = []
     files_skipped = 0

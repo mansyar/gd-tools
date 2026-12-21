@@ -17,6 +17,9 @@ from click.testing import CliRunner
 
 from gd_tools.cli import cli
 from gd_tools.config import GdToolsConfig
+from gd_tools.file_discovery import discover_gd_files_many as real_discover
+from gd_tools.format_runner import run_format
+from gd_tools.lint_runner import run_lint
 from gd_tools.test_results import TestResult
 
 pytestmark = pytest.mark.integration
@@ -27,11 +30,13 @@ BAD_SCRIPT = "extends Node\n\nfunc BadFunctionName():\n\tpass\n"
 
 def _project(tmp_path, files):
     for name, content in files.items():
-        (tmp_path / name).write_text(content, encoding="utf-8")
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
     return tmp_path
 
 
-def _invoke_check(args, *, test_result=None):
+def _invoke_check(args, *, test_result=None, config=None):
     """Invoke ``check`` with real format/lint runners.
 
     The native test runner is stubbed only when ``test_result`` is
@@ -40,7 +45,7 @@ def _invoke_check(args, *, test_result=None):
     patches = [
         patch(
             "gd_tools.commands.check.load_config",
-            return_value=GdToolsConfig(),
+            return_value=config if config is not None else GdToolsConfig(),
         )
     ]
     if test_result is not None:
@@ -165,3 +170,72 @@ def test_check_integration_all_skipped_exit_two(tmp_path):
         ["check", "--skip-format", "--skip-lint", "--skip-test"]
     )
     assert result.exit_code == 2, result.output
+
+
+def test_check_integration_shares_discovery_and_respects_excludes(tmp_path):
+    project = _project(
+        tmp_path,
+        {
+            "scripts/good.gd": CLEAN_SCRIPT,
+            "scripts/bad.gd": BAD_SCRIPT,
+            "ignored/bad.gd": BAD_SCRIPT,
+        },
+    )
+    config = GdToolsConfig()
+    config.format.exclude.append("ignored")
+    config.lint.exclude.append("ignored")
+
+    direct_format = run_format(
+        config, [str(project)], check=True, use_cache=False
+    )
+    direct_lint = run_lint(config, [str(project)], "text", use_cache=False)
+
+    calls = []
+
+    def spy(paths, excludes=None):
+        calls.append((list(paths), list(excludes or [])))
+        return real_discover(paths, excludes)
+
+    with (
+        patch(
+            "gd_tools.commands.check.discover_gd_files_many", side_effect=spy
+        ),
+        patch(
+            "gd_tools.format_runner.discover_gd_files_many",
+            side_effect=AssertionError("format re-discovered files"),
+        ),
+        patch(
+            "gd_tools.lint_runner.discover_gd_files_many",
+            side_effect=AssertionError("lint re-discovered files"),
+        ),
+    ):
+        result = _invoke_check(
+            ["--json", "check", str(project), "--skip-test", "--no-cache"],
+            config=config,
+        )
+
+    assert len(calls) == 1
+    assert result.exit_code == 1, result.output
+    data = json.loads(result.stdout)["data"]
+    fmt_stage = data["stages"]["format"]
+    lint_stage = data["stages"]["lint"]
+    assert fmt_stage["files_checked"] == direct_format.files_checked
+    assert fmt_stage["files_needing_format"] == (
+        direct_format.files_needing_format
+    )
+    assert fmt_stage["files_needing_format_paths"] == list(
+        direct_format.files_needing_format_paths
+    )
+    assert lint_stage["files_checked"] == direct_lint.files_checked
+    assert lint_stage["error_count"] == len(direct_lint.errors)
+    assert [issue["rule"] for issue in lint_stage["errors"]] == [
+        issue.rule for issue in direct_lint.errors
+    ]
+    assert [issue["file"] for issue in lint_stage["errors"]] == [
+        issue.file for issue in direct_lint.errors
+    ]
+    assert all("ignored" not in issue["file"] for issue in lint_stage["errors"])
+    assert all(
+        "ignored" not in path
+        for path in fmt_stage["files_needing_format_paths"]
+    )

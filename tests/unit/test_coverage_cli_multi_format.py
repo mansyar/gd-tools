@@ -290,6 +290,94 @@ def test_parse_report_formats_helper_dedupes_and_strips():
     ]
 
 
+def test_multi_format_passes_one_shared_report_cache():
+    """All formats in one report command receive the same cache dict."""
+    result, mock_report = _invoke(
+        ["coverage", "report", "--report-format", "html,lcov,json"]
+    )
+    assert result.exit_code == 0, result.output
+    caches = [
+        call.kwargs.get("report_cache") for call in mock_report.call_args_list
+    ]
+    assert len(caches) == 3
+    assert caches[0] is not None
+    assert all(cache is caches[0] for cache in caches)
+
+
+def test_orchestrator_multi_format_reads_once_and_outputs_match(tmp_path):
+    """Shared cache reads plan/coverage once and yields identical outputs."""
+    from gd_tools.coverage import orchestrator
+
+    fixtures = Path(__file__).parent.parent / "fixtures"
+    coverage_dir = tmp_path / ".gd-tools" / "coverage"
+    coverage_dir.mkdir(parents=True)
+    plan_source = fixtures / "coverage_plans" / "test_plan.json"
+    data_source = fixtures / "coverage_data" / "partial_coverage.json"
+    (coverage_dir / "plan.json").write_text(
+        plan_source.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    (coverage_dir / "coverage.json").write_text(
+        data_source.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    config = SimpleNamespace(
+        coverage=SimpleNamespace(format="html", min_percent=0)
+    )
+    formats = ["json", "lcov", "cobertura", "html", "text", "github-actions"]
+
+    with (
+        patch(
+            "gd_tools.coverage.orchestrator.find_project_root",
+            return_value=tmp_path,
+        ),
+        patch.object(
+            orchestrator.plan_generator,
+            "read_plan_json",
+            wraps=orchestrator.plan_generator.read_plan_json,
+        ) as read_plan,
+        patch.object(
+            orchestrator.reporter,
+            "read_coverage_json",
+            wraps=orchestrator.reporter.read_coverage_json,
+        ) as read_data,
+        patch.object(
+            orchestrator.reporter,
+            "compute_summary",
+            wraps=orchestrator.reporter.compute_summary,
+        ) as compute_summary,
+    ):
+        cache: dict[str, object] = {}
+        for fmt in formats:
+            orchestrator.generate_coverage_report(
+                config,
+                report_format=fmt,
+                output_dir=".gd-tools/coverage",
+                report_cache=cache,
+            )
+        assert read_plan.call_count == 1
+        assert read_data.call_count == 1
+        assert compute_summary.call_count == 1
+        cached_files = {
+            path.name: path.read_bytes()
+            for path in coverage_dir.iterdir()
+            if path.name not in {"plan.json", "coverage.json"}
+        }
+        for fmt in formats:
+            orchestrator.generate_coverage_report(
+                config,
+                report_format=fmt,
+                output_dir=".gd-tools/coverage",
+            )
+        fresh_files = {
+            path.name: path.read_bytes()
+            for path in coverage_dir.iterdir()
+            if path.name not in {"plan.json", "coverage.json"}
+        }
+
+    assert fresh_files == cached_files
+    assert read_plan.call_count == len(formats) + 1
+    assert read_data.call_count == len(formats) + 1
+
+
 @pytest.mark.parametrize("values", [("bogus",), ("html,,lcov",), ("",)])
 def test_parse_report_formats_helper_rejects_bad_tokens(values):
     """The parser helper raises UsageError for invalid/empty tokens."""

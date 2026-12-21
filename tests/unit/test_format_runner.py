@@ -5,7 +5,14 @@ Covers FormatResult dataclass, run_format function with all modes
 and no-files-found edge case.
 """
 
+import hashlib
+import importlib.metadata
+import json
 import os
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -18,6 +25,7 @@ from gdtoolkit.formatter.exceptions import (
 from gd_tools.config import GdToolsConfig
 from gd_tools.errors import FormatError
 from gd_tools.format_runner import FormatResult, run_format
+from gd_tools.tool_cache_store import DB_FILENAME, SCHEMA_VERSION
 
 pytestmark = pytest.mark.unit
 
@@ -323,7 +331,7 @@ def test_run_format_multiple_paths_deduplicates(tmp_path):
 def test_run_format_default_paths(monkeypatch):
     """Test run_format with None paths defaults to current directory."""
     monkeypatch.setattr(
-        "gd_tools.format_runner.discover_gd_files", lambda *a, **kw: []
+        "gd_tools.format_runner.discover_gd_files_many", lambda *a, **kw: []
     )
     config = GdToolsConfig()
     result = run_format(config, None)
@@ -441,9 +449,10 @@ _SAFETY_VIOLATIONS = [
     CommentPersistenceViolation(missing_comment="# hi"),
 ]
 _MODES = [{}, {"check": True}, {"diff": True}]
+_SAFETY_MODES = [{}, {"diff": True}]
 
 
-@pytest.mark.parametrize("mode_kwargs", _MODES)
+@pytest.mark.parametrize("mode_kwargs", _SAFETY_MODES)
 @pytest.mark.parametrize("violation", _SAFETY_VIOLATIONS)
 def test_run_format_safety_violation_skips_file(
     tmp_path, capsys, mode_kwargs, violation
@@ -484,6 +493,31 @@ def test_run_format_safety_violation_skips_file(
     assert type(violation).__name__ in captured.err
 
 
+def test_run_format_check_skips_safety_validation(tmp_path):
+    """``--check`` reports changed files without calling safety validation."""
+    original = "extends Node\nfunc _ready():\n    pass\n"
+    formatted = "extends Node\n\nfunc _ready():\n\tpass\n"
+    target = tmp_path / "player.gd"
+    target.write_text(original, encoding="utf-8")
+    config = GdToolsConfig()
+
+    with (
+        patch(
+            "gd_tools.format_runner.format_code", return_value=formatted
+        ) as mock_format,
+        patch("gd_tools.format_runner.check_formatting_safety") as mock_safety,
+    ):
+        result = run_format(config, [str(tmp_path)], check=True)
+
+    mock_format.assert_called_once()
+    mock_safety.assert_not_called()
+    assert result.files_checked == 1
+    assert result.files_needing_format == 1
+    assert result.files_skipped == 0
+    assert result.files_formatted == 0
+    assert target.read_text(encoding="utf-8") == original
+
+
 def test_run_format_safety_check_not_called_when_unchanged(tmp_path):
     """Safety check is skipped when formatted output equals the input."""
     original = "extends Node\n"
@@ -497,6 +531,36 @@ def test_run_format_safety_check_not_called_when_unchanged(tmp_path):
         result = run_format(config, [str(tmp_path)])
 
     mock_safety.assert_not_called()
+    assert result.files_checked == 1
+    assert result.files_skipped == 0
+
+
+@pytest.mark.parametrize("mode_kwargs", _SAFETY_MODES)
+def test_run_format_safety_validation_runs_under_format_lock(
+    tmp_path, mode_kwargs
+):
+    """Safety validation holds the parser lock in write and diff modes."""
+    from gd_tools import format_runner
+
+    original = "extends Node\nfunc _ready():\n    pass\n"
+    formatted = "extends Node\n\nfunc _ready():\n\tpass\n"
+    (tmp_path / "player.gd").write_text(original, encoding="utf-8")
+    config = GdToolsConfig()
+    lock_states: list[bool] = []
+
+    def check_locked(*args, **kwargs):
+        lock_states.append(format_runner._FORMAT_LOCK.locked())
+
+    with (
+        patch("gd_tools.format_runner.format_code", return_value=formatted),
+        patch(
+            "gd_tools.format_runner.check_formatting_safety",
+            side_effect=check_locked,
+        ),
+    ):
+        result = run_format(config, [str(tmp_path)], **mode_kwargs)
+
+    assert lock_states == [True]
     assert result.files_checked == 1
     assert result.files_skipped == 0
 
@@ -546,6 +610,20 @@ def _cache_dir(tmp_path):
     return tmp_path / ".gd-tools" / "cache" / "format"
 
 
+def _cache_keys(cache_dir):
+    """Return cached file-path keys from the SQLite format cache, if any."""
+    db_path = cache_dir / DB_FILENAME
+    if not db_path.exists():
+        return []
+    try:
+        with sqlite3.connect(str(db_path)) as conn:
+            return [
+                row[0] for row in conn.execute("SELECT path FROM cache_entries")
+            ]
+    except sqlite3.Error:
+        return []
+
+
 def _count_format_calls(monkeypatch):
     """Wrap ``format_code`` with the real implementation and a call counter."""
     import gd_tools.format_runner as runner
@@ -559,6 +637,44 @@ def _count_format_calls(monkeypatch):
 
     monkeypatch.setattr(runner, "format_code", counted)
     return calls
+
+
+def _record_process_executor(monkeypatch, seen_tasks=None):
+    """Swap the format process pool for an in-process executor."""
+    import gd_tools.format_runner as runner
+
+    created: list[int] = []
+
+    class _InProcessExecutor:
+        def __init__(self, max_workers):
+            self.max_workers = max_workers
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def map(self, function, tasks):
+            tasks = list(tasks)
+            if seen_tasks is not None:
+                seen_tasks.extend(tasks)
+            return [function(task) for task in tasks]
+
+    def factory(max_workers):
+        created.append(max_workers)
+        return _InProcessExecutor(max_workers)
+
+    monkeypatch.setattr(runner, "_create_process_executor", factory)
+    return created
+
+
+_PROCESS_POOL_PAD = ("# " + "x" * 197 + "\n") * 50
+
+
+def _padded_source(source: str) -> str:
+    """Pad source past the aggregate process-work threshold."""
+    return source + _PROCESS_POOL_PAD
 
 
 def _result_tuple(result):
@@ -575,12 +691,19 @@ def _result_tuple(result):
 
 def test_parallel_results_match_serial_discovery_order(tmp_path):
     """Parallel format output matches serial output in discovery order."""
-    (tmp_path / "a_clean.gd").write_text("extends Node\n", encoding="utf-8")
-    (tmp_path / "b_bad.gd").write_text(_BAD_NAME, encoding="utf-8")
-    (tmp_path / "c_broken.gd").write_text(
-        "extends Node\nfunc ():\n    pass\n", encoding="utf-8"
+    (tmp_path / "a_clean.gd").write_text(
+        _padded_source("extends Node\n"), encoding="utf-8"
     )
-    (tmp_path / "d_clean.gd").write_text("extends Node\n", encoding="utf-8")
+    (tmp_path / "b_bad.gd").write_text(
+        _padded_source(_BAD_NAME), encoding="utf-8"
+    )
+    (tmp_path / "c_broken.gd").write_text(
+        _padded_source("extends Node\nfunc ():\n    pass\n"),
+        encoding="utf-8",
+    )
+    (tmp_path / "d_clean.gd").write_text(
+        _padded_source("extends Node\n"), encoding="utf-8"
+    )
     config = GdToolsConfig()
     cache = _cache_dir(tmp_path)
 
@@ -606,6 +729,181 @@ def test_parallel_results_match_serial_discovery_order(tmp_path):
     assert _result_tuple(parallel) == _result_tuple(serial)
 
 
+def test_process_pool_threshold_uses_serial_for_small_or_single_job_batches(
+    tmp_path, monkeypatch
+):
+    """Process workers start only for large >=4-file batches with jobs > 1."""
+    from gdtoolkit.formatter import format_code
+
+    clean = _padded_source(format_code(_UNFORMATTED, max_line_length=100))
+    project = tmp_path / "project"
+    project.mkdir()
+    for index in range(4):
+        (project / f"f{index}.gd").write_text(clean, encoding="utf-8")
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+    created = _record_process_executor(monkeypatch)
+
+    run_format(
+        config,
+        [str(project)],
+        check=True,
+        jobs=1,
+        use_cache=False,
+        cache_dir=cache,
+    )
+    assert created == []
+
+    run_format(
+        config,
+        [str(project)],
+        check=True,
+        jobs=4,
+        use_cache=False,
+        cache_dir=cache,
+    )
+    assert created == [4]
+
+    small = tmp_path / "small"
+    small.mkdir()
+    for index in range(3):
+        (small / f"f{index}.gd").write_text(clean, encoding="utf-8")
+    run_format(
+        config,
+        [str(small)],
+        check=True,
+        jobs=4,
+        use_cache=False,
+        cache_dir=cache,
+    )
+    assert created == [4]
+
+    warm_project = tmp_path / "warm"
+    warm_project.mkdir()
+    for index in range(4):
+        (warm_project / f"f{index}.gd").write_text(clean, encoding="utf-8")
+    run_format(config, [str(warm_project)], check=True, jobs=4, cache_dir=cache)
+    assert created == [4, 4]
+    created.clear()
+    warm = run_format(
+        config, [str(warm_project)], check=True, jobs=4, cache_dir=cache
+    )
+    assert created == []
+    assert warm.files_checked == 4
+    assert warm.files_needing_format == 0
+
+
+def test_process_pool_threshold_uses_serial_for_many_tiny_files(
+    tmp_path, monkeypatch
+):
+    """Many tiny files stay in-process when total work cannot amortize spawn."""
+    for index in range(40):
+        (tmp_path / f"f{index:03d}.gd").write_text(
+            "extends Node\n", encoding="utf-8"
+        )
+    cache = _cache_dir(tmp_path)
+    created = _record_process_executor(monkeypatch)
+
+    result = run_format(
+        GdToolsConfig(),
+        [str(tmp_path)],
+        check=True,
+        jobs=4,
+        use_cache=False,
+        cache_dir=cache,
+    )
+
+    assert created == []
+    assert result.files_checked == 40
+
+
+def test_process_worker_chunks_preserve_discovery_order(tmp_path, monkeypatch):
+    """Chunked worker results flatten back into deterministic discovery order."""
+    from gdtoolkit.formatter import format_code
+
+    from gd_tools.file_discovery import discover_gd_files
+
+    clean = format_code(_UNFORMATTED, max_line_length=100)
+    sources = [
+        clean,
+        _BAD_NAME,
+        "extends Node\nfunc ():\n    pass\n",
+        clean,
+        _BAD_NAME,
+    ]
+    for index, source in enumerate(sources):
+        (tmp_path / f"f{index}.gd").write_text(
+            _padded_source(source), encoding="utf-8"
+        )
+    config = GdToolsConfig()
+    cache = _cache_dir(tmp_path)
+
+    serial = run_format(
+        config,
+        [str(tmp_path)],
+        check=True,
+        jobs=1,
+        use_cache=False,
+        cache_dir=cache,
+    )
+    seen_tasks = []
+    created = _record_process_executor(monkeypatch, seen_tasks)
+    parallel = run_format(
+        config,
+        [str(tmp_path)],
+        check=True,
+        jobs=2,
+        use_cache=False,
+        cache_dir=cache,
+    )
+
+    assert created == [2]
+    chunks = [chunk for _length, _check, _diff, chunk in seen_tasks]
+    assert [len(chunk) for chunk in chunks] == [3, 2]
+    ordered_paths = [item.file_path for chunk in chunks for item in chunk]
+    assert ordered_paths == discover_gd_files(str(tmp_path))
+    assert _result_tuple(parallel) == _result_tuple(serial)
+
+
+def test_process_worker_error_propagates_without_partial_cache_writes(
+    tmp_path, monkeypatch
+):
+    """A worker exception aborts the run and leaves no partial cache entries."""
+    from gdtoolkit.formatter import format_code
+
+    import gd_tools.format_runner as runner
+
+    clean = format_code(_UNFORMATTED, max_line_length=100)
+    for index in range(4):
+        (tmp_path / f"f{index}.gd").write_text(
+            _padded_source(clean), encoding="utf-8"
+        )
+    _record_process_executor(monkeypatch)
+    real = runner.format_code
+    calls = []
+
+    def boom(code, **kwargs):
+        calls.append(code)
+        if len(calls) >= 2:
+            raise RuntimeError("worker boom")
+        return real(code, **kwargs)
+
+    monkeypatch.setattr(runner, "format_code", boom)
+    cache = _cache_dir(tmp_path)
+
+    with pytest.raises(RuntimeError, match="worker boom"):
+        run_format(
+            GdToolsConfig(),
+            [str(tmp_path)],
+            check=True,
+            jobs=4,
+            use_cache=False,
+            cache_dir=cache,
+        )
+
+    assert _cache_keys(cache) == []
+
+
 def test_warm_cache_hit_skips_format_code(tmp_path, monkeypatch):
     """A warm cache hit returns the same verdict with zero format_code calls."""
     from gdtoolkit.formatter import format_code
@@ -618,7 +916,8 @@ def test_warm_cache_hit_skips_format_code(tmp_path, monkeypatch):
 
     first = run_format(config, [str(tmp_path)], cache_dir=cache)
     assert len(calls) == 1
-    assert list(cache.glob("*.json"))
+    assert len(_cache_keys(cache)) == 1
+    assert (cache / DB_FILENAME).is_file()
 
     second = run_format(config, [str(tmp_path)], cache_dir=cache)
     assert len(calls) == 1
@@ -704,29 +1003,26 @@ def test_corrupt_cache_entry_fails_open(tmp_path, monkeypatch):
     config = GdToolsConfig()
 
     run_format(config, [str(tmp_path)], cache_dir=cache)
-    entries = list(cache.glob("*.json"))
-    assert len(entries) == 1
-    entries[0].write_text("{not json", encoding="utf-8")
+    db_path = cache / DB_FILENAME
+    assert db_path.is_file()
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.execute("UPDATE cache_entries SET payload = ?", ("{not json",))
 
     run_format(config, [str(tmp_path)], cache_dir=cache)
     assert len(calls) == 2
 
 
-def test_unwritable_cache_dir_fails_open(tmp_path, monkeypatch):
-    """A cache write failure never crashes the format command."""
-    import gd_tools.format_runner as runner
-
-    def fail_write(*args, **kwargs):
-        raise OSError("read-only cache")
-
-    monkeypatch.setattr(runner, "atomic_write_text", fail_write)
+def test_unwritable_cache_dir_fails_open(tmp_path):
+    """A cache directory that cannot be created never crashes format."""
+    blocked = tmp_path / "blocked-cache"
+    blocked.write_text("not a directory", encoding="utf-8")
     (tmp_path / "bad.gd").write_text(_UNFORMATTED, encoding="utf-8")
 
     result = run_format(
         GdToolsConfig(),
         [str(tmp_path)],
         check=True,
-        cache_dir=_cache_dir(tmp_path),
+        cache_dir=blocked,
     )
     assert result.files_needing_format == 1
 
@@ -760,8 +1056,11 @@ def test_parallel_warm_cache_hits(tmp_path, monkeypatch):
             if index % 2 == 0
             else format_code(_UNFORMATTED, max_line_length=100)
         )
-        (tmp_path / f"f{index}.gd").write_text(source, encoding="utf-8")
+        (tmp_path / f"f{index}.gd").write_text(
+            _padded_source(source), encoding="utf-8"
+        )
     calls = _count_format_calls(monkeypatch)
+    _record_process_executor(monkeypatch)
     cache = _cache_dir(tmp_path)
     config = GdToolsConfig()
 
@@ -784,7 +1083,7 @@ def test_unformatted_file_is_never_cached_clean(tmp_path, monkeypatch):
     second = run_format(config, [str(tmp_path)], check=True, cache_dir=cache)
 
     assert first.files_needing_format == second.files_needing_format == 1
-    assert not list(cache.glob("*.json"))
+    assert _cache_keys(cache) == []
 
 
 def test_run_format_rejects_nonpositive_jobs(tmp_path):
@@ -818,4 +1117,241 @@ def test_warm_format_cache_hit_does_not_read_file(tmp_path, monkeypatch):
 
     assert reads == []
     assert result.files_checked == 1
+    assert result.files_needing_format == 0
+
+
+# --- Cached tool versions and SQLite WAL cache store ---
+
+
+def test_tool_versions_cached_once_per_process(tmp_path, monkeypatch):
+    """Repeated format calls perform at most one metadata lookup."""
+    from gdtoolkit.formatter import format_code
+
+    import gd_tools.format_runner as runner
+
+    runner._tool_versions.cache_clear()
+    calls: list[str] = []
+
+    def fake_version(name):
+        calls.append(name)
+        return "4.8.0"
+
+    monkeypatch.setattr(importlib.metadata, "version", fake_version)
+    try:
+        clean = _padded_source(format_code(_UNFORMATTED, max_line_length=100))
+        for index in range(8):
+            (tmp_path / f"f{index}.gd").write_text(clean, encoding="utf-8")
+        cache = _cache_dir(tmp_path)
+        config = GdToolsConfig()
+        _record_process_executor(monkeypatch)
+        run_format(config, [str(tmp_path)], check=True, jobs=4, cache_dir=cache)
+        assert len(calls) == 1
+        run_format(config, [str(tmp_path)], check=True, jobs=4, cache_dir=cache)
+        assert len(calls) == 1
+    finally:
+        runner._tool_versions.cache_clear()
+
+
+def test_missing_tool_metadata_uses_stable_unknown(tmp_path, monkeypatch):
+    """Missing metadata yields a stable ``unknown`` format cache key."""
+    from gdtoolkit.formatter import format_code
+
+    import gd_tools.format_runner as runner
+
+    runner._tool_versions.cache_clear()
+    calls: list[str] = []
+
+    def missing(name):
+        calls.append(name)
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(importlib.metadata, "version", missing)
+    try:
+        assert runner._tool_versions()[1] == "unknown"
+        assert len(calls) == 1
+        clean = format_code(_UNFORMATTED, max_line_length=100)
+        (tmp_path / "clean.gd").write_text(clean, encoding="utf-8")
+        format_calls = _count_format_calls(monkeypatch)
+        cache = _cache_dir(tmp_path)
+        config = GdToolsConfig()
+        cold = run_format(config, [str(tmp_path)], check=True, cache_dir=cache)
+        warm = run_format(config, [str(tmp_path)], check=True, cache_dir=cache)
+        assert len(format_calls) == 1
+        assert _result_tuple(cold) == _result_tuple(warm)
+    finally:
+        runner._tool_versions.cache_clear()
+
+
+def test_sqlite_cache_uses_wal_and_schema_version(tmp_path):
+    """Format entries persist in a WAL SQLite DB under the cache dir."""
+    from gdtoolkit.formatter import format_code
+
+    (tmp_path / "clean.gd").write_text(
+        format_code(_UNFORMATTED, max_line_length=100), encoding="utf-8"
+    )
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    run_format(config, [str(tmp_path)], check=True, cache_dir=cache)
+
+    db_path = cache / DB_FILENAME
+    assert db_path.is_file()
+    assert not list(cache.glob("*.json"))
+    with sqlite3.connect(str(db_path)) as conn:
+        mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        count = conn.execute("SELECT COUNT(*) FROM cache_entries").fetchone()[0]
+    assert mode == "wal"
+    assert version == SCHEMA_VERSION
+    assert count == 1
+
+
+def test_legacy_json_entries_are_ignored_and_removed(tmp_path, monkeypatch):
+    """Old per-file JSON clean entries are ignored and deleted lazily."""
+    from gdtoolkit.formatter import format_code
+
+    import gd_tools.format_runner as runner
+
+    clean = format_code(_UNFORMATTED, max_line_length=100)
+    target = tmp_path / "clean.gd"
+    target.write_text(clean, encoding="utf-8")
+    stat = target.stat()
+    content_hash = hashlib.sha256(target.read_bytes()).hexdigest()
+    gd_version, gdtoolkit_version = runner._tool_versions()
+    cache = _cache_dir(tmp_path)
+    cache.mkdir(parents=True)
+    legacy = cache / ("a" * 64 + ".json")
+    legacy.write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "gd_tools_version": gd_version,
+                "gdtoolkit_version": gdtoolkit_version,
+                "max_line_length": 100,
+                "path": str(target.resolve()),
+                "mtime_ns": stat.st_mtime_ns,
+                "size": stat.st_size,
+                "sha256": content_hash,
+                "clean": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+    calls = _count_format_calls(monkeypatch)
+    config = GdToolsConfig()
+
+    result = run_format(config, [str(tmp_path)], check=True, cache_dir=cache)
+
+    assert len(calls) == 1
+    assert result.files_checked == 1
+    assert not legacy.exists()
+    assert (cache / DB_FILENAME).is_file()
+
+
+def test_cache_invalidates_on_tool_version_change(tmp_path, monkeypatch):
+    """A changed gdtoolkit version invalidates cached format entries."""
+    from gdtoolkit.formatter import format_code
+
+    import gd_tools.format_runner as runner
+
+    runner._tool_versions.cache_clear()
+    state = {"version": "4.8.0"}
+    monkeypatch.setattr(
+        importlib.metadata, "version", lambda name: state["version"]
+    )
+    try:
+        (tmp_path / "clean.gd").write_text(
+            format_code(_UNFORMATTED, max_line_length=100), encoding="utf-8"
+        )
+        calls = _count_format_calls(monkeypatch)
+        cache = _cache_dir(tmp_path)
+        config = GdToolsConfig()
+        run_format(config, [str(tmp_path)], check=True, cache_dir=cache)
+        assert len(calls) == 1
+
+        runner._tool_versions.cache_clear()
+        state["version"] = "4.9.0"
+        run_format(config, [str(tmp_path)], check=True, cache_dir=cache)
+        assert len(calls) == 2
+    finally:
+        runner._tool_versions.cache_clear()
+
+
+def test_corrupt_database_fails_open(tmp_path):
+    """A non-SQLite cache file is ignored and format still succeeds."""
+    (tmp_path / "bad.gd").write_text(_UNFORMATTED, encoding="utf-8")
+    cache = _cache_dir(tmp_path)
+    cache.mkdir(parents=True)
+    (cache / DB_FILENAME).write_bytes(b"not a sqlite database")
+
+    result = run_format(
+        GdToolsConfig(), [str(tmp_path)], check=True, cache_dir=cache
+    )
+
+    assert result.files_needing_format == 1
+
+
+def test_locked_cache_connection_fails_open(tmp_path, monkeypatch):
+    """A connection reporting 'database is locked' never crashes format."""
+    import gd_tools.tool_cache_store as store_module
+
+    def locked(db_path, timeout_ms):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(store_module, "_connect_database", locked)
+    (tmp_path / "bad.gd").write_text(_UNFORMATTED, encoding="utf-8")
+
+    result = run_format(
+        GdToolsConfig(),
+        [str(tmp_path)],
+        check=True,
+        cache_dir=_cache_dir(tmp_path),
+    )
+    assert result.files_needing_format == 1
+
+
+def test_concurrent_processes_share_cache(tmp_path, monkeypatch):
+    """Two processes can populate the same format SQLite cache safely."""
+    from gdtoolkit.formatter import format_code
+
+    clean = format_code(_UNFORMATTED, max_line_length=100)
+    for index in range(10):
+        (tmp_path / f"f{index}.gd").write_text(clean, encoding="utf-8")
+    cache = _cache_dir(tmp_path)
+    src = Path(__file__).resolve().parents[2] / "src"
+    script = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(src)!r})\n"
+        "from gd_tools.config import GdToolsConfig\n"
+        "from gd_tools.format_runner import run_format\n"
+        f"result = run_format(GdToolsConfig(), [{str(tmp_path)!r}], "
+        f"check=True, jobs=1, cache_dir={str(cache)!r})\n"
+        "print(result.files_checked, result.files_needing_format)\n"
+    )
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-c", script],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        for _ in range(2)
+    ]
+    for proc in procs:
+        out, err = proc.communicate(timeout=120)
+        assert proc.returncode == 0, err
+        assert out.strip() == "10 0"
+
+    calls = _count_format_calls(monkeypatch)
+    result = run_format(
+        GdToolsConfig(),
+        [str(tmp_path)],
+        check=True,
+        jobs=4,
+        cache_dir=cache,
+    )
+    assert calls == []
+    assert result.files_checked == 10
     assert result.files_needing_format == 0

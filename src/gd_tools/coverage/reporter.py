@@ -207,6 +207,24 @@ def read_coverage_json(path: Path) -> CoverageData:
             "'gd-tools coverage run'."
         ) from exc
 
+    return parse_coverage_payload(data)
+
+
+def parse_coverage_payload(data: object) -> CoverageData:
+    """Validate an already-parsed coverage payload and build the model.
+
+    Lets callers that already decoded the JSON (the baseline loader)
+    validate it in memory without a temporary-file round-trip.
+
+    Args:
+        data: The decoded coverage data JSON value.
+
+    Returns:
+        The validated :class:`CoverageData`.
+
+    Raises:
+        CoveragePlanError: If the payload does not match the schema.
+    """
     if not isinstance(data, dict):
         raise CoveragePlanError(
             "[Error] Coverage data must be a JSON object\n"
@@ -502,11 +520,31 @@ def compute_file_summary(
     )
 
 
+def compute_file_summaries(
+    plan: CoveragePlan, data: CoverageData
+) -> list[FileSummary]:
+    """Compute one :class:`FileSummary` per plan file, in plan order.
+
+    Files absent from the coverage data are treated as zero hits, so
+    the result always aligns index-for-index with ``plan.files``.
+    """
+    coverage_by_id = {fc.file_id: fc for fc in data.files}
+    summaries: list[FileSummary] = []
+    for file_plan in plan.files:
+        file_data = coverage_by_id.get(
+            file_plan.file_id,
+            FileCoverage(file_id=file_plan.file_id, hits={}),
+        )
+        summaries.append(compute_file_summary(file_plan, file_data))
+    return summaries
+
+
 def compute_summary(
     plan: CoveragePlan,
     data: CoverageData,
     *,
     exclude_ids: frozenset[int] = frozenset(),
+    file_summaries: list[FileSummary] | None = None,
 ) -> CoverageSummary:
     """Compute overall coverage metrics across all files.
 
@@ -520,25 +558,24 @@ def compute_summary(
             Used to compute the instrumented-set figure (spec R6) by
             dropping the targets the runtime could not instrument. Defaults
             to excluding nothing, so the plan-wide figure is unchanged.
+        file_summaries: Optional precomputed per-file summaries aligned
+            with ``plan.files``. When provided, aggregation reuses them
+            instead of recomputing every file's metrics.
 
     Returns:
         A :class:`CoverageSummary` with aggregated coverage metrics.
     """
-    coverage_by_id = {fc.file_id: fc for fc in data.files}
+    if file_summaries is None:
+        file_summaries = compute_file_summaries(plan, data)
 
     total_covered_lines = 0
     total_lines = 0
     total_covered_branches = 0
     total_branches = 0
 
-    for file_plan in plan.files:
-        if file_plan.file_id in exclude_ids:
+    for fs in file_summaries:
+        if fs.file_id in exclude_ids:
             continue
-        file_data = coverage_by_id.get(
-            file_plan.file_id,
-            FileCoverage(file_id=file_plan.file_id, hits={}),
-        )
-        fs = compute_file_summary(file_plan, file_data)
         total_covered_lines += fs.covered_lines
         total_lines += fs.total_lines
         total_covered_branches += fs.covered_branches
@@ -864,6 +901,9 @@ def generate_report(
     min_branch_threshold: float | None = None,
     annotate_min_percent: int | None = None,
     gate_failed: bool = False,
+    *,
+    file_summaries: list[FileSummary] | None = None,
+    summary: CoverageSummary | None = None,
 ) -> ReportResult:
     """Generate a coverage report in the specified format.
 
@@ -896,6 +936,10 @@ def generate_report(
             to ``min_threshold`` when ``None``.
         gate_failed: Whether the caller already determined the
             coverage gate failed (used for ``github-actions``).
+        file_summaries: Optional precomputed per-file summaries aligned
+            with ``plan.files``; computed once when omitted.
+        summary: Optional precomputed overall summary; derived from the
+            per-file summaries when omitted.
 
     Returns:
         A :class:`ReportResult` with the report path, summary, and
@@ -916,16 +960,10 @@ def generate_report(
             f"{', '.join(sorted(_SUPPORTED_FORMATS))}"
         )
 
-    summary = compute_summary(plan, data)
-
-    coverage_by_id = {fc.file_id: fc for fc in data.files}
-    file_summaries: list[FileSummary] = []
-    for file_plan in plan.files:
-        file_data = coverage_by_id.get(
-            file_plan.file_id,
-            FileCoverage(file_id=file_plan.file_id, hits={}),
-        )
-        file_summaries.append(compute_file_summary(file_plan, file_data))
+    if file_summaries is None:
+        file_summaries = compute_file_summaries(plan, data)
+    if summary is None:
+        summary = compute_summary(plan, data, file_summaries=file_summaries)
 
     threshold_met = True
     if min_threshold is not None:
@@ -944,7 +982,13 @@ def generate_report(
         )
 
         output_path = output_dir / "coverage_report.txt"
-        report_text = generate_terminal_report(plan, data, color=False)
+        report_text = generate_terminal_report(
+            plan,
+            data,
+            color=False,
+            file_summaries=file_summaries,
+            summary=summary,
+        )
         output_path.write_text(report_text, encoding="utf-8")
     elif format == "lcov":
         from gd_tools.coverage.lcov_reporter import generate_lcov_report
@@ -976,7 +1020,13 @@ def generate_report(
     else:  # html (format already validated above)
         from gd_tools.coverage.html_reporter import generate_html_report
 
-        output_path = generate_html_report(plan, data, output_dir)
+        output_path = generate_html_report(
+            plan,
+            data,
+            output_dir,
+            file_summaries=file_summaries,
+            summary=summary,
+        )
 
     result = ReportResult(
         output_path=output_path,

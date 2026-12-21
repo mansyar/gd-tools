@@ -20,6 +20,7 @@ from gd_tools.coverage.plan_generator import (
     PLAN_VERSION,
     generate_plan,
     generate_plan_cached,
+    find_excluded_lines,
     parse_gdscript,
     read_plan_json,
     write_plan_json,
@@ -942,7 +943,7 @@ def test_performance_100_files(tmp_path):
     import time
 
     start = time.perf_counter()
-    cp = generate_plan(str(tmp_path))
+    cp = generate_plan(str(tmp_path), jobs=1)
     elapsed = time.perf_counter() - start
 
     assert len(cp.files) == 100
@@ -1249,13 +1250,13 @@ _DATA_ONLY_SRC = (
 )
 
 
-def _prime_cache(tmp_path, files):
+def _prime_cache(tmp_path, files, **kwargs):
     """Write sources and prime ``plan.json`` + ``plan.meta.json`` cold."""
     for name, content in files.items():
         (tmp_path / name).write_text(content, encoding="utf-8")
     cache_path = tmp_path / "plan.json"
     plan, status = generate_plan_cached(
-        str(tmp_path), cache_path=str(cache_path)
+        str(tmp_path), cache_path=str(cache_path), **kwargs
     )
     assert status.hit is False
     write_plan_json(plan, str(cache_path))
@@ -1286,6 +1287,142 @@ def _bump_mtime(path):
     """Advance a file's mtime without changing its content."""
     stat = path.stat()
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000))
+
+
+def test_cold_rebuild_reads_each_source_once(tmp_path, monkeypatch):
+    """A cold rebuild reads and hashes every source file exactly once."""
+    (tmp_path / "a.gd").write_text(_SIMPLE_SRC, encoding="utf-8")
+    (tmp_path / "b.gd").write_text(_OTHER_SRC, encoding="utf-8")
+    reads: list[Path] = []
+    real_read_text = Path.read_text
+
+    def counting_read_text(self, *args, **kwargs):
+        reads.append(Path(self).resolve())
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counting_read_text)
+
+    plan, status = generate_plan_cached(
+        str(tmp_path),
+        cache_path=str(tmp_path / "plan.json"),
+        use_cache=False,
+    )
+
+    assert status.hit is False
+    assert len(plan.files) == 2
+    assert reads.count((tmp_path / "a.gd").resolve()) == 1
+    assert reads.count((tmp_path / "b.gd").resolve()) == 1
+
+
+def test_warm_cache_hit_reads_and_parses_plan_once(tmp_path, monkeypatch):
+    """A warm hit reads plan.json once and parses its payload once."""
+    from gd_tools.coverage import plan_generator as pg
+
+    cache_path, plan = _prime_cache(tmp_path, {"a.gd": _SIMPLE_SRC})
+    reads: list[Path] = []
+    real_read_text = Path.read_text
+
+    def counting_read_text(self, *args, **kwargs):
+        reads.append(Path(self).resolve())
+        return real_read_text(self, *args, **kwargs)
+
+    parse_calls: list[object] = []
+    real_parse_payload = pg.parse_plan_payload
+
+    def counting_parse_payload(data):
+        parse_calls.append(data)
+        return real_parse_payload(data)
+
+    monkeypatch.setattr(Path, "read_text", counting_read_text)
+    monkeypatch.setattr(pg, "parse_plan_payload", counting_parse_payload)
+
+    fresh, status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+
+    assert status.hit is True
+    assert fresh == plan
+    assert reads.count(cache_path.resolve()) == 1
+    assert len(parse_calls) == 1
+
+
+def test_cold_rebuild_skipped_and_syntax_entries_match_generate_plan(
+    tmp_path,
+):
+    """Cold rebuild plan and skipped/syntax statuses match generate_plan."""
+    syntax_bad = "extends Node\nfunc _ready(:\n    print(1)\n"
+    (tmp_path / "code.gd").write_text(_SIMPLE_SRC, encoding="utf-8")
+    (tmp_path / "broken.gd").write_text(syntax_bad, encoding="utf-8")
+    (tmp_path / "data.gd").write_text(_DATA_ONLY_SRC, encoding="utf-8")
+
+    direct = generate_plan(str(tmp_path))
+    cached_plan, status = generate_plan_cached(
+        str(tmp_path),
+        cache_path=str(tmp_path / "plan.json"),
+        use_cache=False,
+    )
+
+    assert status.hit is False
+    assert cached_plan == direct
+    meta = _load_meta(tmp_path)
+    assert meta["files"]["res://code.gd"]["status"] == "tracked"
+    assert meta["files"]["res://broken.gd"]["status"] == "skipped"
+    assert meta["files"]["res://data.gd"]["status"] == "skipped"
+
+
+def test_write_plan_json_is_compact_and_readable(tmp_path):
+    """write_plan_json emits compact separators readable by read_plan_json."""
+    plan = CoveragePlan(
+        version=PLAN_VERSION,
+        generated_by="gd-tools",
+        files=[
+            FilePlan(
+                file_id=0,
+                path="res://player.gd",
+                source_hash="sha256:abc",
+                lines=[LinePlan(line=5, id=0, type="statement")],
+            )
+        ],
+    )
+    output = tmp_path / "plan.json"
+    write_plan_json(plan, str(output))
+
+    raw = output.read_text(encoding="utf-8")
+    assert raw == json.dumps(json.loads(raw), separators=(",", ":"))
+    assert "\n" not in raw
+    assert read_plan_json(str(output)) == plan
+
+
+def test_annotation_fast_path_matches_full_scan(monkeypatch):
+    """The no-token fast path returns the same result without scanning."""
+    from gd_tools.coverage import plan_generator as pg
+
+    calls: list[str] = []
+    real_scan = pg._scan_annotations
+
+    def spy_scan(source):
+        calls.append(source)
+        return real_scan(source)
+
+    monkeypatch.setattr(pg, "_scan_annotations", spy_scan)
+
+    plain = "extends Node\nfunc _ready():\n    print(1)\n"
+    assert find_excluded_lines(plain) == ([], [])
+    assert calls == []
+
+    annotated = (
+        "extends Node\n"
+        "func _ready():\n"
+        "    print(1)  # gd-tools: no cover\n"
+    )
+    assert find_excluded_lines(annotated) == ([3], [])
+    assert len(calls) == 1
+
+    token_in_string = (
+        'extends Node\nvar label := "gd-tools: no cover"\n'
+        "func _ready():\n    print(1)\n"
+    )
+    assert find_excluded_lines(token_in_string) == ([], [])
 
 
 def test_meta_sidecar_schema_and_file_state(tmp_path):
@@ -1625,3 +1762,319 @@ def test_write_plan_json_failure_keeps_previous_file(tmp_path, monkeypatch):
 
     assert json.loads(path.read_text(encoding="utf-8")) == {"previous": True}
     assert sorted(i.name for i in tmp_path.iterdir()) == ["plan.json"]
+
+
+# --- Process workers for plan generation and cached tool versions ---
+
+
+def _record_plan_executor(monkeypatch, seen_tasks=None):
+    """Swap the plan process pool for an in-process executor."""
+    import gd_tools.coverage.plan_generator as plan_generator
+
+    created: list[int] = []
+
+    class _InProcessExecutor:
+        def __init__(self, max_workers):
+            self.max_workers = max_workers
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def map(self, function, tasks):
+            tasks = list(tasks)
+            if seen_tasks is not None:
+                seen_tasks.extend(tasks)
+            return [function(task) for task in tasks]
+
+    def factory(max_workers):
+        created.append(max_workers)
+        return _InProcessExecutor(max_workers)
+
+    monkeypatch.setattr(plan_generator, "_create_process_executor", factory)
+    return created
+
+
+def test_plan_tool_versions_cached_per_process(monkeypatch):
+    """Repeated plan version lookups perform at most one metadata query."""
+    import importlib.metadata
+
+    import gd_tools.coverage.plan_generator as plan_generator
+
+    plan_generator._tool_versions.cache_clear()
+    calls: list[str] = []
+
+    def fake_version(name):
+        calls.append(name)
+        return "4.8.0"
+
+    monkeypatch.setattr(importlib.metadata, "version", fake_version)
+    try:
+        first = plan_generator._tool_versions()
+        second = plan_generator._tool_versions()
+        assert first == second
+        assert first[1] == "4.8.0"
+        assert len(calls) == 1
+    finally:
+        plan_generator._tool_versions.cache_clear()
+
+
+def test_plan_missing_tool_metadata_uses_stable_unknown(monkeypatch):
+    """Missing metadata yields a stable cached ``unknown`` version."""
+    import importlib.metadata
+
+    import gd_tools.coverage.plan_generator as plan_generator
+
+    plan_generator._tool_versions.cache_clear()
+    calls: list[str] = []
+
+    def missing(name):
+        calls.append(name)
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(importlib.metadata, "version", missing)
+    try:
+        first = plan_generator._tool_versions()
+        second = plan_generator._tool_versions()
+        assert first == second
+        assert first[1] == "unknown"
+        assert len(calls) == 1
+    finally:
+        plan_generator._tool_versions.cache_clear()
+
+
+_PLAN_PROCESS_POOL_PAD = ("# " + "x" * 197 + "\n") * 50
+
+
+def _padded_plan_source(source: str) -> str:
+    """Pad source past the aggregate process-work threshold."""
+    return source + _PLAN_PROCESS_POOL_PAD
+
+
+def _write_multi_file_project(project):
+    project.mkdir(parents=True, exist_ok=True)
+    (project / "a_tracked.gd").write_text(
+        _padded_plan_source(_SIMPLE_SRC), encoding="utf-8"
+    )
+    (project / "b_other.gd").write_text(
+        _padded_plan_source(_OTHER_SRC), encoding="utf-8"
+    )
+    (project / "c_syntax.gd").write_text(
+        _padded_plan_source("extends Node\n\nfunc ():\n    pass\n"),
+        encoding="utf-8",
+    )
+    (project / "d_empty.gd").write_text(
+        _padded_plan_source(_DATA_ONLY_SRC), encoding="utf-8"
+    )
+    (project / "e_tracked.gd").write_text(
+        _padded_plan_source("extends Node\nfunc _ready():\n    print(3)\n"),
+        encoding="utf-8",
+    )
+
+
+def test_generate_plan_process_workers_match_serial(tmp_path, capsys):
+    """Cold multi-file plan generation matches serial order and warnings."""
+    _write_multi_file_project(tmp_path)
+
+    serial = generate_plan(str(tmp_path), jobs=1)
+    serial_out = capsys.readouterr()
+    parallel = generate_plan(str(tmp_path), jobs=4)
+    parallel_out = capsys.readouterr()
+
+    assert parallel == serial
+    assert sorted(fp.path for fp in parallel.files) == [
+        "res://a_tracked.gd",
+        "res://b_other.gd",
+        "res://e_tracked.gd",
+    ]
+    serial_text = " ".join(serial_out.out.split())
+    assert parallel_out.out == serial_out.out
+    assert parallel_out.err == serial_out.err
+    assert "syntax error" in serial_text
+    assert "no trackable coverage points" in serial_text
+
+
+def test_generate_plan_cached_cold_process_matches_serial_sidecar(tmp_path):
+    """Cold cached generation produces equal plans and sidecars in both modes."""
+    project = tmp_path / "project"
+    _write_multi_file_project(project)
+    serial_dir = tmp_path / "serial"
+    parallel_dir = tmp_path / "parallel"
+    serial_dir.mkdir()
+    parallel_dir.mkdir()
+
+    serial_plan, serial_status = generate_plan_cached(
+        str(project),
+        cache_path=str(serial_dir / "plan.json"),
+        use_cache=False,
+        jobs=1,
+    )
+    parallel_plan, parallel_status = generate_plan_cached(
+        str(project),
+        cache_path=str(parallel_dir / "plan.json"),
+        use_cache=False,
+        jobs=4,
+    )
+
+    assert parallel_plan == serial_plan
+    assert (
+        parallel_status
+        == serial_status
+        == CacheStatus(hit=False, reason="cache disabled")
+    )
+    assert (parallel_dir / "plan.meta.json").read_text(encoding="utf-8") == (
+        serial_dir / "plan.meta.json"
+    ).read_text(encoding="utf-8")
+
+
+def test_cached_plan_process_threshold_uses_serial_for_small_batches(
+    tmp_path, monkeypatch
+):
+    """Process workers start only for large >=4-file pending batches."""
+    created = _record_plan_executor(monkeypatch)
+
+    def prepare(name):
+        root = tmp_path / name
+        root.mkdir()
+        for index in range(5):
+            (root / f"f{index}.gd").write_text(
+                _padded_plan_source(
+                    f"extends Node\nfunc _ready():\n    print({index})\n"
+                ),
+                encoding="utf-8",
+            )
+        cache_path = root / "plan.json"
+        plan, status = generate_plan_cached(
+            str(root), cache_path=str(cache_path), jobs=1
+        )
+        assert status.hit is False
+        write_plan_json(plan, str(cache_path))
+        return root, cache_path
+
+    def rewrite(root, count):
+        for index in range(count):
+            (root / f"f{index}.gd").write_text(
+                _padded_plan_source(
+                    f"extends Node\nfunc _ready():\n    print({index + 100})\n"
+                ),
+                encoding="utf-8",
+            )
+
+    under_root, under_cache = prepare("under")
+    rewrite(under_root, 3)
+    _plan, under_status = generate_plan_cached(
+        str(under_root), cache_path=str(under_cache), jobs=4
+    )
+    assert under_status.hit is False
+    assert created == []
+
+    single_root, single_cache = prepare("single")
+    rewrite(single_root, 4)
+    _plan, single_status = generate_plan_cached(
+        str(single_root), cache_path=str(single_cache), jobs=1
+    )
+    assert single_status.hit is False
+    assert created == []
+
+    at_root, at_cache = prepare("at")
+    rewrite(at_root, 4)
+    _plan, at_status = generate_plan_cached(
+        str(at_root), cache_path=str(at_cache), jobs=4
+    )
+    assert at_status.hit is False
+    assert created == [4]
+
+
+def test_plan_process_threshold_uses_serial_for_many_tiny_files(
+    tmp_path, monkeypatch
+):
+    """Many tiny files stay in-process when total work cannot amortize spawn."""
+    project = tmp_path / "tiny"
+    project.mkdir()
+    for index in range(40):
+        (project / f"f{index:03d}.gd").write_text(
+            f"extends Node\nfunc _ready():\n    print({index})\n",
+            encoding="utf-8",
+        )
+    created = _record_plan_executor(monkeypatch)
+
+    plan = generate_plan(str(project), jobs=4)
+
+    assert created == []
+    assert len(plan.files) == 40
+
+
+def test_cached_plan_partial_miss_process_matches_serial(tmp_path, capsys):
+    """Changed/added parsing matches serial order, skips and sidecars."""
+    project = tmp_path / "project"
+    project.mkdir()
+    for index in range(5):
+        (project / f"f{index}.gd").write_text(
+            _padded_plan_source(
+                f"extends Node\nfunc _ready():\n    print({index})\n"
+            ),
+            encoding="utf-8",
+        )
+    serial_dir = tmp_path / "serial"
+    parallel_dir = tmp_path / "parallel"
+    serial_dir.mkdir()
+    parallel_dir.mkdir()
+    serial_cache = serial_dir / "plan.json"
+    parallel_cache = parallel_dir / "plan.json"
+    for cache_path in (serial_cache, parallel_cache):
+        plan, status = generate_plan_cached(
+            str(project), cache_path=str(cache_path), jobs=1
+        )
+        assert status.hit is False
+        write_plan_json(plan, str(cache_path))
+
+    (project / "f0.gd").write_text(
+        _padded_plan_source("extends Node\nfunc _ready():\n    print(10)\n"),
+        encoding="utf-8",
+    )
+    (project / "f1.gd").write_text(
+        _padded_plan_source("extends Node\n\nfunc ():\n    pass\n"),
+        encoding="utf-8",
+    )
+    (project / "f2.gd").write_text(
+        _padded_plan_source(_DATA_ONLY_SRC), encoding="utf-8"
+    )
+    (project / "f3.gd").write_text(
+        _padded_plan_source("extends Node\nfunc _ready():\n    print(30)\n"),
+        encoding="utf-8",
+    )
+
+    serial_plan, serial_status = generate_plan_cached(
+        str(project), cache_path=str(serial_cache), jobs=1
+    )
+    serial_out = capsys.readouterr()
+    parallel_plan, parallel_status = generate_plan_cached(
+        str(project), cache_path=str(parallel_cache), jobs=4
+    )
+    parallel_out = capsys.readouterr()
+
+    serial_text = " ".join(serial_out.out.split())
+    assert parallel_plan == serial_plan
+    assert parallel_status == serial_status
+    assert parallel_status.hit is False
+    assert parallel_status.reason == "4 changed"
+    assert parallel_out.out == serial_out.out
+    assert parallel_out.err == serial_out.err
+    assert "syntax error" in serial_text
+    assert "no trackable coverage points" in serial_text
+    meta_serial = json.loads(
+        (serial_dir / "plan.meta.json").read_text(encoding="utf-8")
+    )
+    meta_parallel = json.loads(
+        (parallel_dir / "plan.meta.json").read_text(encoding="utf-8")
+    )
+    assert meta_parallel == meta_serial
+    assert meta_parallel["files"]["res://f1.gd"]["status"] == "syntax_skip"
+    assert meta_parallel["files"]["res://f2.gd"]["status"] == "empty_skip"
+    assert sorted(fp.path for fp in parallel_plan.files) == [
+        "res://f0.gd",
+        "res://f3.gd",
+        "res://f4.gd",
+    ]
