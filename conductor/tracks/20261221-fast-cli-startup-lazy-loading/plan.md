@@ -14,17 +14,17 @@
 - **Covers:** FR-1, FR-2, FR-3, NFR-1, NFR-3, NFR-6, AC-1, AC-2, AC-3, AC-4
 - **Touches:** `src/gd_tools/cli.py`, `src/gd_tools/__init__.py`, `src/gd_tools/_version.py`, `src/gd_tools/project_root.py`, `src/gd_tools/config.py`, `src/gd_tools/addon_check.py`, `pyproject.toml`, `tests/unit/test_cli.py`, `tests/unit/test_cli_json.py`, `tests/unit/test_cli_json_payloads.py`, `tests/unit/test_config.py`, `tests/unit/test_addon_check.py`, `tests/unit/test_project_root.py`, `tests/unit/test_version.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_cli.py tests/unit/test_cli_json.py tests/unit/test_cli_json_payloads.py tests/unit/test_config.py tests/unit/test_addon_check.py tests/unit/test_project_root.py tests/unit/test_version.py -q`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P1.T1: Convert root Click group to lazy dispatch** — covers: FR-1
-  - [ ] **P1.T1.1: Add import-isolation and CLI regression tests** — covers: AC-1, AC-2
-  - [ ] **P1.T1.2: Implement lazy `list_commands`/`get_command` map preserving `GdToolsGroup.main`/`invoke`** — covers: FR-1, AC-2
-- [ ] **P1.T2: Replace metadata version lookup with static `_version.py`** — covers: FR-2
-  - [ ] **P1.T2.1: Create `_version.py`, simplify `__init__.py`, wire Commitizen `version_files`** — covers: FR-2, AC-3
-  - [ ] **P1.T2.2: Add version consistency/import-isolation tests and keep existing `__version__` patch targets working** — covers: AC-3
-- [ ] **P1.T3: Extract zero-dependency project root and lazy config imports** — covers: FR-3
-  - [ ] **P1.T3.1: Move `find_project_root`/`set_explicit_project_root` into `project_root.py` with `config.py` re-exports; update `cli.py` and `addon_check.py` imports** — covers: FR-3, AC-4
-  - [ ] **P1.T3.2: Lazy-import `rich.table`, `yaml`, and `tomli_w` inside config functions and test import isolation** — covers: FR-3, AC-4
+- [x] **P1.T1: Convert root Click group to lazy dispatch** - covers: FR-1
+  - [x] **P1.T1.1: Add import-isolation and CLI regression tests** - covers: AC-1, AC-2
+  - [x] **P1.T1.2: Implement lazy `list_commands`/`get_command` map preserving `GdToolsGroup.main`/`invoke`** - covers: FR-1, AC-2
+- [x] **P1.T2: Replace metadata version lookup with static `_version.py`** - covers: FR-2
+  - [x] **P1.T2.1: Create `_version.py`, simplify `__init__.py`, wire Commitizen `version_files`** - covers: FR-2, AC-3
+  - [x] **P1.T2.2: Add version consistency/import-isolation tests and keep existing `__version__` patch targets working** - covers: AC-3
+- [x] **P1.T3: Extract zero-dependency project root and lazy config imports** - covers: FR-3
+  - [x] **P1.T3.1: Move `find_project_root`/`set_explicit_project_root` into `project_root.py` with `config.py` re-exports; update `cli.py` and `addon_check.py` imports** - covers: FR-3, AC-4
+  - [x] **P1.T3.2: Lazy-import `rich.table`, `yaml`, and `tomli_w` inside config functions and test import isolation** - covers: FR-3, AC-4
 
 ## Phase 2: Non-blocking Stdlib Update Check
 
