@@ -21,9 +21,10 @@
 | `tomli_w` | TOML config writing | Write companion to `tomli`/`tomllib`; used by `save_config()` |
 | `pydantic` | Config model validation (Pydantic v2) | Validates `gd-tools.toml` structure; `extra='forbid'` catches typo'd keys |
 | `pyyaml` | YAML config file generation | Used by `gd-tools init` and config to generate `gdlintrc` and `gdformatrc` (YAML set format; `gdformatrc` fixed to emit YAML `excluded_directories` + `line_length`, 2026-12-14) |
-| `requests` | Query PyPI for update notifications | Used by the `gd-tools` update-check feature (`update_check.py`) |
 | `packaging` | Version comparison for PyPI update check | Used by `gd-tools` update notification feature |
 | `watchdog` | Cross-platform file-system event watching | Used by `gd-tools test --watch` (Watch Mode track, 2026-09-28); observes `.gd` files and feeds the debounce/run loop. 2026-12-15: scope expanded to `.gd`/`.tscn`/`.tres` and root `project.godot`, with atomic-save `moved` events resolved to their destination path; affected-suite selection now uses the static dependency graph in `watch/dep_graph.py` shared with `--changed`. |
+
+> **Note (2026-12-21):** The update-check feature now uses stdlib `urllib.request` for PyPI queries and refreshes its cache in a detached background worker instead of blocking CLI startup; `requests` was removed from runtime dependencies. `packaging` remains for version comparison. The CLI also lazily loads command modules and config/version helpers, caches Godot version probes, runs `doctor` checks concurrently in-process, and skips rewriting byte-identical addon files during `init`.
 
 ---
 
