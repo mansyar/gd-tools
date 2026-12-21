@@ -533,36 +533,40 @@ def test_render_uncovered_panels_branch_type_annotations():
 ### 4.6 `lint_runner.py` & `format_runner.py` — Tool Wrappers
 
 **What to test:**
-- Correct subprocess invocation (args, flags)
-- Exclude list passed to gdlint/gdformat
-- `--check` flag for format (CI mode)
-- Exit code propagation
-- stderr capture and formatting
-- No files found → graceful message, exit 0
+- gdtoolkit Python API calls (`gdtoolkit.linter.lint_code`,
+  `gdtoolkit.formatter.format_code`) and gdlint/gdformat rule/line-length
+  config resolution
+- Exclude lists respected during file discovery; a shared discovery list
+  passed by `gd-tools check` yields the same files for format and lint
+- `--check` flag for format (CI mode), write/diff safety checks, and diff
+  output
+- Status/exit code propagation and no-files-found graceful behavior
+- Per-tool SQLite WAL cache under `.gd-tools/cache/{lint,format}/cache.sqlite3`:
+  content-hash/tool-version invalidation, cached tool versions (`"unknown"`
+  fallback), legacy `*.json` cleanup, and fail-open errors
+- Optional `ProcessPoolExecutor` path only when `jobs > 1` and at least 4
+  pending files (serial fallback otherwise; warm cache hits skip workers)
+- `gd-tools check` concurrency: format+lint and test overlap when
+  `--fail-fast` is off, buffered output is emitted in format/lint/test
+  order, and fail-fast remains sequential with early exit
 
-**Mocking strategy:** Mock `subprocess.run` to return canned results.
+**Mocking strategy:** Patch `gd_tools.lint_runner.lint_code` /
+`gd_tools.format_runner.format_code` (and process-pool helpers for worker-path
+tests) to return canned results; use `tmp_path` for projects and cache
+directories.
 
 ```python
-def test_lint_invokes_gdlint_with_correct_args(mocker):
-    """gdlint called with correct file paths."""
+def test_lint_respects_exclude_list(tmp_path):
+    """Excluded directories are omitted from discovered files."""
 
-def test_lint_respects_exclude_list(mocker):
-    """Excluded directories not passed to gdlint."""
+def test_lint_cache_warm_run_skips_lint_code(tmp_path):
+    """A warm SQLite cache hit does not call gdlint again."""
 
-def test_lint_exit_code_on_errors(mocker):
-    """gdlint exit 1 → gd-tools exit 1."""
+def test_format_check_mode(tmp_path):
+    """--check reports unformatted files without writing."""
 
-def test_lint_no_files_found():
-    """No .gd files → message, exit 0."""
-
-def test_format_check_mode(mocker):
-    """--check flag passed to gdformat."""
-
-def test_format_exit_code_on_unformatted(mocker):
-    """gdformat --check finds unformatted → exit 1."""
-
-def test_format_diff_output(mocker):
-    """--diff shows diff of changes."""
+def test_format_cache_legacy_json_cleanup(tmp_path):
+    """Legacy per-file JSON entries are removed when the store opens."""
 ```
 
 ---

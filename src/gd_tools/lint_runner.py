@@ -29,7 +29,7 @@ from lark.exceptions import LarkError
 
 from gd_tools import __version__, output
 from gd_tools.config import ConfigError, GdToolsConfig, find_project_root
-from gd_tools.file_discovery import discover_gd_files
+from gd_tools.file_discovery import discover_gd_files_many
 from gd_tools.gh_annotations import (
     escape_gh_message_data,
     escape_gh_property,
@@ -598,13 +598,16 @@ def run_lint(
     jobs: int | None = None,
     use_cache: bool = True,
     cache_dir: str | Path | None = None,
+    _precomputed_files: list[str] | None = None,
 ) -> LintResult:
     """Run gdlint on ``paths``, respecting config excludes.
 
-    Discovers ``.gd`` files via :func:`discover_gd_files`, reads each
-    file, and invokes ``gdtoolkit.linter.lint_code`` to check for
-    issues.  All gdlint problems are treated as errors (gdlint does
-    not distinguish severities).
+    Discovers ``.gd`` files via :func:`discover_gd_files_many` (unless
+    ``_precomputed_files`` is supplied by a caller that already
+    discovered them), reads each file, and invokes
+    ``gdtoolkit.linter.lint_code`` to check for issues.  All gdlint
+    problems are treated as errors (gdlint does not distinguish
+    severities).
 
     The gdlint rule config is resolved from ``lint_config_path`` when
     given, else from ``lint_config`` when given, else from the
@@ -633,6 +636,8 @@ def run_lint(
         cache_dir: Explicit lint cache root. Defaults to
             ``.gd-tools/cache/lint`` under the project root, falling back
             to a common ancestor of the lint paths, then the cwd.
+        _precomputed_files: Internal file list shared across stages;
+            skips discovery when supplied. Public callers should omit it.
 
     Returns:
         :class:`LintResult` with file count and issue lists.
@@ -661,11 +666,11 @@ def run_lint(
             project_root = None
         lint_config = load_gdlint_config(project_root=project_root)
 
-    excludes = config.lint.exclude
-    gd_files: list[str] = []
-    for p in paths:
-        gd_files.extend(discover_gd_files(p, excludes))
-    gd_files = list(dict.fromkeys(gd_files))
+    if _precomputed_files is not None:
+        gd_files = list(dict.fromkeys(_precomputed_files))
+    else:
+        excludes = config.lint.exclude
+        gd_files = discover_gd_files_many(paths, excludes)
 
     if cache_dir is not None:
         cache_root: Path | None = Path(cache_dir)

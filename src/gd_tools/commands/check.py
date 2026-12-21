@@ -17,22 +17,26 @@ stages are reported as ``skipped`` with reason ``fail-fast``.
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import sys
+import threading
 from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import Any
 
 import click
 
 from gd_tools import output
 from gd_tools.addon_check import check_coverage_addon_gate
-from gd_tools.config import load_config
+from gd_tools.config import find_project_root, load_config
 from gd_tools.errors import (
     ConfigError,
     CoverageThresholdError,
     TestFailureError,
 )
+from gd_tools.file_discovery import discover_gd_files_many
 from gd_tools.format_runner import run_format
 from gd_tools.gh_annotations import escape_gh_message_data, escape_gh_property
 from gd_tools.json_envelope import capture_error, error_entry, set_data_payload
@@ -108,6 +112,344 @@ def _stage_output(report_format: str) -> Iterator[None]:
     else:
         with contextlib.redirect_stdout(sys.stderr):
             yield
+
+
+@dataclass
+class _StageOutcome:
+    """Outcome of one stage before ordered aggregation and reporting."""
+
+    stage: dict[str, Any]
+    code: int = 0
+    raw_kind: str | None = None
+    raw: Any = None
+    error: BaseException | None = None
+    error_entry: dict[str, Any] | None = None
+    error_message: str | None = None
+
+
+class _StageSink:
+    """Buffered stage output with stream routing applied at emission time."""
+
+    def __init__(self, *, to_stderr: bool) -> None:
+        self._to_stderr = to_stderr
+        self._chunks: list[tuple[bool, str]] = []
+
+    def write(self, text: Any, *, is_err: bool) -> None:
+        if isinstance(text, (bytes, bytearray)):
+            text = bytes(text).decode("utf-8", errors="replace")
+        if text:
+            self._chunks.append((self._to_stderr or is_err, text))
+
+    def emit(self, out_stream: Any, err_stream: Any) -> None:
+        for is_err, text in self._chunks:
+            stream = err_stream if is_err else out_stream
+            stream.write(text)
+        out_stream.flush()
+        err_stream.flush()
+
+
+class _ThreadLocalStream(io.TextIOBase):
+    """Route writes from bound threads to a sink; others pass through.
+
+    Concurrent stages run in different threads, so a process-wide
+    ``sys.stdout`` redirect cannot isolate them. A thread-local proxy
+    keeps each stage's output buffered separately while leaving any
+    unbound writer on the original stream. Subclassing ``TextIOBase``
+    keeps stream-type checks in Click/Rich treating it as text.
+    """
+
+    def __init__(self, wrapped: Any, *, is_err: bool) -> None:
+        self._wrapped = wrapped
+        self._is_err = is_err
+        self._local = threading.local()
+
+    def bind(self, sink: _StageSink) -> None:
+        self._local.sink = sink
+
+    def unbind(self) -> None:
+        self._local.sink = None
+
+    @property
+    def encoding(self) -> str:
+        return getattr(self._wrapped, "encoding", "utf-8")
+
+    @property
+    def errors(self) -> str | None:
+        return getattr(self._wrapped, "errors", None)
+
+    @property
+    def buffer(self) -> Any:
+        return getattr(self._wrapped, "buffer", None)
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: Any) -> int:
+        raw_length = len(text)
+        if isinstance(text, (bytes, bytearray)):
+            text = bytes(text).decode(self.encoding or "utf-8")
+        sink = getattr(self._local, "sink", None)
+        if sink is None:
+            return self._wrapped.write(text)
+        sink.write(text, is_err=self._is_err)
+        return raw_length
+
+    def flush(self) -> None:
+        if getattr(self._local, "sink", None) is None:
+            try:
+                self._wrapped.flush()
+            except ValueError:
+                pass
+
+    def isatty(self) -> bool:
+        return self._wrapped.isatty()
+
+    def fileno(self) -> int:
+        return self._wrapped.fileno()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._wrapped, name)
+
+
+class _StageCapture:
+    """Install thread-local stdout/stderr proxies for a concurrent run."""
+
+    def __init__(
+        self, out_stream: Any, err_stream: Any, *, to_stderr: bool
+    ) -> None:
+        self._to_stderr = to_stderr
+        self.stdout = _ThreadLocalStream(out_stream, is_err=False)
+        self.stderr = _ThreadLocalStream(err_stream, is_err=True)
+
+    def new_sink(self) -> _StageSink:
+        return _StageSink(to_stderr=self._to_stderr)
+
+    @contextlib.contextmanager
+    def bind(self, sink: _StageSink) -> Iterator[None]:
+        self.stdout.bind(sink)
+        self.stderr.bind(sink)
+        try:
+            yield
+        finally:
+            self.stdout.unbind()
+            self.stderr.unbind()
+
+
+def _stage_forwarded(
+    forwarded: dict[str, Any], precomputed_files: list[str] | None
+) -> dict[str, Any]:
+    kwargs = dict(forwarded)
+    if precomputed_files is not None:
+        kwargs["_precomputed_files"] = precomputed_files
+    return kwargs
+
+
+def _resolve_search_paths(paths: tuple[str, ...]) -> list[str]:
+    if paths:
+        return list(paths)
+    try:
+        return [str(find_project_root())]
+    except ConfigError:
+        return ["."]
+
+
+def _discover_shared_files(
+    config: Any,
+    paths: list[str],
+    *,
+    skip_format: bool,
+    skip_lint: bool,
+) -> tuple[list[str] | None, list[str] | None]:
+    """Discover stage inputs once when both format and lint are active.
+
+    The same exclusion configuration (the usual case) yields one walk
+    shared by both stages. When the two stages configure different
+    excludes, each gets the list matching its own rules.
+    """
+    if skip_format or skip_lint:
+        return None, None
+    if list(config.format.exclude) == list(config.lint.exclude):
+        shared = discover_gd_files_many(paths, config.format.exclude)
+        return shared, shared
+    return (
+        discover_gd_files_many(paths, config.format.exclude),
+        discover_gd_files_many(paths, config.lint.exclude),
+    )
+
+
+def _run_format_stage(
+    config: Any,
+    paths: list[str],
+    forwarded: dict[str, Any],
+    precomputed_files: list[str] | None,
+) -> _StageOutcome:
+    try:
+        fmt_result = run_format(
+            config,
+            list(paths),
+            check=True,
+            **_stage_forwarded(forwarded, precomputed_files),
+        )
+        fmt_failed = (
+            fmt_result.files_needing_format > 0 or fmt_result.files_skipped > 0
+        )
+        stage = {
+            "status": "failed" if fmt_failed else "passed",
+            "files_checked": fmt_result.files_checked,
+            "files_formatted": fmt_result.files_formatted,
+            "files_needing_format": fmt_result.files_needing_format,
+            "files_needing_format_paths": list(
+                fmt_result.files_needing_format_paths
+            ),
+            "files_skipped": fmt_result.files_skipped,
+            "diffs": list(fmt_result.diffs),
+            "check": True,
+            "diff": False,
+        }
+        return _StageOutcome(stage=stage, code=1 if fmt_failed else 0)
+    except Exception as e:  # runner errors are stage errors, not crashes
+        code = getattr(e, "exit_code", 2)
+        return _StageOutcome(
+            stage=_error_stage(
+                str(e), code, "failed" if code == 1 else "error"
+            ),
+            code=code if code in (1, 2) else 2,
+            error=e,
+            error_message=f"Error: {e}",
+        )
+
+
+def _run_lint_stage(
+    config: Any,
+    paths: list[str],
+    report_format: str,
+    forwarded: dict[str, Any],
+    precomputed_files: list[str] | None,
+) -> _StageOutcome:
+    try:
+        lint_result = run_lint(
+            config,
+            list(paths),
+            "text",
+            **_stage_forwarded(forwarded, precomputed_files),
+        )
+        if report_format == "text":
+            format_lint_text(lint_result)
+        lint_failed = bool(lint_result.errors)
+        stage = {
+            "status": "failed" if lint_failed else "passed",
+            "files_checked": lint_result.files_checked,
+            "error_count": len(lint_result.errors),
+            "warning_count": len(lint_result.warnings),
+            "errors": [_issue_data(i) for i in lint_result.errors],
+            "warnings": [_issue_data(i) for i in lint_result.warnings],
+        }
+        return _StageOutcome(
+            stage=stage,
+            code=1 if lint_failed else 0,
+            raw_kind="lint",
+            raw=lint_result,
+        )
+    except Exception as e:
+        code = getattr(e, "exit_code", 2)
+        return _StageOutcome(
+            stage=_error_stage(
+                str(e), code, "failed" if code == 1 else "error"
+            ),
+            code=code if code in (1, 2) else 2,
+            error=e,
+            error_message=f"Error: {e}",
+        )
+
+
+def _run_test_stage(
+    config: Any,
+    *,
+    coverage: bool,
+    no_cache: bool,
+    changed: bool,
+) -> _StageOutcome:
+    refusal = check_coverage_addon_gate() if coverage else None
+    if refusal is not None:
+        return _StageOutcome(
+            stage=_error_stage(refusal, 2, "error"),
+            code=2,
+            error_entry=error_entry("AddonVersionError", refusal),
+            error_message=refusal,
+        )
+
+    effective_snapshot_check = bool(
+        config.test.snapshot_check
+        or os.environ.get("CI", "").strip().lower() == "true"
+    )
+    try:
+        test_result = run_native_test_command(
+            config,
+            coverage=coverage,
+            no_exit_code=True,
+            no_cache=no_cache,
+            changed=changed,
+            snapshot_check=effective_snapshot_check,
+        )
+        test_failed = test_result.failed > 0
+        stage = {
+            **_test_payload(test_result, "failed" if test_failed else "passed"),
+            "status": "failed" if test_failed else "passed",
+        }
+        return _StageOutcome(
+            stage=stage,
+            code=1 if test_failed else 0,
+            raw_kind="test",
+            raw=test_result,
+        )
+    except TestFailureError as e:
+        failed_result = getattr(e, "result", None)
+        if failed_result is not None:
+            stage = _test_payload(failed_result, "failed")
+        else:
+            stage = _error_stage(str(e), 1, "failed")
+        return _StageOutcome(
+            stage=stage,
+            code=1,
+            raw_kind="test" if failed_result is not None else None,
+            raw=failed_result,
+            error=e,
+            error_message=f"Error: {e}",
+        )
+    except CoverageThresholdError as e:
+        code = e.exit_code if e.exit_code in (1, 2) else 1
+        threshold_result = getattr(e, "result", None)
+        if threshold_result is not None:
+            stage = _test_payload(threshold_result, "failed")
+            stage.update(
+                {
+                    "error": str(e),
+                    "exit_code": code,
+                    "status": "failed" if code == 1 else "error",
+                }
+            )
+        else:
+            stage = _error_stage(
+                str(e), code, "failed" if code == 1 else "error"
+            )
+        return _StageOutcome(
+            stage=stage,
+            code=code,
+            raw_kind="test" if threshold_result is not None else None,
+            raw=threshold_result,
+            error=e,
+            error_message=f"Error: {e}",
+        )
+    except Exception as e:
+        code = getattr(e, "exit_code", 2)
+        return _StageOutcome(
+            stage=_error_stage(
+                str(e), code, "failed" if code == 1 else "error"
+            ),
+            code=code if code in (1, 2) else 2,
+            error=e,
+            error_message=f"Error: {e}",
+        )
 
 
 def _parse_location(location: str | None) -> tuple[str, int | None, int | None]:
@@ -473,44 +815,130 @@ def check(
     if no_cache:
         forwarded["use_cache"] = False
 
+    search_paths = _resolve_search_paths(paths)
+    format_files, lint_files = _discover_shared_files(
+        config,
+        search_paths,
+        skip_format=skip_format,
+        skip_lint=skip_lint,
+    )
+
+    def apply_outcome(name: str, outcome: _StageOutcome) -> None:
+        nonlocal exit_code
+        stages[name] = outcome.stage
+        if outcome.raw_kind is not None:
+            raw[outcome.raw_kind] = outcome.raw
+        if outcome.error_entry is not None:
+            capture_error(outcome.error_entry)
+        elif outcome.error is not None:
+            capture_error(outcome.error)
+        if outcome.error_message is not None:
+            click.echo(outcome.error_message, err=True)
+        exit_code = max(exit_code, outcome.code)
+
+    def run_buffered_stages() -> None:
+        original_out = sys.stdout
+        original_err = sys.stderr
+        capture = _StageCapture(
+            original_out,
+            original_err,
+            to_stderr=report_format != "text",
+        )
+        outcomes: dict[str, _StageOutcome] = {}
+        sinks: dict[str, _StageSink] = {}
+        skipped: dict[str, str] = {}
+        test_holder: dict[str, Any] = {}
+
+        test_sink = capture.new_sink()
+
+        def run_test() -> None:
+            try:
+                with capture.bind(test_sink):
+                    test_holder["outcome"] = _run_test_stage(
+                        config,
+                        coverage=coverage,
+                        no_cache=no_cache,
+                        changed=changed,
+                    )
+            except BaseException as exc:  # pragma: no cover - defensive
+                test_holder["exception"] = exc
+
+        test_thread: threading.Thread | None = None
+        if not skip_test:
+            sinks["test"] = test_sink
+            test_thread = threading.Thread(
+                target=run_test,
+                name="gd-tools-check-test",
+            )
+
+        sys.stdout = capture.stdout
+        sys.stderr = capture.stderr
+        try:
+            if test_thread is not None:
+                test_thread.start()
+            if skip_format:
+                skipped["format"] = "--skip-format"
+            else:
+                sink = capture.new_sink()
+                sinks["format"] = sink
+                with capture.bind(sink):
+                    outcomes["format"] = _run_format_stage(
+                        config,
+                        search_paths,
+                        forwarded,
+                        format_files,
+                    )
+            if skip_lint:
+                skipped["lint"] = "--skip-lint"
+            else:
+                sink = capture.new_sink()
+                sinks["lint"] = sink
+                with capture.bind(sink):
+                    outcomes["lint"] = _run_lint_stage(
+                        config,
+                        search_paths,
+                        report_format,
+                        forwarded,
+                        lint_files,
+                    )
+            if test_thread is not None:
+                test_thread.join()
+                if "exception" in test_holder:
+                    raise test_holder["exception"]
+                outcomes["test"] = test_holder["outcome"]
+            else:
+                skipped["test"] = "--skip-test"
+        finally:
+            if test_thread is not None and test_thread.is_alive():
+                test_thread.join()
+            sys.stdout = original_out
+            sys.stderr = original_err
+
+        for name in _STAGE_ORDER:
+            if name in skipped:
+                stages[name] = _skipped_stage(skipped[name])
+            if name in sinks:
+                sinks[name].emit(original_out, original_err)
+            if name in outcomes:
+                apply_outcome(name, outcomes[name])
+
+    if not fail_fast:
+        run_buffered_stages()
+        finish(exit_code)
+        return
+
+    # --- Fail-fast: sequential stages with early exit --------------------
     # --- Stage 1: format check -------------------------------------------
     if skip_format:
         stages["format"] = _skipped_stage("--skip-format")
     else:
-        try:
-            with _stage_output(report_format):
-                fmt_result = run_format(
-                    config, list(paths), check=True, **forwarded
-                )
-            fmt_failed = (
-                fmt_result.files_needing_format > 0
-                or fmt_result.files_skipped > 0
+        with _stage_output(report_format):
+            format_outcome = _run_format_stage(
+                config, search_paths, forwarded, format_files
             )
-            stages["format"] = {
-                "status": "failed" if fmt_failed else "passed",
-                "files_checked": fmt_result.files_checked,
-                "files_formatted": fmt_result.files_formatted,
-                "files_needing_format": fmt_result.files_needing_format,
-                "files_needing_format_paths": list(
-                    fmt_result.files_needing_format_paths
-                ),
-                "files_skipped": fmt_result.files_skipped,
-                "diffs": list(fmt_result.diffs),
-                "check": True,
-                "diff": False,
-            }
-            if fmt_failed:
-                exit_code = max(exit_code, 1)
-        except Exception as e:  # runner errors are stage errors, not crashes
-            code = getattr(e, "exit_code", 2)
-            capture_error(e)
-            click.echo(f"Error: {e}", err=True)
-            stages["format"] = _error_stage(
-                str(e), code, "failed" if code == 1 else "error"
-            )
-            exit_code = max(exit_code, code if code in (1, 2) else 2)
+        apply_outcome("format", format_outcome)
 
-    if exit_code != 0 and fail_fast:
+    if exit_code != 0:
         mark_skipped_from(1, "fail-fast")
         finish(exit_code)
         return
@@ -519,34 +947,17 @@ def check(
     if skip_lint:
         stages["lint"] = _skipped_stage("--skip-lint")
     else:
-        try:
-            with _stage_output(report_format):
-                lint_result = run_lint(config, list(paths), "text", **forwarded)
-            raw["lint"] = lint_result
-            if report_format == "text":
-                with _stage_output(report_format):
-                    format_lint_text(lint_result)
-            lint_failed = bool(lint_result.errors)
-            stages["lint"] = {
-                "status": "failed" if lint_failed else "passed",
-                "files_checked": lint_result.files_checked,
-                "error_count": len(lint_result.errors),
-                "warning_count": len(lint_result.warnings),
-                "errors": [_issue_data(i) for i in lint_result.errors],
-                "warnings": [_issue_data(i) for i in lint_result.warnings],
-            }
-            if lint_failed:
-                exit_code = max(exit_code, 1)
-        except Exception as e:
-            code = getattr(e, "exit_code", 2)
-            capture_error(e)
-            click.echo(f"Error: {e}", err=True)
-            stages["lint"] = _error_stage(
-                str(e), code, "failed" if code == 1 else "error"
+        with _stage_output(report_format):
+            lint_outcome = _run_lint_stage(
+                config,
+                search_paths,
+                report_format,
+                forwarded,
+                lint_files,
             )
-            exit_code = max(exit_code, code if code in (1, 2) else 2)
+        apply_outcome("lint", lint_outcome)
 
-    if exit_code != 0 and fail_fast:
+    if exit_code != 0:
         mark_skipped_from(2, "fail-fast")
         finish(exit_code)
         return
@@ -555,75 +966,13 @@ def check(
     if skip_test:
         stages["test"] = _skipped_stage("--skip-test")
     else:
-        refusal = check_coverage_addon_gate() if coverage else None
-        if refusal is not None:
-            capture_error(error_entry("AddonVersionError", refusal))
-            click.echo(refusal, err=True)
-            stages["test"] = _error_stage(refusal, 2, "error")
-            exit_code = max(exit_code, 2)
-        else:
-            effective_snapshot_check = bool(
-                config.test.snapshot_check
-                or os.environ.get("CI", "").strip().lower() == "true"
+        with _stage_output(report_format):
+            test_outcome = _run_test_stage(
+                config,
+                coverage=coverage,
+                no_cache=no_cache,
+                changed=changed,
             )
-            try:
-                with _stage_output(report_format):
-                    test_result = run_native_test_command(
-                        config,
-                        coverage=coverage,
-                        no_exit_code=True,
-                        no_cache=no_cache,
-                        changed=changed,
-                        snapshot_check=effective_snapshot_check,
-                    )
-                raw["test"] = test_result
-                test_failed = test_result.failed > 0
-                stages["test"] = {
-                    **_test_payload(
-                        test_result, "failed" if test_failed else "passed"
-                    ),
-                    "status": "failed" if test_failed else "passed",
-                }
-                if test_failed:
-                    exit_code = max(exit_code, 1)
-            except TestFailureError as e:
-                capture_error(e)
-                click.echo(f"Error: {e}", err=True)
-                failed_result = getattr(e, "result", None)
-                if failed_result is not None:
-                    raw["test"] = failed_result
-                    stages["test"] = _test_payload(failed_result, "failed")
-                else:
-                    stages["test"] = _error_stage(str(e), 1, "failed")
-                exit_code = max(exit_code, 1)
-            except CoverageThresholdError as e:
-                capture_error(e)
-                click.echo(f"Error: {e}", err=True)
-                code = e.exit_code if e.exit_code in (1, 2) else 1
-                threshold_result = getattr(e, "result", None)
-                if threshold_result is not None:
-                    raw["test"] = threshold_result
-                    stage = _test_payload(threshold_result, "failed")
-                    stage.update(
-                        {
-                            "error": str(e),
-                            "exit_code": code,
-                            "status": "failed" if code == 1 else "error",
-                        }
-                    )
-                    stages["test"] = stage
-                else:
-                    stages["test"] = _error_stage(
-                        str(e), code, "failed" if code == 1 else "error"
-                    )
-                exit_code = max(exit_code, code)
-            except Exception as e:
-                code = getattr(e, "exit_code", 2)
-                capture_error(e)
-                click.echo(f"Error: {e}", err=True)
-                stages["test"] = _error_stage(
-                    str(e), code, "failed" if code == 1 else "error"
-                )
-                exit_code = max(exit_code, code if code in (1, 2) else 2)
+        apply_outcome("test", test_outcome)
 
     finish(exit_code)

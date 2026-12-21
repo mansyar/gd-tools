@@ -9,6 +9,7 @@ the plan, lint, and format caches are pure Python and live under
 
 import json
 import os
+import sqlite3
 import statistics
 import time
 from collections.abc import Callable
@@ -59,6 +60,18 @@ def _timed(call: Callable[[], Any]) -> tuple[float, Any]:
     started = time.perf_counter()
     result = call()
     return time.perf_counter() - started, result
+
+
+def _assert_sqlite_cache_populated(cache_dir: Path) -> None:
+    """Assert the store holds one row per file and no legacy JSON entries."""
+    db_path = cache_dir / "cache.sqlite3"
+    assert db_path.exists(), f"missing SQLite cache at {db_path}"
+    assert list(cache_dir.glob("*.json")) == []
+    with sqlite3.connect(db_path) as connection:
+        count = connection.execute(
+            "SELECT COUNT(*) FROM cache_entries"
+        ).fetchone()[0]
+    assert count == FILE_COUNT
 
 
 def _report(
@@ -151,7 +164,7 @@ def test_lint_cache_warm_runs_serve_cached_results(
             cache_dir=cache_dir,
         )
     )
-    assert len(list(cache_dir.rglob("*.json"))) == FILE_COUNT
+    _assert_sqlite_cache_populated(cache_dir)
 
     warm_times: list[float] = []
     # A cache miss would call gdlint; the sentinel must never run.
@@ -209,7 +222,7 @@ def test_format_cache_warm_runs_serve_cached_results(
             cache_dir=cache_dir,
         )
     )
-    assert len(list(cache_dir.rglob("*.json"))) == FILE_COUNT
+    _assert_sqlite_cache_populated(cache_dir)
 
     warm_times: list[float] = []
     # A cache miss would call gdformat; the sentinel must never run.
@@ -231,3 +244,100 @@ def test_format_cache_warm_runs_serve_cached_results(
             warm_times.append(elapsed)
 
     _report("format_cache", record_property, cold, warm_times)
+
+
+def test_process_worker_cold_populates_cache_and_warm_skips_pool(
+    tmp_path, record_property
+) -> None:
+    """Cold jobs>1 runs use workers and populate SQLite; warm runs skip them."""
+    pytest.importorskip("gdtoolkit")
+    from gdtoolkit.formatter import format_code
+
+    from gd_tools.format_runner import run_format
+    from gd_tools.lint_runner import run_lint
+
+    project = _project(tmp_path)
+    for gd_file in project.rglob("*.gd"):
+        code = gd_file.read_text(encoding="utf-8")
+        gd_file.write_text(
+            format_code(code, max_line_length=100), encoding="utf-8"
+        )
+
+    config = GdToolsConfig()
+    lint_cache = project / ".gd-tools" / "cache" / "lint"
+    format_cache = project / ".gd-tools" / "cache" / "format"
+
+    lint_cold, _ = _timed(
+        lambda: run_lint(
+            config,
+            [str(project)],
+            jobs=4,
+            use_cache=False,
+            cache_dir=lint_cache,
+        )
+    )
+    format_cold, _ = _timed(
+        lambda: run_format(
+            config,
+            [str(project)],
+            check=True,
+            jobs=4,
+            use_cache=False,
+            cache_dir=format_cache,
+        )
+    )
+    _assert_sqlite_cache_populated(lint_cache)
+    _assert_sqlite_cache_populated(format_cache)
+
+    lint_warm_times: list[float] = []
+    with patch(
+        "gd_tools.lint_runner.ProcessPoolExecutor",
+        side_effect=AssertionError("warm lint spawned process workers"),
+    ):
+        for _ in range(ITERATIONS):
+            elapsed, _ = _timed(
+                lambda: run_lint(
+                    config,
+                    [str(project)],
+                    jobs=4,
+                    use_cache=True,
+                    cache_dir=lint_cache,
+                )
+            )
+            lint_warm_times.append(elapsed)
+
+    format_warm_times: list[float] = []
+    with patch(
+        "gd_tools.format_runner.ProcessPoolExecutor",
+        side_effect=AssertionError("warm format spawned process workers"),
+    ):
+        for _ in range(ITERATIONS):
+            elapsed, _ = _timed(
+                lambda: run_format(
+                    config,
+                    [str(project)],
+                    check=True,
+                    jobs=4,
+                    use_cache=True,
+                    cache_dir=format_cache,
+                )
+            )
+            format_warm_times.append(elapsed)
+
+    lint_warm_median = _report(
+        "process_lint_cache", record_property, lint_cold, lint_warm_times
+    )
+    format_warm_median = _report(
+        "process_format_cache",
+        record_property,
+        format_cold,
+        format_warm_times,
+    )
+    assert lint_warm_median < lint_cold, (
+        f"warm lint ({lint_warm_median:.3f}s) was not faster than cold "
+        f"({lint_cold:.3f}s)"
+    )
+    assert format_warm_median < format_cold, (
+        f"warm format ({format_warm_median:.3f}s) was not faster than cold "
+        f"({format_cold:.3f}s)"
+    )

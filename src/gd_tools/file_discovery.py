@@ -2,7 +2,8 @@
 
 Discovers ``.gd`` files under a given path, applying exclude
 patterns from the configuration. Used by both the lint runner
-and the format runner.
+and the format runner, and by callers that need one discovery
+pass shared across stages.
 """
 
 import os
@@ -80,6 +81,26 @@ def discover_gd_files(
                         continue
                 gd_files.append(file_path)
     return gd_files
+
+
+def discover_gd_files_many(
+    paths: list[str] | tuple[str, ...],
+    excludes: list[str] | None = None,
+) -> list[str]:
+    """Discover ``.gd`` files across several roots, deduplicated in order.
+
+    Args:
+        paths: Root directories (or single ``.gd`` files) to search.
+        excludes: Exclude entries (bare names or path prefixes).
+            Defaults to :data:`DEFAULT_EXCLUDES` from ``config.py``.
+
+    Returns:
+        Deduplicated file paths in first-seen discovery order.
+    """
+    discovered: list[str] = []
+    for path in paths:
+        discovered.extend(discover_gd_files(path, excludes))
+    return list(dict.fromkeys(discovered))
 
 
 def _path_segments(path: str) -> list[str]:

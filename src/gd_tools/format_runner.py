@@ -32,7 +32,7 @@ from lark.exceptions import LarkError
 from gd_tools import __version__, output
 from gd_tools.config import ConfigError, GdToolsConfig, find_project_root
 from gd_tools.errors import FormatError
-from gd_tools.file_discovery import discover_gd_files
+from gd_tools.file_discovery import discover_gd_files_many
 from gd_tools.tool_cache_store import ToolCacheStore
 
 FORMAT_CACHE_VERSION = 1
@@ -439,6 +439,7 @@ def run_format(
     jobs: int | None = None,
     use_cache: bool = True,
     cache_dir: str | Path | None = None,
+    _precomputed_files: list[str] | None = None,
 ) -> FormatResult:
     """Format ``.gd`` files in ``paths`` using the gdtoolkit formatter.
 
@@ -453,6 +454,8 @@ def run_format(
             process-pool threshold, runs serially. Defaults to up to 8.
         use_cache: Whether clean cache hits may skip formatting.
         cache_dir: Override the clean-file cache directory.
+        _precomputed_files: Internal file list shared across stages;
+            skips discovery when supplied. Public callers should omit it.
 
     Returns:
         FormatResult with counts and diffs.
@@ -487,11 +490,11 @@ def run_format(
             root = _fallback_cache_root(paths)
         cache_root = root / ".gd-tools" / "cache" / "format"
 
-    excludes = config.format.exclude
-    gd_files: list[str] = []
-    for p in paths:
-        gd_files.extend(discover_gd_files(p, excludes))
-    gd_files = list(dict.fromkeys(gd_files))
+    if _precomputed_files is not None:
+        gd_files = list(dict.fromkeys(_precomputed_files))
+    else:
+        excludes = config.format.exclude
+        gd_files = discover_gd_files_many(paths, excludes)
 
     if not gd_files:
         return FormatResult()

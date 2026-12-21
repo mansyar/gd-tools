@@ -166,3 +166,130 @@ Prebuilt `plan.json` + all-covered `coverage.json`;
   outcomes (the bundled addons exceed the default `max-file-lines` rule and
   11 bundled files are not gdformat-canonical; the synthetic fixtures use
   spaces, which `gdformat` rewrites to tabs). Timings are still complete.
+
+## Post-change results (Phase 4 final branch)
+
+- **Date:** 2026-12-22
+- **Branch:** `refactor/20261222-lint-format-coverage-hot-paths`
+- **State measured:** final Phase 4 source state on top of `0f3004cd`
+  (Phases 1–4 applied; includes SQLite WAL caches, cached tool versions,
+  process workers, coverage deduplication, shared check discovery, and
+  overlap of the check test stage with format+lint when `--fail-fast` is off)
+- **Covers:** FR-7, AC-7
+
+### Environment and harness parity
+
+Same environment as the Phase 1 baseline: Windows-11-10.0.26300-SP0, 20
+logical CPUs, Python 3.13.5, gd-tools 1.0.0 via `PYTHONPATH=src` +
+`python -m gd_tools`, gdtoolkit 4.8.0, Godot
+`4.8.stable.official.6b1d9928d`, ruff 0.15.21, black, pytest. Fixture sizes
+were identical to the baseline table above (14 / 9,621 lines bundled; 14 /
+9,375 lines bundled-clean; 100 / 800 lines synthetic100; 100 / 600 lines
+synthetic100-dirty). The same `.conductor/evidence/bench/harness.py` was run
+with `$env:PYTHONPATH="src"; python .conductor/evidence/bench/harness.py`
+(3 timed iterations per scenario, fresh fixtures, cold caches cleared).
+
+One harness-driver-only adjustment was required for Windows `spawn`:
+`.conductor/evidence/bench/plan_bench.py` (gitignored artifact) gained an
+`if __name__ == "__main__":` guard so its in-process call to
+`generate_plan_cached` can spawn `ProcessPoolExecutor` workers without the
+spawned children re-executing the top-level script. The timed operation,
+arguments, interpreter, and environment are unchanged from the baseline.
+
+### Post-change raw timings
+
+| Scenario | Fixture | Raw (ms) | Median (ms) | Min (ms) | Exit |
+| --- | --- | --- | --- | --- | --- |
+| Cold lint | `bundled` | 2429.6, 2262.2, 2164.2 | 2262.2 | 2164.2 | 1 |
+| Warm lint | `bundled` | 503.0, 520.2, 511.5 | 511.5 | 503.0 | 1 |
+| Cold lint | `synthetic100` | 1811.7, 1805.8, 1787.2 | 1805.8 | 1787.2 | 0 |
+| Warm lint | `synthetic100` | 518.9, 611.9, 502.3 | 518.9 | 502.3 | 0 |
+| Dirty/cold `format --check` | `bundled-dirty` | 2095.3, 2133.5, 2173.9 | 2133.5 | 2095.3 | 1 |
+| Dirty/cold `format --check` | `synthetic100-dirty` | 1661.2, 1718.8, 1651.6 | 1661.2 | 1651.6 | 1 |
+| Clean/cold `format --check` | `bundled-clean` | 2276.3, 2343.5, 2132.0 | 2276.3 | 2132.0 | 0 |
+| Clean/warm `format --check` | `bundled-clean` | 487.6, 487.1, 452.0 | 487.1 | 452.0 | 0 |
+| Clean/cold `format --check` | `synthetic100-clean` | 2104.2, 1823.0, 1869.5 | 1869.5 | 1823.0 | 0 |
+| Clean/warm `format --check` | `synthetic100-clean` | 511.0, 491.2, 498.6 | 498.6 | 491.2 | 0 |
+| Cold `check --skip-test` | `bundled` | 3785.8, 3793.7, 3926.8 | 3793.7 | 3785.8 | 1 |
+| Warm `check --skip-test` | `bundled` | 2107.3, 2068.8, 2129.8 | 2107.3 | 2068.8 | 1 |
+| Cold `check --skip-test` | `synthetic100` | 3019.4, 3204.9, 2999.7 | 3019.4 | 2999.7 | 1 |
+| Warm `check --skip-test` | `synthetic100` | 1674.5, 1733.3, 1706.4 | 1706.4 | 1674.5 | 1 |
+| Cold plan generation | `bundled` | 1381.7, 1481.4, 1474.9 | 1474.9 | 1381.7 | 0 |
+| Warm plan generation | `bundled` | 39.5, 25.3, 23.7 | 25.3 | 23.7 | 0 |
+| Cold plan generation | `synthetic100` | 1080.2, 1061.2, 1124.0 | 1080.2 | 1061.2 | 0 |
+| Warm plan generation | `synthetic100` | 41.2, 22.3, 22.6 | 22.6 | 22.3 | 0 |
+| Coverage report | `bundled` | 473.2, 462.2, 461.9 | 462.2 | 461.9 | 0 |
+| Coverage report | `synthetic100` | 533.7, 481.2, 485.9 | 485.9 | 481.2 | 0 |
+
+Plan-generation subprocess wall medians: cold `bundled` 1915.5 ms, warm
+`bundled` 450.0 ms, cold `synthetic100` 1508.6 ms, warm `synthetic100`
+525.2 ms. Cache hits were `false`/`cache file missing` for every cold run and
+`true` with `14 files unchanged` / `100 files unchanged` for every warm run.
+
+### Before/after comparison
+
+Speedup = baseline median / post-change median; values below 1.00x indicate a
+slowdown.
+
+| Scenario | Fixture | Baseline median (ms) | Post median (ms) | Delta (ms) | Speedup | Target | Target status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Cold lint | `bundled` | 5800.9 | 2262.2 | -3538.7 | 2.56x | 6x–12x | shortfall |
+| Warm lint | `bundled` | 1323.1 | 511.5 | -811.6 | 2.59x | 3x–10x | shortfall |
+| Cold lint | `synthetic100` | 1184.6 | 1805.8 | +621.2 | 0.66x (slower) | 6x–12x | shortfall/regression |
+| Warm lint | `synthetic100` | 589.4 | 518.9 | -70.5 | 1.14x | 3x–10x | shortfall |
+| Dirty/cold `format --check` | `bundled-dirty` | 6274.8 | 2133.5 | -4141.3 | 2.94x | ~2.4x | met |
+| Dirty/cold `format --check` | `synthetic100-dirty` | 1545.3 | 1661.2 | +115.9 | 0.93x (slower) | ~2.4x | shortfall/regression |
+| Clean/cold `format --check` | `bundled-clean` | 4514.7 | 2276.3 | -2238.4 | 1.98x | 6x–12x | shortfall |
+| Clean/warm `format --check` | `bundled-clean` | 1141.5 | 487.1 | -654.4 | 2.34x | 3x–10x | shortfall |
+| Clean/cold `format --check` | `synthetic100-clean` | 893.7 | 1869.5 | +975.8 | 0.48x (slower) | 6x–12x | shortfall/regression |
+| Clean/warm `format --check` | `synthetic100-clean` | 636.1 | 498.6 | -137.5 | 1.28x | 3x–10x | shortfall |
+| Cold `check --skip-test` | `bundled` | 14895.4 | 3793.7 | -11101.7 | 3.93x | 2x–3x | met |
+| Warm `check --skip-test` | `bundled` | 14628.3 | 2107.3 | -12521.0 | 6.94x | 2x–3x | met |
+| Cold `check --skip-test` | `synthetic100` | 2876.6 | 3019.4 | +142.8 | 0.95x (slower) | 2x–3x | shortfall/regression |
+| Warm `check --skip-test` | `synthetic100` | 1816.9 | 1706.4 | -110.5 | 1.06x | 2x–3x | shortfall |
+| Cold plan generation | `bundled` | 2788.1 | 1474.9 | -1313.2 | 1.89x | 6x–12x | shortfall |
+| Warm plan generation | `bundled` | 65.3 | 25.3 | -40.0 | 2.58x | 3x–10x | shortfall |
+| Cold plan generation | `synthetic100` | 527.8 | 1080.2 | +552.4 | 0.49x (slower) | 6x–12x | shortfall/regression |
+| Warm plan generation | `synthetic100` | 52.8 | 22.6 | -30.2 | 2.34x | 3x–10x | shortfall |
+| Coverage report | `bundled` | 897.7 | 462.2 | -435.5 | 1.94x | 2x–3x | shortfall (near target) |
+| Coverage report | `synthetic100` | 618.6 | 485.9 | -132.7 | 1.27x | 2x–3x | shortfall |
+
+### Target assessment and shortfall explanation
+
+- **Warm caches (3x–10x target):** warm lint/format/plan runs are 2.3x–2.6x
+  faster on the bundled fixture and 1.1x–2.3x on the 100-file synthetic
+  fixture. SQLite WAL lookups and cached tool versions removed the dominant
+  per-file JSON/cache-metadata costs, but remaining per-run process startup
+  and in-process file reads keep these below 3x, especially on `synthetic100`
+  where the warm absolute time is already ~0.5 s (mostly interpreter/CLI
+  startup).
+- **Dirty `format --check` (~2.4x target):** met on `bundled-dirty` at 2.94x;
+  shortfall on `synthetic100-dirty` at 0.93x because 100 tiny files are
+  dominated by process-pool startup.
+- **Cold lint/format/coverage plan generation (6x–12x target):** shortfall on
+  every fixture. On the 14 large bundled files the measured gains are
+  2.0x–2.6x; on 100 tiny synthetic files the `ProcessPoolExecutor` spawn
+  overhead on Windows (one fresh interpreter per worker) exceeds the small
+  per-file parse/lint/format work, producing 0.48x–0.66x regressions. This is
+  the NFR-1 process-spawn tradeoff for small inputs, amplified here because
+  the synthetic fixture has many files with almost no content. Raising the
+  process-pool threshold would require tuning beyond the Phase 2/3 contract
+  (`jobs > 1` and >=4 pending files); no threshold change was made in Phase 4.
+- **`check` and coverage reporting (2x–3x target):** `check` exceeds the target
+  on the bundled fixture (3.93x cold, 6.94x warm) thanks to shared discovery
+  and cache wins; the synthetic fixture is 0.95x cold / 1.06x warm because
+  format/lint cold work is dominated by process spawn and the `--skip-test`
+  benchmark does not exercise the new test-stage overlap. Coverage reporting
+  is 1.94x on bundled and 1.27x on synthetic, just under 2x.
+- **NFR-1 small inputs:** the `<4` uncached-file path and `jobs == 1` run
+  in-process with no process-spawn overhead (covered by unit tests); the
+  synthetic100 regressions are a 100-file case that exceeds the threshold and
+  are recorded above rather than attributed to small-input overhead.
+- **Test-stage overlap:** the benchmark fixtures are not Godot test suites, so
+  the timed `check` runs use `--skip-test` and measure shared discovery plus
+  the cache/format/lint path; overlap of test with format+lint is covered by
+  unit/integration tests with barriers rather than wall-clock benchmark data.
+- **Correctness:** exit codes and outputs matched the baseline expectations for
+  every fixture (lint bundled 29 errors; dirty format fixtures report all
+  files needing formatting; clean scenarios exit 0; matching non-dirty format
+  baseline behavior; consistent cache hit reports).
