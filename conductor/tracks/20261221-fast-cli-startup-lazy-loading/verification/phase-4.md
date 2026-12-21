@@ -53,3 +53,10 @@ None. All edits are within the phase Touches: `src/gd_tools/init.py`, `tests/uni
 - A shared `_write_version_file` helper skips writing `_version.txt` only when it already equals the current `"{version}\n"` stamp, so re-init over an up-to-date addon rewrites nothing while a stale/missing stamp is still written.
 - Final warm timings re-measured: `python -m gd_tools --version` median 134.4 ms (target <= 250 ms), `gd-tools --version` median 156.6 ms; in-process `doctor.run_doctor()` median 20.39 ms over 9 checks (target <= 400 ms); `import gd_tools.update_check` does not load `requests`.
 - Task commit: `dd953c17` (`perf(init): skip rewriting byte-identical addon files`), plus this evidence file commit.
+
+## Primary verification
+
+- Reviewed full-gate evidence: `ruff check src/ tests/`, `black --check src/ tests/`, and `CI=true pytest` exited 0 with 2843 passed, 18 skipped in 972.98s and total coverage 94.72% (gate 80% reached).
+- `phase_guard.py --phase 4 --reported-commits dd953c17,a3d42f9e --phase-base 924219b2`: `ok: true`, clean tree, no touches/state/secret violations.
+- Confirmed consolidated evidence `.conductor/evidence/phase-4-perf-evidence.txt`: warm `--version` final median 134.4 ms (target <= 250 ms), in-process doctor median 20.39 ms (target <= 400 ms), update check stdlib/non-blocking, and init identical re-init changes 0 mtimes / 0 backups / 0 copy2 calls while modified files back up and overwrite.
+- Verdict: verified; all four phases complete.

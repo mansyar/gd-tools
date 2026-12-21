@@ -72,9 +72,9 @@
 - **Covers:** FR-7, NFR-7, AC-10, AC-12
 - **Touches:** `src/gd_tools/init.py`, `tests/unit/test_init.py`, `tests/integration/test_init_integration.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P4.T1: Skip `shutil.copy2` for byte-identical addon files** — covers: FR-7
-  - [ ] **P4.T1.1: Update coverage, native-test, and editor installers to skip copy when destination bytes equal bundled bytes** — covers: FR-7, AC-10
-  - [ ] **P4.T1.2: Preserve backup-on-diff, overwrite-on-diff, missing-file copy, stale removal, and version stamping** — covers: FR-7, AC-10
-  - [ ] **P4.T1.3: Add tests for preserved mtime, no backup on identical re-init, and backup/overwrite on changed file** — covers: AC-10
+- [x] **P4.T1: Skip `shutil.copy2` for byte-identical addon files** — covers: FR-7
+  - [x] **P4.T1.1: Update coverage, native-test, and editor installers to skip copy when destination bytes equal bundled bytes** — covers: FR-7, AC-10
+  - [x] **P4.T1.2: Preserve backup-on-diff, overwrite-on-diff, missing-file copy, stale removal, and version stamping** — covers: FR-7, AC-10
+  - [x] **P4.T1.3: Add tests for preserved mtime, no backup on identical re-init, and backup/overwrite on changed file** — covers: AC-10
