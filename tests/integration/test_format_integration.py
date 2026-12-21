@@ -373,3 +373,31 @@ def test_format_diff_parallel_matches_serial(tmp_path):
     assert parallel.output == serial.output
     assert repeated.output == serial.output
     assert bad_file.read_text() == original
+
+
+def test_format_cli_uses_sqlite_cache_and_cleans_legacy_json(tmp_path):
+    """The CLI writes the SQLite cache and deletes legacy JSON entries."""
+    import sqlite3
+
+    _copy_fixture(tmp_path, "clean.gd")
+    cache = tmp_path / ".gd-tools" / "cache" / "format"
+    cache.mkdir(parents=True)
+    legacy = cache / ("a" * 64 + ".json")
+    legacy.write_text("{not json", encoding="utf-8")
+    runner = CliRunner()
+
+    with patch(
+        "gd_tools.commands.format.load_config", return_value=GdToolsConfig()
+    ):
+        first = runner.invoke(cli, ["format", "--check", str(tmp_path)])
+        second = runner.invoke(cli, ["format", "--check", str(tmp_path)])
+
+    assert first.exit_code == second.exit_code == 0
+    assert first.output == second.output
+    assert not legacy.exists()
+    assert not list(cache.glob("*.json"))
+    db_path = cache / "cache.sqlite3"
+    assert db_path.is_file()
+    with sqlite3.connect(str(db_path)) as conn:
+        count = conn.execute("SELECT COUNT(*) FROM cache_entries").fetchone()[0]
+    assert count == 1

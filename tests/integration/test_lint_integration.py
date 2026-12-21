@@ -318,3 +318,31 @@ def test_lint_fix_flag_bypasses_cache(tmp_path, monkeypatch):
     # CliRunner mixes stderr into output, so skip the --fix warning line.
     payload = fixed.output[fixed.output.index("{") :]
     assert json.loads(payload) == json.loads(first.output)
+
+
+def test_lint_cli_uses_sqlite_cache_and_cleans_legacy_json(tmp_path):
+    """The CLI writes the SQLite cache and deletes legacy JSON entries."""
+    import sqlite3
+
+    _copy_fixture(tmp_path, "clean.gd")
+    cache = tmp_path / ".gd-tools" / "cache" / "lint"
+    cache.mkdir(parents=True)
+    legacy = cache / ("a" * 64 + ".json")
+    legacy.write_text("{not json", encoding="utf-8")
+    runner = CliRunner()
+    mock_config = GdToolsConfig()
+    args = ["lint", str(tmp_path), "--report-format", "json"]
+
+    with patch("gd_tools.commands.lint.load_config", return_value=mock_config):
+        first = runner.invoke(cli, args)
+        second = runner.invoke(cli, args)
+
+    assert first.exit_code == second.exit_code == 0
+    assert json.loads(first.output) == json.loads(second.output)
+    assert not legacy.exists()
+    assert not list(cache.glob("*.json"))
+    db_path = cache / "cache.sqlite3"
+    assert db_path.is_file()
+    with sqlite3.connect(str(db_path)) as conn:
+        count = conn.execute("SELECT COUNT(*) FROM cache_entries").fetchone()[0]
+    assert count == 1

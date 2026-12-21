@@ -11,13 +11,13 @@ can be formatted concurrently with a ``ThreadPoolExecutor``.
 import difflib
 import hashlib
 import importlib.metadata
-import json
 import os
 import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 import click
@@ -30,15 +30,16 @@ from gdtoolkit.formatter.exceptions import (
 from lark.exceptions import LarkError
 
 from gd_tools import __version__, output
-from gd_tools.atomic_io import atomic_write_text
 from gd_tools.config import ConfigError, GdToolsConfig, find_project_root
 from gd_tools.errors import FormatError
 from gd_tools.file_discovery import discover_gd_files
+from gd_tools.tool_cache_store import ToolCacheStore
 
 FORMAT_CACHE_VERSION = 1
 _DEFAULT_JOBS = min(8, os.cpu_count() or 1)
-# gdtoolkit's parser keeps shared state: only the parse/format work is
-# serialized, while file I/O and result aggregation stay concurrent.
+# gdtoolkit's parser keeps shared state: parse/format work and the safety
+# validation parse are serialized, while file I/O and result aggregation
+# stay concurrent.
 _FORMAT_LOCK = threading.Lock()
 
 
@@ -86,8 +87,15 @@ class _FormatOutcome:
     warning: str | None = None
 
 
+@lru_cache(maxsize=1)
 def _tool_versions() -> tuple[str, str]:
-    """Return the gd-tools and gdtoolkit versions for cache identity."""
+    """Return the gd-tools and gdtoolkit versions for cache identity.
+
+    Cached for the process so repeated file processing does not query
+    distribution metadata per file. Missing gdtoolkit metadata yields a
+    stable ``"unknown"`` key. Call ``_tool_versions.cache_clear()`` to
+    reset the process-local cache (used by tests).
+    """
     try:
         gdtoolkit_version = importlib.metadata.version("gdtoolkit")
     except importlib.metadata.PackageNotFoundError:
@@ -95,16 +103,13 @@ def _tool_versions() -> tuple[str, str]:
     return __version__, gdtoolkit_version
 
 
-def _cache_path_for(cache_root: Path, file_path: str | Path) -> Path:
-    """Return the JSON cache entry path for an absolute file path."""
-    key = hashlib.sha256(
-        str(Path(file_path).resolve()).encode("utf-8")
-    ).hexdigest()
-    return cache_root / f"{key}.json"
+def _cache_key_for(file_path: str | Path) -> str:
+    """Return the cache key for an absolute file path."""
+    return str(Path(file_path).resolve())
 
 
 def _read_cached_clean(
-    cache_path: Path,
+    store: ToolCacheStore,
     file_path: str | Path,
     stat: os.stat_result,
     max_line_length: int,
@@ -120,11 +125,8 @@ def _read_cached_clean(
     Returns ``(clean_hit, fast_hit)``. ``fast_hit`` marks a stat-only hit
     whose cache entry is already current and must not be rewritten.
     """
-    try:
-        data = json.loads(cache_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return False, False
-    if not isinstance(data, dict):
+    data = store.get(_cache_key_for(file_path))
+    if data is None:
         return False, False
 
     gd_version, gdtoolkit_version = _tool_versions()
@@ -162,7 +164,7 @@ def _read_cached_clean(
 
 
 def _write_cached_clean(
-    cache_path: Path,
+    store: ToolCacheStore,
     file_path: str | Path,
     stat: os.stat_result,
     max_line_length: int,
@@ -175,17 +177,14 @@ def _write_cached_clean(
         "gd_tools_version": gd_version,
         "gdtoolkit_version": gdtoolkit_version,
         "max_line_length": max_line_length,
-        "path": str(Path(file_path).resolve()),
+        "path": _cache_key_for(file_path),
         "mtime_ns": stat.st_mtime_ns,
         "size": stat.st_size,
         "sha256": content_hash,
         "clean": True,
     }
-    try:
-        atomic_write_text(cache_path, json.dumps(entry, sort_keys=True))
-    except OSError:
-        # Caching is an optimization; never fail formatting over it.
-        pass
+    # Caching is an optimization; never fail formatting over it.
+    store.set(_cache_key_for(file_path), entry)
 
 
 def _fallback_cache_root(paths: list[str]) -> Path:
@@ -204,7 +203,7 @@ def _fallback_cache_root(paths: list[str]) -> Path:
 def _format_one_file(
     file_path: str,
     max_line_length: int,
-    cache_root: Path | None,
+    store: ToolCacheStore | None,
     use_cache: bool,
     check: bool,
     diff: bool,
@@ -214,7 +213,7 @@ def _format_one_file(
     Args:
         file_path: File to process.
         max_line_length: Formatter line-length setting.
-        cache_root: Cache directory, or None to disable caching.
+        store: Cache store, or None to disable caching.
         use_cache: Whether a clean cache hit may short-circuit formatting.
         check: Report files needing formatting without writing.
         diff: Produce a unified diff without writing.
@@ -251,16 +250,11 @@ def _format_one_file(
                 source_error = e
         return source
 
-    cache_path = (
-        _cache_path_for(cache_root, file_path)
-        if cache_root is not None
-        else None
-    )
     clean_hit = False
     fast_hit = False
-    if use_cache and cache_path is not None:
+    if use_cache and store is not None:
         clean_hit, fast_hit = _read_cached_clean(
-            cache_path, file_path, stat, max_line_length, load_source
+            store, file_path, stat, max_line_length, load_source
         )
     if clean_hit:
         return _FormatOutcome(verbose=True)
@@ -277,33 +271,17 @@ def _format_one_file(
             formatted_code = format_code(
                 original_code, max_line_length=max_line_length
             )
-            if formatted_code != original_code:
-                check_formatting_safety(
-                    original_code,
-                    formatted_code,
-                    max_line_length=max_line_length,
-                )
     except LarkError as e:
-        return _FormatOutcome(
-            verbose=True,
-            warning=f"Warning: Skipping {file_path}: {e}",
-        )
-    except (
-        TreeInvariantViolation,
-        FormattingStabilityViolation,
-        CommentPersistenceViolation,
-    ) as e:
-        # Never write a format gdtoolkit cannot prove safe.
         return _FormatOutcome(
             verbose=True,
             warning=f"Warning: Skipping {file_path}: {e}",
         )
 
     if formatted_code == original_code:
-        if cache_path is not None and not fast_hit:
+        if store is not None and not fast_hit:
             # A fast hit has already current stat data; avoid rewriting.
             _write_cached_clean(
-                cache_path,
+                store,
                 file_path,
                 stat,
                 max_line_length,
@@ -312,7 +290,34 @@ def _format_one_file(
         return _FormatOutcome(verbose=True)
 
     if check:
+        # --check never writes, so the safety round-trip parse is not
+        # needed to protect the file on disk.
         return _FormatOutcome(changed=True, verbose=True)
+
+    def safety_warning() -> _FormatOutcome | None:
+        try:
+            with _FORMAT_LOCK:
+                check_formatting_safety(
+                    original_code,
+                    formatted_code,
+                    max_line_length=max_line_length,
+                )
+        except (
+            TreeInvariantViolation,
+            FormattingStabilityViolation,
+            CommentPersistenceViolation,
+        ) as e:
+            # Never write a format gdtoolkit cannot prove safe.
+            return _FormatOutcome(
+                verbose=True,
+                warning=f"Warning: Skipping {file_path}: {e}",
+            )
+        return None
+
+    safety_failure = safety_warning()
+    if safety_failure is not None:
+        return safety_failure
+
     if diff:
         diff_str = "".join(
             difflib.unified_diff(
@@ -406,25 +411,29 @@ def run_format(
     files_needing_format_paths: list[str] = []
     files_skipped = 0
     diffs_list: list[str] = []
+    store = ToolCacheStore(cache_root)
 
     def format_file(file_path: str) -> _FormatOutcome:
         return _format_one_file(
             file_path,
             max_line_length,
-            cache_root,
+            store,
             use_cache,
             check,
             diff,
         )
 
     start_time = time.perf_counter()
-    if jobs == 1 or len(gd_files) <= 1:
-        outcomes = [format_file(file_path) for file_path in gd_files]
-    else:
-        with ThreadPoolExecutor(max_workers=jobs) as executor:
-            # executor.map preserves discovery order for deterministic
-            # warnings, verbose output, and diffs.
-            outcomes = list(executor.map(format_file, gd_files))
+    try:
+        if jobs == 1 or len(gd_files) <= 1:
+            outcomes = [format_file(file_path) for file_path in gd_files]
+        else:
+            with ThreadPoolExecutor(max_workers=jobs) as executor:
+                # executor.map preserves discovery order for deterministic
+                # warnings, verbose output, and diffs.
+                outcomes = list(executor.map(format_file, gd_files))
+    finally:
+        store.close()
 
     for file_path, outcome in zip(gd_files, outcomes):
         if outcome.verbose:

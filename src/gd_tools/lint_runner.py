@@ -16,6 +16,7 @@ import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
 
@@ -27,7 +28,6 @@ from gdtoolkit.linter import DEFAULT_CONFIG, lint_code
 from lark.exceptions import LarkError
 
 from gd_tools import __version__, output
-from gd_tools.atomic_io import atomic_write_text
 from gd_tools.config import ConfigError, GdToolsConfig, find_project_root
 from gd_tools.file_discovery import discover_gd_files
 from gd_tools.gh_annotations import (
@@ -35,6 +35,7 @@ from gd_tools.gh_annotations import (
     escape_gh_property,
 )
 from gd_tools.sarif import SarifResult, format_sarif_report
+from gd_tools.tool_cache_store import ToolCacheStore
 
 _GDLINT_RC_NAMES = ("gdlintrc", ".gdlintrc")
 
@@ -144,7 +145,7 @@ class LintResult:
 # --- Parallel execution and content-hash cache (FR-2 / NFR-1 / NFR-2) ---
 
 LINT_CACHE_VERSION = 1
-"""Schema version of each ``.gd-tools/cache/lint/*.json`` entry."""
+"""Schema version of each SQLite cache payload for lint results."""
 
 _DEFAULT_JOBS = min(8, os.cpu_count() or 1)
 """Default worker count, capped to keep memory use predictable."""
@@ -154,11 +155,15 @@ _LINT_LOCK = threading.Lock()
 parallel workers cannot corrupt each other's results."""
 
 
+@lru_cache(maxsize=1)
 def _tool_versions() -> tuple[str, str]:
     """Return gd-tools and gdtoolkit versions for cache invalidation.
 
-    The gdtoolkit version is ``"unknown"`` when distribution metadata is
-    unavailable, so it remains a stable cache key.
+    The result is cached for the process so repeated file processing does
+    not re-query distribution metadata. The gdtoolkit version is
+    ``"unknown"`` when distribution metadata is unavailable, so it
+    remains a stable cache key. Call ``_tool_versions.cache_clear()`` to
+    reset the process-local cache (used by tests).
     """
     try:
         gdtoolkit_version = importlib.metadata.version("gdtoolkit")
@@ -206,12 +211,9 @@ def _config_hash(lint_config: Mapping) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _cache_path_for(cache_root: Path, file_path: str) -> Path:
-    """Return the cache entry path for a discovered file."""
-    key = hashlib.sha256(
-        str(Path(file_path).resolve()).encode("utf-8")
-    ).hexdigest()
-    return cache_root / f"{key}.json"
+def _cache_key_for(file_path: str | Path) -> str:
+    """Return the cache key for a discovered file."""
+    return str(Path(file_path).resolve())
 
 
 def _issue_to_json(issue: LintIssue) -> dict[str, object]:
@@ -249,7 +251,7 @@ def _issue_from_json(data: object) -> LintIssue | None:
 
 
 def _read_cached_issues(
-    cache_path: Path,
+    store: ToolCacheStore,
     file_path: str,
     stat: os.stat_result,
     config_hash: str,
@@ -268,11 +270,8 @@ def _read_cached_issues(
     issue is rebound to the path of the current invocation, because the same
     file can be discovered under different path spellings.
     """
-    try:
-        data = json.loads(cache_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-        return None, False
-    if not isinstance(data, dict):
+    data = store.get(_cache_key_for(file_path))
+    if data is None:
         return None, False
 
     gd_version, gdtoolkit_version = _tool_versions()
@@ -325,7 +324,7 @@ def _read_cached_issues(
 
 
 def _write_cached_issues(
-    cache_path: Path,
+    store: ToolCacheStore,
     file_path: str,
     stat: os.stat_result,
     config_hash: str,
@@ -339,18 +338,13 @@ def _write_cached_issues(
         "gd_tools_version": gd_version,
         "gdtoolkit_version": gdtoolkit_version,
         "config_hash": config_hash,
-        "path": str(Path(file_path).resolve()),
+        "path": _cache_key_for(file_path),
         "mtime_ns": stat.st_mtime_ns,
         "size": stat.st_size,
         "sha256": content_hash,
         "issues": [_issue_to_json(i) for i in issues],
     }
-    try:
-        atomic_write_text(
-            cache_path, json.dumps(entry, indent=2, sort_keys=True)
-        )
-    except OSError:
-        pass
+    store.set(_cache_key_for(file_path), entry)
 
 
 @dataclass
@@ -364,7 +358,7 @@ class _FileOutcome:
 def _lint_one_file(
     file_path: str,
     lint_config: Mapping,
-    cache_root: Path | None,
+    store: ToolCacheStore | None,
     config_hash: str,
     use_cache: bool,
 ) -> _FileOutcome:
@@ -395,9 +389,9 @@ def _lint_one_file(
 
     issues: list[LintIssue] | None = None
     fast_hit = False
-    if use_cache and cache_root is not None:
+    if use_cache and store is not None:
         issues, fast_hit = _read_cached_issues(
-            _cache_path_for(cache_root, file_path),
+            store,
             file_path,
             stat,
             config_hash,
@@ -438,13 +432,13 @@ def _lint_one_file(
                 for problem in problems
             ]
 
-    if cache_root is not None and not fast_hit:
+    if store is not None and not fast_hit:
         # A true fast hit already wrote the current stat data; rewriting it
         # would only add I/O and race windows to the warm path. Touch hits
         # still refresh their entry because the stat data has changed.
         loaded = load_source()
         _write_cached_issues(
-            _cache_path_for(cache_root, file_path),
+            store,
             file_path,
             stat,
             config_hash,
@@ -561,18 +555,23 @@ def run_lint(
     console = Console(stderr=True, soft_wrap=True)
     start_time = time.perf_counter()
 
+    store = ToolCacheStore(cache_root)
+
     def lint_file(file_path: str) -> _FileOutcome:
         return _lint_one_file(
-            file_path, lint_config, cache_root, config_hash, use_cache
+            file_path, lint_config, store, config_hash, use_cache
         )
 
-    if jobs == 1 or len(gd_files) <= 1:
-        outcomes = [lint_file(file_path) for file_path in gd_files]
-    else:
-        with ThreadPoolExecutor(max_workers=jobs) as executor:
-            # executor.map preserves discovery order regardless of which
-            # worker finishes first.
-            outcomes = list(executor.map(lint_file, gd_files))
+    try:
+        if jobs == 1 or len(gd_files) <= 1:
+            outcomes = [lint_file(file_path) for file_path in gd_files]
+        else:
+            with ThreadPoolExecutor(max_workers=jobs) as executor:
+                # executor.map preserves discovery order regardless of which
+                # worker finishes first.
+                outcomes = list(executor.map(lint_file, gd_files))
+    finally:
+        store.close()
 
     errors: list[LintIssue] = []
     files_skipped = 0

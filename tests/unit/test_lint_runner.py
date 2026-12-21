@@ -4,8 +4,10 @@ Covers data models (LintIssue, LintResult), lint execution
 via gdtoolkit, output formatting, and syntax error handling.
 """
 
+import hashlib
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import time
@@ -14,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from gd_tools.config import GdToolsConfig
+from gd_tools.tool_cache_store import DB_FILENAME, SCHEMA_VERSION
 from gd_tools.lint_runner import (
     LintIssue,
     LintResult,
@@ -922,6 +925,20 @@ def _cache_dir(tmp_path):
     return tmp_path / ".gd-tools" / "cache" / "lint"
 
 
+def _cache_keys(cache_dir):
+    """Return cached file-path keys from the SQLite lint cache, if any."""
+    db_path = cache_dir / DB_FILENAME
+    if not db_path.exists():
+        return []
+    try:
+        with sqlite3.connect(str(db_path)) as conn:
+            return [
+                row[0] for row in conn.execute("SELECT path FROM cache_entries")
+            ]
+    except sqlite3.Error:
+        return []
+
+
 def _count_lint_calls(monkeypatch):
     """Wrap ``lint_code`` with the real implementation and a call counter."""
     import gd_tools.lint_runner as runner
@@ -976,7 +993,8 @@ def test_warm_cache_hit_skips_lint_code(tmp_path, monkeypatch):
 
     first = run_lint(config, [str(tmp_path)], cache_dir=cache)
     assert len(calls) == 1
-    assert list(cache.glob("*.json"))
+    assert len(_cache_keys(cache)) == 1
+    assert (cache / DB_FILENAME).is_file()
 
     second = run_lint(config, [str(tmp_path)], cache_dir=cache)
     assert len(calls) == 1
@@ -1088,29 +1106,26 @@ def test_corrupt_cache_entry_fails_open(tmp_path, monkeypatch):
     config = GdToolsConfig()
 
     run_lint(config, [str(tmp_path)], cache_dir=cache)
-    entries = list(cache.glob("*.json"))
-    assert len(entries) == 1
-    entries[0].write_text("{not json", encoding="utf-8")
+    db_path = cache / DB_FILENAME
+    assert db_path.is_file()
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.execute("UPDATE cache_entries SET payload = ?", ("{not json",))
 
     result = run_lint(config, [str(tmp_path)], cache_dir=cache)
     assert len(calls) == 2
     assert [i.rule for i in result.errors] == ["function-name"]
 
 
-def test_unwritable_cache_dir_fails_open(tmp_path, monkeypatch):
-    """A cache write failure never crashes the lint command."""
-    import gd_tools.lint_runner as runner
-
-    def fail_write(*args, **kwargs):
-        raise OSError("read-only cache")
-
-    monkeypatch.setattr(runner, "atomic_write_text", fail_write)
+def test_unwritable_cache_dir_fails_open(tmp_path):
+    """A cache store that cannot open never crashes the lint command."""
+    blocked = tmp_path / "blocked-cache"
+    blocked.write_text("not a directory", encoding="utf-8")
     (tmp_path / "bad.gd").write_text(_BAD_SOURCE, encoding="utf-8")
 
     result = run_lint(
         GdToolsConfig(),
         [str(tmp_path)],
-        cache_dir=_cache_dir(tmp_path),
+        cache_dir=blocked,
     )
     assert [i.rule for i in result.errors] == ["function-name"]
 
@@ -1177,21 +1192,21 @@ def test_config_hash_stable_for_yaml_set_across_hash_seeds(tmp_path):
 
 def test_warm_cache_hit_does_not_rewrite_entries(tmp_path, monkeypatch):
     """A true fast hit neither reads nor rewrites the cache entry."""
-    import gd_tools.lint_runner as runner
+    from gd_tools.tool_cache_store import ToolCacheStore
 
     (tmp_path / "bad.gd").write_text(_BAD_SOURCE, encoding="utf-8")
     cache = _cache_dir(tmp_path)
     config = GdToolsConfig()
     run_lint(config, [str(tmp_path)], cache_dir=cache)
 
-    real_write = runner.atomic_write_text
-    writes: list[Path] = []
+    real_set = ToolCacheStore.set
+    writes: list[str] = []
 
-    def counting_write(path, *args, **kwargs):
-        writes.append(Path(path))
-        return real_write(path, *args, **kwargs)
+    def counting_set(self, key, entry):
+        writes.append(key)
+        return real_set(self, key, entry)
 
-    monkeypatch.setattr(runner, "atomic_write_text", counting_write)
+    monkeypatch.setattr(ToolCacheStore, "set", counting_set)
     result = run_lint(config, [str(tmp_path)], cache_dir=cache)
 
     assert writes == []
@@ -1248,3 +1263,278 @@ def test_cache_issue_paths_use_current_invocation_spelling(
     assert len(relative.errors) == len(absolute.errors) == 1
     assert relative.errors[0].file == os.path.join("scripts", "bad.gd")
     assert absolute.errors[0].file == str(scripts / "bad.gd")
+
+
+# --- Cached tool versions and SQLite WAL cache store ---
+
+
+def test_tool_versions_cached_once_per_process(tmp_path, monkeypatch):
+    """Repeated file processing performs at most one metadata lookup."""
+    import importlib.metadata
+
+    import gd_tools.lint_runner as runner
+
+    runner._tool_versions.cache_clear()
+    calls: list[str] = []
+
+    def fake_version(name):
+        calls.append(name)
+        return "4.8.0"
+
+    monkeypatch.setattr(importlib.metadata, "version", fake_version)
+    try:
+        for index in range(8):
+            (tmp_path / f"f{index}.gd").write_text(
+                "extends Node\n", encoding="utf-8"
+            )
+        cache = _cache_dir(tmp_path)
+        config = GdToolsConfig()
+        run_lint(config, [str(tmp_path)], jobs=4, cache_dir=cache)
+        assert len(calls) == 1
+        run_lint(config, [str(tmp_path)], jobs=4, cache_dir=cache)
+        assert len(calls) == 1
+    finally:
+        runner._tool_versions.cache_clear()
+
+
+def test_missing_tool_metadata_uses_stable_unknown(tmp_path, monkeypatch):
+    """Missing metadata yields a stable ``unknown`` key cached per process."""
+    import importlib.metadata
+
+    import gd_tools.lint_runner as runner
+
+    runner._tool_versions.cache_clear()
+    calls: list[str] = []
+
+    def missing(name):
+        calls.append(name)
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(importlib.metadata, "version", missing)
+    try:
+        first = runner._tool_versions()
+        second = runner._tool_versions()
+        assert first == second
+        assert first[1] == "unknown"
+        assert len(calls) == 1
+
+        lint_calls = _count_lint_calls(monkeypatch)
+        (tmp_path / "bad.gd").write_text(_BAD_SOURCE, encoding="utf-8")
+        cache = _cache_dir(tmp_path)
+        config = GdToolsConfig()
+        cold = run_lint(config, [str(tmp_path)], cache_dir=cache)
+        warm = run_lint(config, [str(tmp_path)], cache_dir=cache)
+        assert len(lint_calls) == 1
+        assert _issues(cold) == _issues(warm)
+    finally:
+        runner._tool_versions.cache_clear()
+
+
+def test_sqlite_cache_uses_wal_and_schema_version(tmp_path):
+    """Lint entries persist in a WAL SQLite DB under the cache directory."""
+    (tmp_path / "a.gd").write_text("extends Node\n", encoding="utf-8")
+    (tmp_path / "b.gd").write_text(_BAD_SOURCE, encoding="utf-8")
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+
+    run_lint(config, [str(tmp_path)], cache_dir=cache)
+
+    db_path = cache / DB_FILENAME
+    assert db_path.is_file()
+    assert not list(cache.glob("*.json"))
+    with sqlite3.connect(str(db_path)) as conn:
+        mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        count = conn.execute("SELECT COUNT(*) FROM cache_entries").fetchone()[0]
+    assert mode == "wal"
+    assert version == SCHEMA_VERSION
+    assert count == 2
+
+
+def test_legacy_json_entries_are_ignored_and_removed(tmp_path, monkeypatch):
+    """Old per-file JSON entries are not served and are deleted lazily."""
+    import gd_tools.lint_runner as runner
+
+    target = tmp_path / "bad.gd"
+    target.write_text(_BAD_SOURCE, encoding="utf-8")
+    stat = target.stat()
+    content_hash = hashlib.sha256(target.read_bytes()).hexdigest()
+    gd_version, gdtoolkit_version = runner._tool_versions()
+    cache = _cache_dir(tmp_path)
+    cache.mkdir(parents=True)
+    legacy = cache / ("a" * 64 + ".json")
+    legacy.write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "gd_tools_version": gd_version,
+                "gdtoolkit_version": gdtoolkit_version,
+                "config_hash": _config_hash(DEFAULT_CONFIG),
+                "path": str(target.resolve()),
+                "mtime_ns": stat.st_mtime_ns,
+                "size": stat.st_size,
+                "sha256": content_hash,
+                "issues": [
+                    {
+                        "file": str(target),
+                        "line": 1,
+                        "column": 1,
+                        "rule": "STALE_LEGACY_RULE",
+                        "message": "stale",
+                        "severity": "error",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    calls = _count_lint_calls(monkeypatch)
+    config = GdToolsConfig()
+
+    result = run_lint(config, [str(tmp_path)], cache_dir=cache)
+
+    assert len(calls) == 1
+    assert [i.rule for i in result.errors] == ["function-name"]
+    assert not legacy.exists()
+    assert (cache / DB_FILENAME).is_file()
+
+
+def test_cache_invalidates_on_tool_version_change(tmp_path, monkeypatch):
+    """A changed gdtoolkit version invalidates cached lint entries."""
+    import importlib.metadata
+
+    import gd_tools.lint_runner as runner
+
+    runner._tool_versions.cache_clear()
+    state = {"version": "4.8.0"}
+    monkeypatch.setattr(
+        importlib.metadata, "version", lambda name: state["version"]
+    )
+    try:
+        (tmp_path / "bad.gd").write_text(_BAD_SOURCE, encoding="utf-8")
+        calls = _count_lint_calls(monkeypatch)
+        cache = _cache_dir(tmp_path)
+        config = GdToolsConfig()
+        run_lint(config, [str(tmp_path)], cache_dir=cache)
+        assert len(calls) == 1
+
+        runner._tool_versions.cache_clear()
+        state["version"] = "4.9.0"
+        result = run_lint(config, [str(tmp_path)], cache_dir=cache)
+        assert len(calls) == 2
+        assert [i.rule for i in result.errors] == ["function-name"]
+    finally:
+        runner._tool_versions.cache_clear()
+
+
+def test_corrupt_database_fails_open(tmp_path):
+    """A non-SQLite cache file is ignored and linting still succeeds."""
+    (tmp_path / "bad.gd").write_text(_BAD_SOURCE, encoding="utf-8")
+    cache = _cache_dir(tmp_path)
+    cache.mkdir(parents=True)
+    (cache / DB_FILENAME).write_bytes(b"not a sqlite database")
+
+    result = run_lint(GdToolsConfig(), [str(tmp_path)], cache_dir=cache)
+
+    assert [i.rule for i in result.errors] == ["function-name"]
+
+
+def test_locked_database_write_fails_open(tmp_path):
+    """A write blocked by another connection fails open without raising."""
+    from gd_tools.tool_cache_store import ToolCacheStore
+
+    cache = _cache_dir(tmp_path)
+    store = ToolCacheStore(cache, busy_timeout_ms=50)
+    assert store.set("k", {"a": 1}) is True
+    blocker = sqlite3.connect(str(cache / DB_FILENAME))
+    try:
+        blocker.execute("BEGIN IMMEDIATE")
+        assert store.set("k", {"a": 2}) is False
+    finally:
+        blocker.rollback()
+        blocker.close()
+        store.close()
+    reopened = ToolCacheStore(cache)
+    try:
+        assert reopened.get("k") == {"a": 1}
+    finally:
+        reopened.close()
+
+
+def test_locked_cache_connection_fails_open(tmp_path, monkeypatch):
+    """A connection reporting 'database is locked' never crashes lint."""
+    import gd_tools.tool_cache_store as store_module
+
+    def locked(db_path, timeout_ms):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(store_module, "_connect_database", locked)
+    (tmp_path / "bad.gd").write_text(_BAD_SOURCE, encoding="utf-8")
+
+    result = run_lint(
+        GdToolsConfig(),
+        [str(tmp_path)],
+        cache_dir=_cache_dir(tmp_path),
+    )
+    assert [i.rule for i in result.errors] == ["function-name"]
+
+
+def test_schema_version_mismatch_resets_store(tmp_path):
+    """An unsupported schema version recreates the cache table."""
+    from gd_tools.tool_cache_store import ToolCacheStore
+
+    cache = _cache_dir(tmp_path)
+    store = ToolCacheStore(cache)
+    assert store.set("k", {"a": 1}) is True
+    store.close()
+    with sqlite3.connect(str(cache / DB_FILENAME)) as conn:
+        conn.execute("PRAGMA user_version = 99")
+
+    reopened = ToolCacheStore(cache)
+    try:
+        assert reopened.get("k") is None
+        assert reopened.set("k", {"a": 2}) is True
+        assert reopened.get("k") == {"a": 2}
+    finally:
+        reopened.close()
+    with sqlite3.connect(str(cache / DB_FILENAME)) as conn:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+    assert version == SCHEMA_VERSION
+
+
+def test_concurrent_processes_share_cache(tmp_path, monkeypatch):
+    """Two processes can populate the same SQLite cache safely."""
+    for index in range(12):
+        source = "extends Node\n" if index % 2 == 0 else _BAD_SOURCE
+        (tmp_path / f"f{index}.gd").write_text(source, encoding="utf-8")
+    cache = _cache_dir(tmp_path)
+    src = Path(__file__).resolve().parents[2] / "src"
+    script = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(src)!r})\n"
+        "from gd_tools.config import GdToolsConfig\n"
+        "from gd_tools.lint_runner import run_lint\n"
+        f"result = run_lint(GdToolsConfig(), [{str(tmp_path)!r}], "
+        f"jobs=1, cache_dir={str(cache)!r})\n"
+        "print(result.files_checked, len(result.errors))\n"
+    )
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-c", script],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        for _ in range(2)
+    ]
+    for proc in procs:
+        out, err = proc.communicate(timeout=120)
+        assert proc.returncode == 0, err
+        assert out.strip() == "12 6"
+
+    calls = _count_lint_calls(monkeypatch)
+    result = run_lint(GdToolsConfig(), [str(tmp_path)], jobs=4, cache_dir=cache)
+    assert calls == []
+    assert len(result.errors) == 6

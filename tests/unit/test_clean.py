@@ -138,6 +138,40 @@ def test_tool_cache_survives_other_targets(tmp_path):
     assert all(entry.name != "tool_cache" for entry in result.targets)
 
 
+def test_cache_flag_removes_sqlite_wal_cache_layout(tmp_path):
+    """--cache removes SQLite DBs plus their WAL/SHM sidecars."""
+    root = _make_project(tmp_path)
+    tool_cache = root / ".gd-tools" / "cache"
+    _write(tool_cache / "lint" / "cache.sqlite3", 128)
+    _write(tool_cache / "lint" / "cache.sqlite3-wal", 32)
+    _write(tool_cache / "lint" / "cache.sqlite3-shm", 16)
+    _write(tool_cache / "format" / "cache.sqlite3", 64)
+
+    result = run_clean(cache=True, project_root=root)
+
+    entry = _status(result, "tool_cache")
+    assert not tool_cache.exists()
+    assert entry.status == "removed"
+    assert entry.freed_bytes == 128 + 32 + 16 + 64
+    assert entry.path == tool_cache
+
+
+def test_inventory_reports_sqlite_wal_cache(tmp_path):
+    """No-flag inventory measures SQLite DBs and sidecar files."""
+    root = _make_project(tmp_path)
+    tool_cache = root / ".gd-tools" / "cache"
+    _write(tool_cache / "lint" / "cache.sqlite3", 128)
+    _write(tool_cache / "lint" / "cache.sqlite3-wal", 32)
+    _write(tool_cache / "format" / "cache.sqlite3", 64)
+
+    result = run_clean(project_root=root)
+
+    entry = _status(result, "tool_cache")
+    assert entry.status == "present"
+    assert entry.freed_bytes == 128 + 32 + 64
+    assert tool_cache.exists()
+
+
 def test_baselines_flag_removes_only_baseline_json(tmp_path):
     root = _make_project(tmp_path)
     result = run_clean(baselines=True, project_root=root)
@@ -189,6 +223,31 @@ def test_all_removes_lint_and_format_cache(tmp_path):
         + CACHE_BYTES
         + 64
         + 100
+    )
+
+
+def test_all_removes_sqlite_wal_cache(tmp_path):
+    """--all clears the SQLite cache directories including WAL sidecars."""
+    root = _make_project(tmp_path)
+    tool_cache = root / ".gd-tools" / "cache"
+    _write(tool_cache / "lint" / "cache.sqlite3", 128)
+    _write(tool_cache / "lint" / "cache.sqlite3-wal", 32)
+    _write(tool_cache / "format" / "cache.sqlite3", 64)
+
+    result = run_clean(all=True, project_root=root)
+
+    assert not tool_cache.exists()
+    assert _status(result, "tool_cache").status == "removed"
+    assert result.freed_bytes == (
+        COVERAGE_BYTES
+        + 100
+        + BASELINE_BYTES
+        + ARTIFACT_BYTES
+        + CACHE_BYTES
+        + 64
+        + 128
+        + 32
+        + 64
     )
 
 

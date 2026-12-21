@@ -1,0 +1,168 @@
+# Phase 1 Baseline Benchmarks
+
+- **Track:** `20261222-lint-format-coverage-hot-paths`
+- **Phase:** 1 — Capture baseline, cache tool versions, SQLite WAL cache stores, and check-mode safety skip
+- **Date:** 2026-12-22
+- **Branch:** `refactor/20261222-lint-format-coverage-hot-paths`
+- **Phase base commit:** `894de26e16ae5d09dce8941e4e744a53989c176a`
+- **State measured:** unmodified phase base working tree (before any source edits)
+- **Covers:** FR-7 (baseline timings)
+
+## Environment
+
+| Item | Value |
+| --- | --- |
+| OS | Windows-11-10.0.26300-SP0 |
+| Logical CPUs | 20 |
+| Python | 3.13.5 (`C:\Users\Ansyar\AppData\Local\Programs\Python\Python313\python.exe`) |
+| gd-tools | 1.0.0, imported from this checkout's `src/` via `PYTHONPATH=src` and `python -m gd_tools` |
+| gdtoolkit | 4.8.0 |
+| Godot | `4.8.stable.official.6b1d9928d` |
+| Test/lint tooling | ruff 0.15.21, black (project config), pytest |
+
+`gd-tools` is invoked as `PYTHONPATH=src python -m gd_tools` from the repo
+root so every run uses the checkout under test (the global console script
+installs a separate copy of `gd_tools` in `site-packages`).
+
+## Fixtures
+
+Both fixtures are created fresh under the gitignored benchmark workspace
+`.conductor/evidence/bench/` by the harness; generated `.gd-tools/` artifacts
+live only inside those fixture copies, never in tracked source trees.
+
+| Fixture | Contents | Files | Lines |
+| --- | --- | --- | --- |
+| `bundled` | The 14 bundled addon `.gd` files from `src/**/*.gd`, copied flat into `scripts/` (flat so the default `addons` exclude does not skip them) plus an empty `project.godot` | 14 | 9,621 |
+| `synthetic100` | 100 generated `scripts/script_NNN.gd` files matching `tests/performance/test_warm_cache_benchmark.py` (`extends Node` + one `compute` function) plus an empty `project.godot` | 100 | 800 |
+| `bundled-dirty` | `bundled` files mutated for a dirty `format --check` run (non-empty lines get trailing spaces, a valid change that `gdformat` normalizes) | 14 | 9,621 |
+| `synthetic100-dirty` | `synthetic100` files written in unformatted style (missing blank lines around `func`) so `gdformat` changes every file | 100 | 600 |
+| `bundled-clean` | `bundled` formatted with `gdformat` at `max_line_length=100` so every file is already clean | 14 | 9,621 |
+| `synthetic100-clean` | `synthetic100` formatted with `gdformat` at `max_line_length=100` so every file is already clean | 100 | 800 |
+
+## Harness and commands
+
+Harness: `.conductor/evidence/bench/harness.py` (gitignored artifact, not
+committed). It recreates each fixture fresh per scenario, clears `.gd-tools/`
+for cold measurements, warms once before warm measurements, runs each
+scenario 3 timed iterations, and records raw wall timings in milliseconds,
+median, minimum, file counts, exit codes, and trimmed command output.
+
+Run:
+
+```powershell
+$env:PYTHONPATH="src"
+python .conductor/evidence/bench/harness.py
+```
+
+Underlying commands timed by the harness (all with
+`cwd=<fixture dir>`, `PYTHONPATH=<repo>/src`, `--project <fixture dir>`):
+
+| Scenario | Command / call | Cache state |
+| --- | --- | --- |
+| Cold lint (`bundled`, `synthetic100`) | `python -m gd_tools -q --project <fixture> lint` | `.gd-tools/cache` removed before each iteration |
+| Warm lint (`bundled`, `synthetic100`) | `python -m gd_tools -q --project <fixture> lint` | warmed once, then measured with cache intact |
+| Dirty/cold format check (`bundled-dirty`, `synthetic100-dirty`) | `python -m gd_tools -q --project <fixture> format --check` | `.gd-tools/cache` removed before each iteration; every file differs from `gdformat` output |
+| Clean/cold format check (`bundled-clean`, `synthetic100-clean`) | `python -m gd_tools -q --project <fixture> format --check` | `.gd-tools/cache` removed before each iteration; every file is already clean |
+| Clean/warm format check (`bundled-clean`, `synthetic100-clean`) | `python -m gd_tools -q --project <fixture> format --check` | warmed once, then measured with cache intact |
+| Cold `check` (`bundled`, `synthetic100`) | `python -m gd_tools -q --project <fixture> check --skip-test` | `.gd-tools/cache` removed before each iteration |
+| Warm `check` (`bundled`, `synthetic100`) | `python -m gd_tools -q --project <fixture> check --skip-test` | warmed once, then measured with cache intact |
+| Coverage plan generation (`bundled`, `synthetic100`) | In-process `generate_plan_cached(root, cache_path=<fixture>/.gd-tools/coverage/plan.json)` + `write_plan_json`, timed with `time.perf_counter()` in a fresh Python process (`PYTHONPATH=src`), cold sidecar removed before each iteration | cold (no `plan.json`/`plan.meta.json`) |
+| Warm coverage plan generation (`bundled`, `synthetic100`) | Same call with intact `plan.json`/`plan.meta.json` | warm |
+| Coverage reporting (`bundled`, `synthetic100`) | Prebuilt `plan.json` + synthetic all-covered `coverage.json`; `python -m gd_tools -q --project <fixture> coverage report --report-format text --output-dir .gd-tools/coverage` | cold process each iteration |
+
+Notes:
+
+- `check` runs with `--skip-test` because neither fixture is a Godot test
+  suite; the format and lint stages still run in full and populate the same
+  caches the default `check` command uses.
+- Coverage plan JSON/coverage data are produced once by the harness before the
+  coverage-reporting timing so that the reporting stage is measured in
+  isolation.
+- Environment overrides (`GD_TOOLS_RUN_BENCHMARK`, etc.) are not required for
+  this harness.
+
+## Baseline results (pre-change, `894de26e`)
+
+Captured on the unmodified phase base tree with the harness above on
+2026-12-22. All timings are wall-clock milliseconds (3 timed iterations;
+`raw` lists each iteration in order).
+
+### Fixture sizes at capture
+
+| Fixture | Files | Lines |
+| --- | --- | --- |
+| `bundled` | 14 | 9,621 |
+| `bundled-dirty` | 14 | 9,621 |
+| `bundled-clean` | 14 | 9,375 |
+| `synthetic100` | 100 | 800 |
+| `synthetic100-dirty` | 100 | 600 |
+| `synthetic100-clean` | 100 | 800 |
+
+### Lint
+
+| Scenario | Fixture | Raw (ms) | Median (ms) | Min (ms) | Exit | Summary |
+| --- | --- | --- | --- | --- | --- | --- |
+| Cold lint | `bundled` | 5800.9, 6611.4, 5196.9 | 5800.9 | 5196.9 | 1 | 29 lint errors, 14 files checked |
+| Warm lint | `bundled` | 1497.3, 1262.3, 1323.1 | 1323.1 | 1262.3 | 1 | 29 lint errors, 14 files checked; warm-up exit 1 |
+| Cold lint | `synthetic100` | 1184.6, 1343.2, 991.3 | 1184.6 | 991.3 | 0 | No lint issues, 100 files |
+| Warm lint | `synthetic100` | 641.0, 569.6, 589.4 | 589.4 | 569.6 | 0 | No lint issues, 100 files; warm-up exit 0 |
+
+### Format
+
+| Scenario | Fixture | Raw (ms) | Median (ms) | Min (ms) | Exit | Summary |
+| --- | --- | --- | --- | --- | --- | --- |
+| Dirty/cold `format --check` | `bundled-dirty` | 6761.8, 6274.8, 6171.8 | 6274.8 | 6171.8 | 1 | 14 files need formatting (every file) |
+| Dirty/cold `format --check` | `synthetic100-dirty` | 1503.3, 1643.9, 1545.3 | 1545.3 | 1503.3 | 1 | 100 files need formatting (every file) |
+| Clean/cold `format --check` | `bundled-clean` | 5335.5, 4514.7, 4454.2 | 4514.7 | 4454.2 | 0 | All 14 files formatted |
+| Clean/warm `format --check` | `bundled-clean` | 1410.4, 1141.5, 1132.0 | 1141.5 | 1132.0 | 0 | All 14 files formatted; warm-up exit 0 |
+| Clean/cold `format --check` | `synthetic100-clean` | 858.1, 893.7, 962.4 | 893.7 | 858.1 | 0 | All 100 files formatted |
+| Clean/warm `format --check` | `synthetic100-clean` | 680.7, 606.9, 636.1 | 636.1 | 606.9 | 0 | All 100 files formatted; warm-up exit 0 |
+
+### `gd-tools check --skip-test`
+
+| Scenario | Fixture | Raw (ms) | Median (ms) | Min (ms) | Exit | Summary |
+| --- | --- | --- | --- | --- | --- | --- |
+| Cold `check` | `bundled` | 14002.4, 14895.4, 16304.4 | 14895.4 | 14002.4 | 1 | format failed (11 files), lint failed (29 errors) |
+| Warm `check` | `bundled` | 13541.0, 14628.3, 17548.7 | 14628.3 | 13541.0 | 1 | format failed, lint failed; warm-up exit 1 |
+| Cold `check` | `synthetic100` | 2339.6, 3201.8, 2876.6 | 2876.6 | 2339.6 | 1 | format failed (100 files), lint passed |
+| Warm `check` | `synthetic100` | 1597.5, 1816.9, 2068.5 | 1816.9 | 1597.5 | 1 | format failed, lint passed; warm-up exit 1 |
+
+### Coverage plan generation
+
+In-process `generate_plan_cached` + `write_plan_json` timing (fresh
+interpreter); `wall` is total subprocess wall time including interpreter
+startup.
+
+| Scenario | Fixture | In-process raw (ms) | Median (ms) | Subprocess wall median (ms) | Cache hits | Plan files |
+| --- | --- | --- | --- | --- | --- | --- |
+| Cold plan generation | `bundled` | 3384.3, 2788.1, 2197.2 | 2788.1 | 3920.4 | none (reason: `cache file missing`) | 14 |
+| Warm plan generation | `bundled` | 142.1, 65.3, 64.7 | 65.3 | 1102.8 | 3/3 (`14 files unchanged`) | 14 |
+| Cold plan generation | `synthetic100` | 516.0, 527.8, 582.2 | 527.8 | 1307.7 | none (reason: `cache file missing`) | 100 |
+| Warm plan generation | `synthetic100` | 64.2, 52.8, 30.0 | 52.8 | 751.9 | 3/3 (`100 files unchanged`) | 100 |
+
+### Coverage reporting
+
+Prebuilt `plan.json` + all-covered `coverage.json`;
+`python -m gd_tools -q --project <fixture> coverage report --report-format text --output-dir .gd-tools/coverage`.
+
+| Scenario | Fixture | Raw (ms) | Median (ms) | Min (ms) | Exit |
+| --- | --- | --- | --- | --- | --- |
+| Coverage report | `bundled` | 994.7, 897.7, 686.5 | 897.7 | 686.5 | 0 |
+| Coverage report | `synthetic100` | 618.6, 540.4, 662.3 | 618.6 | 540.4 | 0 |
+
+### Baseline observations relevant to Phase 1
+
+- Warm lint on 100 unchanged files still costs ~589 ms and on the 14 bundled
+  files ~1,323 ms, which is dominated by per-file JSON cache reads plus the
+  uncached `_tool_versions()` metadata lookups in the workers.
+- Warm clean `format --check` costs ~636 ms (100 files) and ~1,142 ms (14
+  bundled files) for the same per-file JSON cache reason.
+- Dirty/cold `format --check` pays for formatting every file and (on the
+  current base) the safety validation of each changed result; this is the
+  benchmark FR-3 targets.
+- Coverage plan generation is already ~53–65 ms warm but subprocess startup
+  adds ~0.7–1.1 s; coverage reporting is ~0.5–0.9 s per run.
+- Exit codes of 1 in lint/format/check scenarios are expected fixture content
+  outcomes (the bundled addons exceed the default `max-file-lines` rule and
+  11 bundled files are not gdformat-canonical; the synthetic fixtures use
+  spaces, which `gdformat` rewrites to tabs). Timings are still complete.
