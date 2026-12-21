@@ -14,21 +14,25 @@
 - **Covers:** FR-1, FR-2, FR-3, FR-7, AC-1, AC-2, AC-3
 - **Touches:** `src/gd_tools/lint_runner.py`, `src/gd_tools/format_runner.py`, `src/gd_tools/tool_cache_store.py` (new), `tests/unit/test_lint_runner.py`, `tests/unit/test_format_runner.py`, `tests/integration/test_lint_integration.py`, `tests/integration/test_format_integration.py`, `tests/unit/test_clean.py`, `conductor/tracks/20261222-lint-format-coverage-hot-paths/verification/`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_lint_runner.py tests/unit/test_format_runner.py tests/integration/test_lint_integration.py tests/integration/test_format_integration.py tests/unit/test_clean.py --no-cov -q`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P1.T1: Capture pre-change baseline benchmarks before edits** - covers: FR-7
-  - [ ] **P1.T1.1:** Run and record base timings for warm lint, dirty/cold format check, cold lint, coverage plan generation, check, and coverage reporting on the bundled `src/**/*.gd` fixture and synthetic 100-file fixture using the commands/environment documented in `verification/benchmarks.md`.
-  - [ ] **P1.T1.2:** Record baseline commands, Python/Godot/gdtoolkit versions, file counts, and raw timings in `conductor/tracks/20261222-lint-format-coverage-hot-paths/verification/benchmarks.md`.
-- [ ] **P1.T2: Cache tool-version lookups for lint and format** - covers: FR-1
-  - [ ] **P1.T2.1:** Add a process-local `lru_cache(maxsize=1)` (or equivalent) for `(gd_tools version, gdtoolkit version)` with preserved `"unknown"` fallback and a test hook/cache_clear path.
-  - [ ] **P1.T2.2:** Add unit tests proving repeated file processing calls `importlib.metadata.version` at most once per process and that missing metadata still yields stable `"unknown"` keys.
-- [ ] **P1.T3: Replace per-file lint/format JSON caches with SQLite WAL stores** - covers: FR-2
-  - [ ] **P1.T3.1:** Add `src/gd_tools/tool_cache_store.py` using stdlib `sqlite3` with schema versioning, WAL mode, busy timeout, atomic transactions, fail-open error handling, legacy `*.json` best-effort cleanup, and testable connection/error seams.
-  - [ ] **P1.T3.2:** Integrate the store into `lint_runner.py` and `format_runner.py`, preserving cache identity fields, fast-hit no-read/no-rewrite behavior, corrupt entry handling, and `.gd-tools/cache/{lint,format}/` directory layout.
-  - [ ] **P1.T3.3:** Add unit/integration tests for warm hits, invalidation on file/config/max-line/tool-version changes, corrupt/locked/unwritable cache fail-open, concurrent processes, legacy JSON cleanup, and `clean --cache`/`--all` inventory/removal parity.
-- [ ] **P1.T4: Skip format safety validation in check mode** - covers: FR-3
-  - [ ] **P1.T4.1:** Gate `check_formatting_safety` so `--check` returns changed without calling it while write mode still calls it before writing.
-  - [ ] **P1.T4.2:** Add unit tests proving `check=True` skips safety validation and write mode still invokes it.
+**Result:** verified
+**Checkpoint:** 98eeea7b
+**Evidence:** conductor/tracks/20261222-lint-format-coverage-hot-paths/verification/phase-1.md
+
+- [x] **P1.T1: Capture pre-change baseline benchmarks before edits** - covers: FR-7
+  - [x] **P1.T1.1:** Run and record base timings for warm lint, dirty/cold format check, cold lint, coverage plan generation, check, and coverage reporting on the bundled `src/**/*.gd` fixture and synthetic 100-file fixture using the commands/environment documented in `verification/benchmarks.md`.
+  - [x] **P1.T1.2:** Record baseline commands, Python/Godot/gdtoolkit versions, file counts, and raw timings in `conductor/tracks/20261222-lint-format-coverage-hot-paths/verification/benchmarks.md`.
+- [x] **P1.T2: Cache tool-version lookups for lint and format** - covers: FR-1
+  - [x] **P1.T2.1:** Add a process-local `lru_cache(maxsize=1)` (or equivalent) for `(gd_tools version, gdtoolkit version)` with preserved `"unknown"` fallback and a test hook/cache_clear path.
+  - [x] **P1.T2.2:** Add unit tests proving repeated file processing calls `importlib.metadata.version` at most once per process and that missing metadata still yields stable `"unknown"` keys.
+- [x] **P1.T3: Replace per-file lint/format JSON caches with SQLite WAL stores** - covers: FR-2
+  - [x] **P1.T3.1:** Add `src/gd_tools/tool_cache_store.py` using stdlib `sqlite3` with schema versioning, WAL mode, busy timeout, atomic transactions, fail-open error handling, legacy `*.json` best-effort cleanup, and testable connection/error seams.
+  - [x] **P1.T3.2:** Integrate the store into `lint_runner.py` and `format_runner.py`, preserving cache identity fields, fast-hit no-read/no-rewrite behavior, corrupt entry handling, and `.gd-tools/cache/{lint,format}/` directory layout.
+  - [x] **P1.T3.3:** Add unit/integration tests for warm hits, invalidation on file/config/max-line/tool-version changes, corrupt/locked/unwritable cache fail-open, concurrent processes, legacy JSON cleanup, and `clean --cache`/`--all` inventory/removal parity.
+- [x] **P1.T4: Skip format safety validation in check mode** - covers: FR-3
+  - [x] **P1.T4.1:** Gate `check_formatting_safety` so `--check` returns changed without calling it while write mode still calls it before writing.
+  - [x] **P1.T4.2:** Add unit tests proving `check=True` skips safety validation and write mode still invokes it.
 
 ## Phase 2: ProcessPoolExecutor for lint, format, and coverage plan generation
 

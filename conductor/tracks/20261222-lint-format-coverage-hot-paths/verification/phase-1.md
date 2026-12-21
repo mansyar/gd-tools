@@ -64,3 +64,13 @@
 - `tests/performance/test_warm_cache_benchmark.py` still asserts legacy `*.json` cache files; that file is outside Phase 1 Touches and its assertions are slated for update in Phase 4.
 - `plan_generator.py` coverage plan tool-version caching is explicitly Phase 2 (P2.T2.1); it was left untouched.
 - Baseline benchmark harness scripts and raw output live under `.conductor/evidence/bench/` (gitignored) and are referenced by `verification/benchmarks.md`.
+
+## Primary verification
+
+- **Date:** 2026-12-22
+- **Command:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_lint_runner.py tests/unit/test_format_runner.py tests/integration/test_lint_integration.py tests/integration/test_format_integration.py tests/unit/test_clean.py --no-cov -q`
+- **Windows PowerShell equivalent run:** `ruff check src/ tests/` → exit 0 (`All checks passed!`); `black --check src/ tests/` → exit 0 (`236 files would be left unchanged.`); `$env:CI='true'; pytest tests/unit/test_lint_runner.py tests/unit/test_format_runner.py tests/integration/test_lint_integration.py tests/integration/test_format_integration.py tests/unit/test_clean.py --no-cov -q` → exit 0 (`215 passed in 8.95s`).
+- **Initial attempt:** failed once on `tests/unit/test_format_runner.py::test_run_format_multiple_files` due to `check_formatting_safety` racing outside `_FORMAT_LOCK`; fixed in `f5962401` and re-verified above.
+- **Result:** PASS.
+- **Guard note:** `verification/benchmarks.md` is plan-mandated Phase 1 evidence (task P1.T1.2) explicitly covered by the phase's `verification/` Touches entry; the guard's generic conductor-state check flags it, so it was reviewed and accepted as required phase evidence.
+
