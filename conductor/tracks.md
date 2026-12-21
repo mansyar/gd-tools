@@ -412,4 +412,4 @@ _Archived tracks live in `./archive/`._
 - [x] **Track: Upgrade HTML coverage report with full source context and multi-format output** — [20261219-html-coverage-full-source-multi-format](./archive/20261219-html-coverage-full-source-multi-format/index.md) — feature — medium
 
 - [x] **Track: Prepare v1.0.0 release readiness, CI hardening, and docs truth pass** — [20261219-v1-0-0-release-readiness](./archive/20261219-v1-0-0-release-readiness/index.md) — chore — high
-- [ ] **Track: Fast CLI startup, lazy Click loading, non-blocking update check, and parallel doctor/init** — [20261221-fast-cli-startup-lazy-loading](./tracks/20261221-fast-cli-startup-lazy-loading/index.md) — refactor — high
+- [~] **Track: Fast CLI startup, lazy Click loading, non-blocking update check, and parallel doctor/init** — [20261221-fast-cli-startup-lazy-loading](./tracks/20261221-fast-cli-startup-lazy-loading/index.md) — refactor — high

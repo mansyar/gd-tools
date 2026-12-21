@@ -1,6 +1,6 @@
 # Fast CLI startup, lazy Click loading, non-blocking update check, and parallel doctor/init — Implementation Plan
 
-> **Branch:** `refactor/20261221-fast-cli-startup-lazy-loading`
+> **Branch:** `t3/fast-cli-startup-lazy-loading`
 > **Base:** `main` @ `5973e0c44522eca3e6eccbbc827d16081396e665`
 >
 > Phase states are `pending`, `in_progress`, `verified`, `failed`, or `blocked`.
