@@ -33,20 +33,20 @@
 - **Covers:** FR-4, FR-8, NFR-4, NFR-6, AC-5, AC-6, AC-11
 - **Touches:** `src/gd_tools/update_check.py`, `pyproject.toml`, `docs/CONTRIBUTING.md`, `docs/TESTING_STRATEGY.md`, `docs/TDD.md`, `tests/unit/test_update_check.py`, `tests/unit/conftest.py`, `tests/unit/test_cli_json.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_update_check.py tests/unit/test_cli_json.py tests/unit/test_cli.py -q`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P2.T1: Implement stdlib fetch and atomic cache refresh worker** — covers: FR-4
-  - [ ] **P2.T1.1: Replace `requests` with `urllib.request` in `_fetch_latest_version` and make `_write_cache` atomic (temp file + replace)** — covers: FR-4, AC-5, AC-6
-  - [ ] **P2.T1.2: Add refresh worker entrypoint and detached spawn helper with platform-safe flags** — covers: FR-4, NFR-4, NFR-6
-- [ ] **P2.T2: Make `check_for_update` non-blocking and preserve suppression rules** — covers: FR-4
-  - [ ] **P2.T2.1: Read fresh cache for current notice; schedule refresh only when cache is missing/stale/corrupt** — covers: FR-4, AC-5
-  - [ ] **P2.T2.2: Preserve JSON/quiet/env/dev-version suppression and silent failure behavior** — covers: FR-4, AC-5
-- [ ] **P2.T3: Rewrite update-check and CLI tests** — covers: FR-4
-  - [ ] **P2.T3.1: Replace `requests` mocks with urllib/refresh-spawn mocks and cover fresh/stale/corrupt/offline/atomic cases** — covers: AC-5, AC-6
-  - [ ] **P2.T3.2: Assert no network, output, envelope, or exit-code change from update check** — covers: AC-5, AC-6
-- [ ] **P2.T4: Remove unused `requests` dependency and refresh developer docs** — covers: FR-8
-  - [ ] **P2.T4.1: Delete `requests` from `pyproject.toml` runtime dependencies after confirming no `src/` import remains** — covers: FR-8, AC-11
-  - [ ] **P2.T4.2: Update mocking/dependency references in `docs/CONTRIBUTING.md`, `docs/TESTING_STRATEGY.md`, and `docs/TDD.md`** — covers: FR-8, AC-11
+- [x] **P2.T1: Implement stdlib fetch and atomic cache refresh worker** — covers: FR-4
+  - [x] **P2.T1.1: Replace `requests` with `urllib.request` in `_fetch_latest_version` and make `_write_cache` atomic (temp file + replace)** — covers: FR-4, AC-5, AC-6
+  - [x] **P2.T1.2: Add refresh worker entrypoint and detached spawn helper with platform-safe flags** — covers: FR-4, NFR-4, NFR-6
+- [x] **P2.T2: Make `check_for_update` non-blocking and preserve suppression rules** — covers: FR-4
+  - [x] **P2.T2.1: Read fresh cache for current notice; schedule refresh only when cache is missing/stale/corrupt** — covers: FR-4, AC-5
+  - [x] **P2.T2.2: Preserve JSON/quiet/env/dev-version suppression and silent failure behavior** — covers: FR-4, AC-5
+- [x] **P2.T3: Rewrite update-check and CLI tests** — covers: FR-4
+  - [x] **P2.T3.1: Replace `requests` mocks with urllib/refresh-spawn mocks and cover fresh/stale/corrupt/offline/atomic cases** — covers: AC-5, AC-6
+  - [x] **P2.T3.2: Assert no network, output, envelope, or exit-code change from update check** — covers: AC-5, AC-6
+- [x] **P2.T4: Remove unused `requests` dependency and refresh developer docs** — covers: FR-8
+  - [x] **P2.T4.1: Delete `requests` from `pyproject.toml` runtime dependencies after confirming no `src/` import remains** — covers: FR-8, AC-11
+  - [x] **P2.T4.2: Update mocking/dependency references in `docs/CONTRIBUTING.md`, `docs/TESTING_STRATEGY.md`, and `docs/TDD.md`** — covers: FR-8, AC-11
 
 ## Phase 3: Godot Version Cache and Parallel In-Process Doctor
 
