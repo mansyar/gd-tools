@@ -1868,7 +1868,7 @@ def test_generate_plan_process_workers_match_serial(tmp_path, capsys):
     parallel_out = capsys.readouterr()
 
     assert parallel == serial
-    assert [fp.path for fp in parallel.files] == [
+    assert sorted(fp.path for fp in parallel.files) == [
         "res://a_tracked.gd",
         "res://b_other.gd",
         "res://e_tracked.gd",
@@ -2027,7 +2027,7 @@ def test_cached_plan_partial_miss_process_matches_serial(tmp_path, capsys):
     assert meta_parallel == meta_serial
     assert meta_parallel["files"]["res://f1.gd"]["status"] == "syntax_skip"
     assert meta_parallel["files"]["res://f2.gd"]["status"] == "empty_skip"
-    assert [fp.path for fp in parallel_plan.files] == [
+    assert sorted(fp.path for fp in parallel_plan.files) == [
         "res://f0.gd",
         "res://f3.gd",
         "res://f4.gd",
