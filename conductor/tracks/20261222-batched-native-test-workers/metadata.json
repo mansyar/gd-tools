@@ -1,0 +1,31 @@
+{
+  "id": "20261222-batched-native-test-workers",
+  "title": "Batched multi-suite native test workers, smart import cache, and flat-array coverage collector",
+  "type": "feature",
+  "status": "new",
+  "priority": "high",
+  "depends_on": [],
+  "created_at": "2026-12-21T23:06:17Z",
+  "updated_at": "2026-12-21T23:06:17Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "feat/20261222-batched-native-test-workers",
+  "base_branch": "main",
+  "base_sha": "93cfde513d50bcac7a6d8059260caa416d916042",
+  "progress": {
+    "phases_total": 6,
+    "phases_verified": 0,
+    "tasks_total": 64,
+    "tasks_done": 0
+  },
+  "last_checkpoint": null,
+  "review_verdict": null,
+  "review_rounds": 0,
+  "doc_sync": "pending",
+  "pr_url": null,
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": null,
+  "archive_path": null
+}
