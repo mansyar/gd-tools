@@ -43,20 +43,30 @@ COVERAGE_CORE = (
 )
 
 
-def _prepare_project(tmp_path: Path, godot_bin: str) -> Path:
-    """Copy the clean fixture and import the native addon class cache."""
-    project = tmp_path / "native_test_project"
-    shutil.copytree(NATIVE_FIXTURE, project)
-    shutil.copytree(NATIVE_ADDON, project / "addons" / "gd-tools-test")
-    (project / "addons" / "gd-tools-coverage").mkdir(
+@pytest.fixture(scope="session")
+def native_project_template(godot_bin, tmp_path_factory) -> Path:
+    """Build one pristine, pre-imported native project per worker session."""
+    template = (
+        tmp_path_factory.mktemp("native_template") / "native_test_project"
+    )
+    shutil.copytree(NATIVE_FIXTURE, template)
+    shutil.copytree(NATIVE_ADDON, template / "addons" / "gd-tools-test")
+    (template / "addons" / "gd-tools-coverage").mkdir(
         parents=True, exist_ok=True
     )
     shutil.copy2(
         COVERAGE_CORE,
-        project / "addons" / "gd-tools-coverage" / "coverage_core.gd",
+        template / "addons" / "gd-tools-coverage" / "coverage_core.gd",
     )
 
-    import_godot_project(godot_bin, project)
+    import_godot_project(godot_bin, template)
+    return template
+
+
+def _prepare_project(template: Path, tmp_path: Path) -> Path:
+    """Copy the imported session template into an isolated per-test project."""
+    project = tmp_path / "native_test_project"
+    shutil.copytree(template, project, symlinks=False)
     return project
 
 
@@ -107,20 +117,11 @@ def _run_native_manifest(
     )
 
 
-def test_native_fixture_loads_without_gut(godot_bin, tmp_path):
+def test_native_fixture_loads_without_gut(
+    godot_bin, tmp_path, native_project_template
+):
     """A native fixture must load without a GUT installation."""
-    project = tmp_path / "native_test_project"
-    shutil.copytree(NATIVE_FIXTURE, project)
-    shutil.copytree(NATIVE_ADDON, project / "addons" / "gd-tools-test")
-    (project / "addons" / "gd-tools-coverage").mkdir(
-        parents=True, exist_ok=True
-    )
-    shutil.copy2(
-        COVERAGE_CORE,
-        project / "addons" / "gd-tools-coverage" / "coverage_core.gd",
-    )
-
-    import_godot_project(godot_bin, project)
+    project = _prepare_project(native_project_template, tmp_path)
 
     result = subprocess.run(
         [
@@ -215,9 +216,11 @@ def _single_failure(payload, name):
     return failures[0]
 
 
-def test_native_new_assertions_pass_on_satisfying_input(godot_bin, tmp_path):
+def test_native_new_assertions_pass_on_satisfying_input(
+    godot_bin, tmp_path, native_project_template
+):
     """Every GUT-core assertion passes when its contract is satisfied (R5)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "satisfying.json"
     result = _run_native_manifest(
         project,
@@ -240,10 +243,10 @@ def test_native_new_assertions_pass_on_satisfying_input(godot_bin, tmp_path):
 
 
 def test_native_new_assertions_report_values_and_message_detail(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """A violated assertion reports values and names the specific detail (R5, R6)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "violated.json"
     result = _run_native_manifest(
         project,
@@ -301,9 +304,11 @@ def test_native_new_assertions_report_values_and_message_detail(
         assert failure["expected"] != "", name
 
 
-def test_native_assertions_are_attributed_to_user_code(godot_bin, tmp_path):
+def test_native_assertions_are_attributed_to_user_code(
+    godot_bin, tmp_path, native_project_template
+):
     """A new assertion is attributed to the user's line, not the base class (R6)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "attributed.json"
     _run_native_manifest(
         project,
@@ -327,10 +332,10 @@ def test_native_assertions_are_attributed_to_user_code(godot_bin, tmp_path):
 
 
 def test_native_assertion_type_mismatch_fails_the_test_not_the_run(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """A wrong-typed argument fails the test; it must never escalate the run (R4)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "type-safety.json"
     result = _run_native_manifest(
         project,
@@ -393,7 +398,7 @@ ACCEPTING_ELEMENT_METHOD = (
 
 
 def test_native_membership_element_mismatch_fails_the_test_not_the_run(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """A wrong-typed membership ELEMENT fails the test; it must not raise (R4).
 
@@ -404,7 +409,7 @@ def test_native_membership_element_mismatch_fails_the_test_not_the_run(
     message described the wrong problem and stderr carried a SCRIPT ERROR that
     the engine-diagnostics capture could not see.
     """
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "element-mismatch.json"
     result = _run_native_manifest(
         project,
@@ -450,7 +455,9 @@ def test_native_membership_element_mismatch_fails_the_test_not_the_run(
     assert passing["status"] == "passed", passing
 
 
-def test_native_script_errors_are_captured_and_escalate(godot_bin, tmp_path):
+def test_native_script_errors_are_captured_and_escalate(
+    godot_bin, tmp_path, native_project_template
+):
     """A GDScript SCRIPT ERROR must be captured and must exit 2.
 
     Found by code review: `_capture_engine_diagnostics` matched only lines
@@ -459,7 +466,7 @@ def test_native_script_errors_are_captured_and_escalate(godot_bin, tmp_path):
     ignored, so `engine_errors` stayed empty and the exit-2 escalation that is
     supposed to catch a broken run never fired.
     """
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "script-error.json"
     result = _run_native_manifest(
         project,
@@ -490,9 +497,11 @@ def test_native_script_errors_are_captured_and_escalate(godot_bin, tmp_path):
     assert "test_after_the_error_also_reports" in names, names
 
 
-def test_native_runner_executes_manifest(godot_bin, tmp_path):
+def test_native_runner_executes_manifest(
+    godot_bin, tmp_path, native_project_template
+):
     """The native runner executes sync/async tests from a manifest."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     manifest_path = tmp_path / "manifest.json"
     result_path = tmp_path / "native-result.json"
     manifest_path.write_text(
@@ -549,9 +558,11 @@ def test_native_runner_executes_manifest(godot_bin, tmp_path):
     assert all(test["status"] == "passed" for test in payload["tests"])
 
 
-def test_native_runner_runs_lifecycle_hooks_after_failure(godot_bin, tmp_path):
+def test_native_runner_runs_lifecycle_hooks_after_failure(
+    godot_bin, tmp_path, native_project_template
+):
     """Lifecycle hooks run in order and cleanup follows a failed test."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     manifest_path = tmp_path / "lifecycle-manifest.json"
     result_path = tmp_path / "lifecycle-result.json"
     manifest_path.write_text(
@@ -619,10 +630,10 @@ def test_native_runner_runs_lifecycle_hooks_after_failure(godot_bin, tmp_path):
 
 
 def test_native_runner_reports_lifecycle_failures_and_preserves_suite_state(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """Setup/teardown failures and suite state affect the native result."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     manifest = {
         "protocol_version": 4,
         "project_root": str(project),
@@ -669,10 +680,10 @@ def test_native_runner_reports_lifecycle_failures_and_preserves_suite_state(
 
 
 def test_native_runner_bounds_lifecycle_timeout_and_runs_cleanup(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """A hanging setup hook is bounded and cleanup still runs."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     manifest = {
         "protocol_version": 4,
         "project_root": str(project),
@@ -712,9 +723,11 @@ def test_native_runner_bounds_lifecycle_timeout_and_runs_cleanup(
     ).splitlines() == ["after_each"]
 
 
-def test_native_runner_captures_engine_errors_and_warnings(godot_bin, tmp_path):
+def test_native_runner_captures_engine_errors_and_warnings(
+    godot_bin, tmp_path, native_project_template
+):
     """Godot engine diagnostics fail the run and appear in native JSON."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     manifest = {
         "protocol_version": 4,
         "project_root": str(project),
@@ -750,9 +763,11 @@ def test_native_runner_captures_engine_errors_and_warnings(godot_bin, tmp_path):
     )
 
 
-def test_native_assertions_report_values_and_source(godot_bin, tmp_path):
+def test_native_assertions_report_values_and_source(
+    godot_bin, tmp_path, native_project_template
+):
     """Assertion failures include values, message, and source location."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     manifest_path = tmp_path / "assertion-manifest.json"
     result_path = tmp_path / "assertion-result.json"
     manifest_path.write_text(
@@ -805,9 +820,11 @@ def test_native_assertions_report_values_and_source(godot_bin, tmp_path):
     assert failure["line"] > 0
 
 
-def test_native_skipped_tests_report_status_and_reason(godot_bin, tmp_path):
+def test_native_skipped_tests_report_status_and_reason(
+    godot_bin, tmp_path, native_project_template
+):
     """A skip reports `skipped` with its reason and does not consume a retry."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "skip-status-result.json"
     result = _run_native_manifest(
         project,
@@ -849,9 +866,11 @@ def test_native_skipped_tests_report_status_and_reason(godot_bin, tmp_path):
     assert pending["message"] == "alias path"
 
 
-def test_native_post_skip_assertions_are_discarded(godot_bin, tmp_path):
+def test_native_post_skip_assertions_are_discarded(
+    godot_bin, tmp_path, native_project_template
+):
     """A failure recorded after a skip is discarded; one before it survives."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "skip-guard-result.json"
     result = _run_native_manifest(
         project,
@@ -893,9 +912,11 @@ def test_native_post_skip_assertions_are_discarded(godot_bin, tmp_path):
     )
 
 
-def test_native_all_skipped_suite_exits_zero(godot_bin, tmp_path):
+def test_native_all_skipped_suite_exits_zero(
+    godot_bin, tmp_path, native_project_template
+):
     """A suite whose every test skips does not escalate the run."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "all-skip-result.json"
     result = _run_native_manifest(
         project,
@@ -932,9 +953,11 @@ def test_native_all_skipped_suite_exits_zero(godot_bin, tmp_path):
     assert all(test["status"] == "skipped" for test in payload["tests"])
 
 
-def test_native_runner_emits_structured_events(godot_bin, tmp_path):
+def test_native_runner_emits_structured_events(
+    godot_bin, tmp_path, native_project_template
+):
     """The runner writes parseable NDJSON lifecycle events when requested."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     manifest_path = tmp_path / "event-manifest.json"
     result_path = tmp_path / "event-result.json"
     events_path = tmp_path / "events.ndjson"
@@ -994,9 +1017,11 @@ def test_native_runner_emits_structured_events(godot_bin, tmp_path):
     assert all(event["worker_slot"] == 0 for event in events)
 
 
-def test_native_runner_events_carry_env_suite_identity(godot_bin, tmp_path):
+def test_native_runner_events_carry_env_suite_identity(
+    godot_bin, tmp_path, native_project_template
+):
     """Env-provided suite name and worker slot are stamped into events."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     manifest_path = tmp_path / "slot-manifest.json"
     result_path = tmp_path / "slot-result.json"
     events_path = tmp_path / "slot-events.ndjson"
@@ -1052,9 +1077,11 @@ def test_native_runner_events_carry_env_suite_identity(godot_bin, tmp_path):
     assert all(event["worker_slot"] == 3 for event in events)
 
 
-def test_native_runner_marks_timed_out_tests(godot_bin, tmp_path):
+def test_native_runner_marks_timed_out_tests(
+    godot_bin, tmp_path, native_project_template
+):
     """A test exceeding its manifest timeout gets a timeout result."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     manifest_path = tmp_path / "timeout-manifest.json"
     result_path = tmp_path / "timeout-result.json"
     manifest_path.write_text(
@@ -1109,10 +1136,10 @@ def test_native_runner_marks_timed_out_tests(godot_bin, tmp_path):
 
 
 def test_native_runner_retries_failed_test_with_fresh_instance(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """Retry settings create a fresh attempt and report the attempt count."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     retry_script = project / "test" / "retry_suite.gd"
     # Count attempts through a marker file instead of a script static var:
     # Godot 4.7 intermittently crashes on exit (0xC0000005) when a suite
@@ -1155,10 +1182,10 @@ def test_native_runner_retries_failed_test_with_fresh_instance(
 
 
 def test_native_runner_reports_timeout_recovery_first_failure(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """A timeout recovered by a retry carries the attempt-1 timeout message."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     timeout_script = project / "test" / "timeout_recovery_suite.gd"
     # Marker file pattern: attempt 1 sleeps past the per-test timeout after
     # writing the marker, attempt 2 sees the marker and passes immediately.
@@ -1205,9 +1232,11 @@ def test_native_runner_reports_timeout_recovery_first_failure(
     assert first_failure.startswith("Test timed out after")
 
 
-def test_native_runner_supports_async_helpers(godot_bin, tmp_path):
+def test_native_runner_supports_async_helpers(
+    godot_bin, tmp_path, native_project_template
+):
     """Native tests can await process, physics, timer, and signal events."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     manifest_path = tmp_path / "async-manifest.json"
     result_path = tmp_path / "async-result.json"
     manifest_path.write_text(
@@ -1270,9 +1299,11 @@ BOUNDED_WAIT_METHODS = [
 ]
 
 
-def test_native_wait_for_signal_is_bounded(godot_bin, tmp_path):
+def test_native_wait_for_signal_is_bounded(
+    godot_bin, tmp_path, native_project_template
+):
     """A signal wait returns a real bool, resolves early, and records nothing."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     manifest_path = tmp_path / "bounded-wait-manifest.json"
     result_path = tmp_path / "bounded-wait-result.json"
     manifest_path.write_text(
@@ -1400,9 +1431,11 @@ def _run_suite_timeout_manifest(project, godot_bin, tmp_path, tag, test_specs):
 SUITE_TIMEOUT_PROBE = "test_before_all_really_completed"
 
 
-def test_native_suite_budget_ignores_declaration_order(godot_bin, tmp_path):
+def test_native_suite_budget_ignores_declaration_order(
+    godot_bin, tmp_path, native_project_template
+):
     """The suite budget is the maximum declared timeout, not the first one."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
 
     # Same multiset of timeouts, opposite order. `_suite_timeout` returns
     # inside its first loop iteration, so the smallest-first run gets a
@@ -1443,9 +1476,11 @@ def test_native_suite_budget_ignores_declaration_order(godot_bin, tmp_path):
     assert probe_outcome(small_first) == probe_outcome(large_first)
 
 
-def test_native_empty_suite_keeps_default_budget(godot_bin, tmp_path):
+def test_native_empty_suite_keeps_default_budget(
+    godot_bin, tmp_path, native_project_template
+):
     """An empty suite still gets the default budget, not a zero floor."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
 
     payload = _run_suite_timeout_manifest(
         project, godot_bin, tmp_path, "empty", []
@@ -1469,9 +1504,11 @@ def test_native_empty_suite_keeps_default_budget(godot_bin, tmp_path):
     )
 
 
-def test_native_orchestrator_runs_multiple_real_suites(godot_bin, tmp_path):
+def test_native_orchestrator_runs_multiple_real_suites(
+    godot_bin, tmp_path, native_project_template
+):
     """The Python orchestrator aggregates isolated real Godot processes."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     suites = [
         NativeSuite(
             name="NativeFixtureSuite",
@@ -1502,9 +1539,11 @@ def test_native_orchestrator_runs_multiple_real_suites(godot_bin, tmp_path):
     assert all(test.first_failure_message == "" for test in result.tests)
 
 
-def test_native_orchestrator_continues_after_process_crash(godot_bin, tmp_path):
+def test_native_orchestrator_continues_after_process_crash(
+    godot_bin, tmp_path, native_project_template
+):
     """A crashed suite is recorded without hiding later suite results."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     crash_script = project / "test" / "native_crash_suite.gd"
     crash_script.write_text(
         "extends GdToolsTest\n\n\n"
@@ -1544,10 +1583,10 @@ def test_native_orchestrator_continues_after_process_crash(godot_bin, tmp_path):
 
 
 def test_native_command_runs_real_suite_and_writes_junit(
-    godot_bin, tmp_path, monkeypatch
+    godot_bin, tmp_path, monkeypatch, native_project_template
 ):
     """The native CLI adapter runs a real suite and produces JUnit output."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     monkeypatch.chdir(project)
     config = GdToolsConfig(
         godot=GodotConfig(binary=godot_bin),
@@ -1570,10 +1609,10 @@ def test_native_command_runs_real_suite_and_writes_junit(
 
 
 def test_native_command_runs_plain_suite_through_preflight(
-    godot_bin, tmp_path, monkeypatch
+    godot_bin, tmp_path, monkeypatch, native_project_template
 ):
     """Plain native suites pass through preflight with default headless mode."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     monkeypatch.chdir(project)
     config = GdToolsConfig(
         godot=GodotConfig(binary=godot_bin),
@@ -1634,9 +1673,11 @@ def test_native_command_runs_plain_suite_through_preflight(
 
 
 @pytest.mark.e2e_smoke
-def test_native_command_runs_real_coverage(godot_bin, tmp_path, monkeypatch):
+def test_native_command_runs_real_coverage(
+    godot_bin, tmp_path, monkeypatch, native_project_template
+):
     """The native CLI adapter reuses the existing coverage report pipeline."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     monkeypatch.chdir(project)
     config = GdToolsConfig(
         godot=GodotConfig(binary=godot_bin),
@@ -1656,9 +1697,11 @@ def test_native_command_runs_real_coverage(godot_bin, tmp_path, monkeypatch):
     assert (project / ".gd-tools" / "coverage" / "plan.json").is_file()
 
 
-def test_native_runner_collects_line_and_branch_coverage(godot_bin, tmp_path):
+def test_native_runner_collects_line_and_branch_coverage(
+    godot_bin, tmp_path, native_project_template
+):
     """Native coverage records statement and branch hits without GUT."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     plan_path = tmp_path / "native-plan.json"
     coverage_path = tmp_path / "native-coverage.json"
     result_path = tmp_path / "coverage-result.json"
@@ -1763,7 +1806,7 @@ def test_native_runner_collects_line_and_branch_coverage(godot_bin, tmp_path):
 
 
 def test_native_coverage_warns_and_continues_past_uninstrumentable_target(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """A target that cannot be instrumented warns, is skipped, and the rest run.
 
@@ -1787,7 +1830,7 @@ def test_native_coverage_warns_and_continues_past_uninstrumentable_target(
     a per-target problem must be a WARNING, never an ERROR, or the runner's
     error promotion escalates the whole run to exit 2.
     """
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     (project / "scripts" / "never_called.gd").write_text(
         "extends RefCounted\n\n\nfunc unused() -> int:\n\treturn 1\n",
         encoding="utf-8",
@@ -1931,7 +1974,7 @@ def test_native_coverage_warns_and_continues_past_uninstrumentable_target(
 
 
 def test_native_coverage_demotes_activation_engine_errors_when_target_fails_to_load(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """A target that loads badly warns and continues; the run still exits 0.
 
@@ -1945,7 +1988,7 @@ def test_native_coverage_demotes_activation_engine_errors_when_target_fails_to_l
     though the collector behaved correctly. Legacy (GUT) exits 0 for the same
     scenario, and the two runtimes must agree.
     """
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     (project / "scripts" / "broken.gd").write_text(
         'const Gone = preload("res://scripts/gone.gd")\n\n\n'
         "func triple(value: int) -> int:\n\treturn value * 3\n",
@@ -2086,7 +2129,9 @@ def _plan_for_subject(project: Path, tmp_path: Path, plan_path: Path):
     return document["files"][0]
 
 
-def test_native_coverage_annotates_inferred_declarations(godot_bin, tmp_path):
+def test_native_coverage_annotates_inferred_declarations(
+    godot_bin, tmp_path, native_project_template
+):
     """A plan carrying warning_ignores instruments a wrapped ``:=`` file.
 
     Godot treats INFERENCE_ON_VARIANT as an error by default. When the
@@ -2098,7 +2143,7 @@ def test_native_coverage_annotates_inferred_declarations(godot_bin, tmp_path):
     annotation on the same line so the script compiles and both ternary
     arms record distinct hits.
     """
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     (project / "scripts" / "inferred_subject.gd").write_text(
         INFERRED_SUBJECT, encoding="utf-8"
     )
@@ -2161,7 +2206,9 @@ def test_native_coverage_annotates_inferred_declarations(godot_bin, tmp_path):
         assert hits[str(statement_id)] > 0, hits
 
 
-def test_coverage_repro_omission_classes_from_bug_report(godot_bin, tmp_path):
+def test_coverage_repro_omission_classes_from_bug_report(
+    godot_bin, tmp_path, native_project_template
+):
     """Repro fixture for the two omission classes in the adoption report.
 
     Class 1 was a ``var x := <wrapped ternary>`` failing to reload under
@@ -2175,7 +2222,7 @@ def test_coverage_repro_omission_classes_from_bug_report(godot_bin, tmp_path):
     too: the suite loads a consumer that preloads the definition module,
     so the engine log will show whether reload refusal is real.
     """
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     (project / "scripts" / "waypoint_data.gd").write_text(
         "class_name TrackWaypoints\n"
         "extends RefCounted\n"
@@ -2293,7 +2340,9 @@ def test_coverage_repro_omission_classes_from_bug_report(godot_bin, tmp_path):
     assert hits_by_file[subject_id][str(arms["ternary_false"])] > 0
 
 
-def test_native_omission_reports_reload_error_code(godot_bin, tmp_path):
+def test_native_omission_reports_reload_error_code(
+    godot_bin, tmp_path, native_project_template
+):
     """A reload failure records its error code instead of a vague reason.
 
     Without the plan's ``warning_ignores`` (e.g. a plan produced before the
@@ -2302,7 +2351,7 @@ def test_native_omission_reports_reload_error_code(godot_bin, tmp_path):
     fix that points at the real mechanism — rather than telling the user
     to fix their own syntax, which is not broken.
     """
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     (project / "scripts" / "inferred_subject.gd").write_text(
         INFERRED_SUBJECT, encoding="utf-8"
     )
@@ -2396,9 +2445,11 @@ SCRIPT_ERROR_METHODS = [
 ]
 
 
-def test_native_aborted_test_is_reported_as_error(godot_bin, tmp_path):
+def test_native_aborted_test_is_reported_as_error(
+    godot_bin, tmp_path, native_project_template
+):
     """A script runtime error mid-test-body must not be reported as passed."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "script-error.json"
     result = _run_native_manifest(
         project,
@@ -2429,9 +2480,11 @@ def test_native_aborted_test_is_reported_as_error(godot_bin, tmp_path):
     assert survivor["status"] == "passed", survivor["message"]
 
 
-def test_native_stub_matching_and_recording(godot_bin, tmp_path):
+def test_native_stub_matching_and_recording(
+    godot_bin, tmp_path, native_project_template
+):
     """stub() chains follow the spec's matching precedence and record calls."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "stubbing.json"
     result = _run_native_manifest(
         project,
@@ -2484,9 +2537,9 @@ CALL_ASSERTION_METHODS = [
 ]
 
 
-def test_native_call_assertions(godot_bin, tmp_path):
+def test_native_call_assertions(godot_bin, tmp_path, native_project_template):
     """assert_called*/assert_call_* assertions read recorded double calls."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "call-assertions.json"
     result = _run_native_manifest(
         project,
@@ -2519,9 +2572,11 @@ VALIDATION_METHODS = [
 ]
 
 
-def test_native_mock_fail_fast_validation(godot_bin, tmp_path):
+def test_native_mock_fail_fast_validation(
+    godot_bin, tmp_path, native_project_template
+):
     """Invalid mocking usage fails the test immediately with diagnostics."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "validation.json"
     result = _run_native_manifest(
         project,
@@ -2543,9 +2598,11 @@ def test_native_mock_fail_fast_validation(godot_bin, tmp_path):
         assert entry["status"] == "passed", (entry["name"], entry["message"])
 
 
-def test_native_double_and_partial_double_semantics(godot_bin, tmp_path):
+def test_native_double_and_partial_double_semantics(
+    godot_bin, tmp_path, native_project_template
+):
     """double()/partial_double() follow GUT semantics for unstubbed calls."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "mocking.json"
     result = _run_native_manifest(
         project,
@@ -2574,13 +2631,15 @@ def _parameters_manifest(project, path, suite_name, tests):
     return manifest
 
 
-def test_native_runner_expands_parameterized_cases(godot_bin, tmp_path):
+def test_native_runner_expands_parameterized_cases(
+    godot_bin, tmp_path, native_project_template
+):
     """Each value set becomes a first-class case with its own result entry.
 
     Cases run in declaration order, each with its own lifecycle hooks, and
     a failing case fails only itself.
     """
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     manifest = _parameters_manifest(
         project,
         "res://test/parameterize_suite.gd",
@@ -2616,10 +2675,10 @@ def test_native_runner_expands_parameterized_cases(godot_bin, tmp_path):
 
 
 def test_native_runner_parameterizes_async_methods_and_unstable_values(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """Async methods parameterize identically; unstable values use indexes."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     manifest = _parameters_manifest(
         project,
         "res://test/parameterize_suite.gd",
@@ -2657,9 +2716,11 @@ def test_native_runner_parameterizes_async_methods_and_unstable_values(
     assert all(entry["status"] == "passed" for entry in payload["tests"])
 
 
-def test_native_runner_expands_use_parameters_cases(godot_bin, tmp_path):
+def test_native_runner_expands_use_parameters_cases(
+    godot_bin, tmp_path, native_project_template
+):
     """use_parameters cases resolve the current value inside the test body."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     manifest = _parameters_manifest(
         project,
         "res://test/use_parameters_suite.gd",
@@ -2702,10 +2763,10 @@ def test_native_runner_expands_use_parameters_cases(godot_bin, tmp_path):
 
 
 def test_native_runner_skips_parameterized_test_without_values(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """An empty values list marks the test skipped with an explicit reason."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     manifest = _parameters_manifest(
         project,
         "res://test/parameterize_suite.gd",
@@ -2732,10 +2793,10 @@ def test_native_runner_skips_parameterized_test_without_values(
 
 
 def test_native_command_selects_single_parameterized_case(
-    godot_bin, tmp_path, monkeypatch
+    godot_bin, tmp_path, monkeypatch, native_project_template
 ):
     """``--test name[case]`` runs exactly the matching case end to end."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     monkeypatch.chdir(project)
     config = GdToolsConfig(
         godot=GodotConfig(binary=godot_bin),
@@ -2760,7 +2821,7 @@ def test_native_command_selects_single_parameterized_case(
 
 
 def test_native_command_covers_parameterized_cases(
-    godot_bin, tmp_path, monkeypatch
+    godot_bin, tmp_path, monkeypatch, native_project_template
 ):
     """Coverage data is produced for a run containing parameterized cases.
 
@@ -2768,7 +2829,7 @@ def test_native_command_covers_parameterized_cases(
     case of a parameterized method contributes hits without per-case
     attribution plumbing. The suite deliberately includes failing cases.
     """
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     monkeypatch.chdir(project)
     config = GdToolsConfig(
         godot=GodotConfig(binary=godot_bin),
@@ -2791,14 +2852,16 @@ def test_native_command_covers_parameterized_cases(
     assert payload.get("files"), payload
 
 
-def test_native_suite_skip_in_before_all_skips_every_test(godot_bin, tmp_path):
+def test_native_suite_skip_in_before_all_skips_every_test(
+    godot_bin, tmp_path, native_project_template
+):
     """skip_test() in before_all marks every suite test skipped with the reason.
 
     Per-test entries are still produced (including each expanded
     parameterized case), no test body or hook ever runs, and a skip
     consumes no retry.
     """
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "suite-skip-result.json"
     result = _run_native_manifest(
         project,
@@ -2847,7 +2910,7 @@ def test_native_suite_skip_in_before_all_skips_every_test(godot_bin, tmp_path):
 
 @pytest.mark.e2e_smoke
 def test_native_parallel_run_matches_sequential_outcomes(
-    godot_bin, tmp_path, monkeypatch
+    godot_bin, tmp_path, monkeypatch, native_project_template
 ):
     """A parallel CLI run produces the same outcomes as the sequential run.
 
@@ -2855,7 +2918,7 @@ def test_native_parallel_run_matches_sequential_outcomes(
     coverage report must be structurally identical across both modes on
     the same fixture project.
     """
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     shutil.rmtree(project / "test")
     (project / "test").mkdir()
     suite_names = [
@@ -2915,7 +2978,7 @@ def test_native_parallel_run_matches_sequential_outcomes(
 
 
 def test_parallel_retry_flaky_metadata_survives_merge(
-    godot_bin, tmp_path, monkeypatch
+    godot_bin, tmp_path, monkeypatch, native_project_template
 ):
     """Flaky tests from parallel workers keep retry metadata after the merge.
 
@@ -2924,7 +2987,7 @@ def test_parallel_retry_flaky_metadata_survives_merge(
     terminal panel can list every flaky test regardless of which worker
     ran it.
     """
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     shutil.rmtree(project / "test")
     (project / "test").mkdir()
     for index in range(2):
@@ -3010,9 +3073,11 @@ def _signal_assertion_manifest(
     }
 
 
-def test_native_signal_watch_captures_emissions(godot_bin, tmp_path):
+def test_native_signal_watch_captures_emissions(
+    godot_bin, tmp_path, native_project_template
+):
     """watch_signals captures emissions for node and refcounted targets."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "signal-passing.json"
     result = _run_native_manifest(
         project,
@@ -3028,9 +3093,11 @@ def test_native_signal_watch_captures_emissions(godot_bin, tmp_path):
         assert entry["status"] == "passed", (entry["name"], entry["message"])
 
 
-def test_native_signal_assertions_fail_with_capture_detail(godot_bin, tmp_path):
+def test_native_signal_assertions_fail_with_capture_detail(
+    godot_bin, tmp_path, native_project_template
+):
     """A violated signal assertion records one failure naming the signal."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "signal-failing.json"
     result = _run_native_manifest(
         project,
@@ -3054,9 +3121,11 @@ def test_native_signal_assertions_fail_with_capture_detail(godot_bin, tmp_path):
         assert signal_name in failure["message"], failure
 
 
-def test_native_signal_assertions_guide_unwatched_target(godot_bin, tmp_path):
+def test_native_signal_assertions_guide_unwatched_target(
+    godot_bin, tmp_path, native_project_template
+):
     """An assertion on an unwatched object fails with actionable guidance."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "signal-unwatched.json"
     unwatched = [
         "test_unwatched_target_fails_with_guidance",
@@ -3076,9 +3145,11 @@ def test_native_signal_assertions_guide_unwatched_target(godot_bin, tmp_path):
         assert "watch_signals" in failure["message"], failure
 
 
-def test_native_signal_watch_is_per_test(godot_bin, tmp_path):
+def test_native_signal_watch_is_per_test(
+    godot_bin, tmp_path, native_project_template
+):
     """Recordings from an emitting test never leak into a later test."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "signal-isolation.json"
     isolation = [
         "test_watch_node_target_and_assert_emitted",
@@ -3098,9 +3169,11 @@ def test_native_signal_watch_is_per_test(godot_bin, tmp_path):
     ), payload["tests"]
 
 
-def test_native_signal_assertion_detail_per_assertion(godot_bin, tmp_path):
+def test_native_signal_assertion_detail_per_assertion(
+    godot_bin, tmp_path, native_project_template
+):
     """Each signal assertion records its own assertion name and detail."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "signal-detail.json"
     expectations = {
         "test_emit_count_fails_on_wrong_count": (
@@ -3139,10 +3212,10 @@ SIGNAL_EDGE_METHODS = [
 
 
 def test_native_signal_edge_cases_doubles_freed_and_multi_watch(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """Doubles are watchable, freed targets tear down safely, multi-watch works."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "signal-edge.json"
     result = _run_native_manifest(
         project,
@@ -3165,9 +3238,11 @@ HOOK_SCOPE_METHODS = [
 ]
 
 
-def test_native_signal_watch_in_before_each_is_captured(godot_bin, tmp_path):
+def test_native_signal_watch_in_before_each_is_captured(
+    godot_bin, tmp_path, native_project_template
+):
     """A watch opened in before_each captures hook emissions for the test."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "signal-hook-scope.json"
     result = _run_native_manifest(
         project,
@@ -3198,10 +3273,10 @@ PARAMETERIZED_WAIT_METHODS = [
 
 
 def test_native_wait_for_signal_supports_parameterized_signals(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """wait_for_signal resolves for 0/1/multi-arg signals and cleans up (FR-1)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     suite_path = project / "test" / "parameterized_wait_suite.gd"
     suite_path.write_text(
         dedent("""\
@@ -3278,14 +3353,16 @@ STRICT_ARGS_METHODS = [
 ]
 
 
-def test_native_empty_argument_pattern_is_strict(godot_bin, tmp_path):
+def test_native_empty_argument_pattern_is_strict(
+    godot_bin, tmp_path, native_project_template
+):
     """An explicit [] pattern matches only zero-arg calls/emissions (FR-2/FR-4).
 
     The stub() default stays a fallback for calls with arguments, and an
     assertion on an unwatched target records a clean guidance failure
     instead of crashing the suite with a script error.
     """
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     (project / "scripts" / "strict_args_subject.gd").write_text(
         dedent("""\
             extends RefCounted
@@ -3452,10 +3529,10 @@ EXPECT_PUSH_ERROR_PASSING_METHODS = [
 
 
 def test_native_auto_free_helpers_pass_and_teardown_releases_orphans(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """auto_free/autofree/add_child_auto_free pass and teardown frees (FR-1/FR-2)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "orphan-autofree.json"
     result = _run_native_manifest(
         project,
@@ -3484,10 +3561,10 @@ def test_native_auto_free_helpers_pass_and_teardown_releases_orphans(
 
 
 def test_native_assert_no_new_orphans_fails_on_untracked_leak(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """An untracked orphan fails assert_no_new_orphans with its shape (FR-2)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "orphan-assert.json"
     result = _run_native_manifest(
         project,
@@ -3525,10 +3602,10 @@ def test_native_assert_no_new_orphans_fails_on_untracked_leak(
 
 
 def test_native_orphan_leak_warns_by_default_and_fails_when_strict(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """A silent leak warns by default and fails the test under strict (FR-3)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     manifest = _manifest(
         project,
         "res://test/orphan_leak_suite.gd",
@@ -3584,10 +3661,10 @@ def test_native_orphan_leak_warns_by_default_and_fails_when_strict(
 
 
 def test_native_strict_orphans_command_fails_leaking_suite(
-    godot_bin, tmp_path, monkeypatch
+    godot_bin, tmp_path, monkeypatch, native_project_template
 ):
     """run_native_test_command(strict_orphans=True) fails a leaking test (FR-5)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     monkeypatch.chdir(project)
     config = GdToolsConfig(
         godot=GodotConfig(binary=godot_bin),
@@ -3635,10 +3712,10 @@ def test_native_strict_orphans_command_fails_leaking_suite(
 
 
 def test_native_expect_push_error_matches_and_demotes_expected_errors(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """Matched push_errors exit cleanly with no engine errors (FR-4)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "expect-push-error.json"
     result = _run_native_manifest(
         project,
@@ -3664,9 +3741,11 @@ def test_native_expect_push_error_matches_and_demotes_expected_errors(
         assert entry["status"] == "passed", (entry["name"], entry["message"])
 
 
-def test_native_unmet_expect_push_error_fails(godot_bin, tmp_path):
+def test_native_unmet_expect_push_error_fails(
+    godot_bin, tmp_path, native_project_template
+):
     """Queued expectations that never occur fail their test (FR-4)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "expect-push-error-unmet.json"
     result = _run_native_manifest(
         project,
@@ -3701,9 +3780,11 @@ def test_native_unmet_expect_push_error_fails(godot_bin, tmp_path):
     ), partial
 
 
-def test_native_unexpected_push_error_still_escalates_run(godot_bin, tmp_path):
+def test_native_unexpected_push_error_still_escalates_run(
+    godot_bin, tmp_path, native_project_template
+):
     """Unmatched push_errors still escalate the run to error (FR-4)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
 
     unexpected_path = tmp_path / "push-error-unexpected.json"
     unexpected_result = _run_native_manifest(
@@ -3755,10 +3836,10 @@ def test_native_unexpected_push_error_still_escalates_run(godot_bin, tmp_path):
 
 
 def test_native_script_error_is_not_swallowed_by_expect_push_error(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """A script error under a pending expectation still errors the run (FR-4)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "push-error-script.json"
     result = _run_native_manifest(
         project,
@@ -3875,10 +3956,10 @@ FREED_ARGUMENT_METHODS = [
 
 
 def test_native_godot_type_assertions_pass_on_satisfying_input(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """Every new Godot-type assertion passes when its contract holds (AC-1)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "godot-types-passing.json"
     result = _run_native_manifest(
         project,
@@ -3903,10 +3984,10 @@ def test_native_godot_type_assertions_pass_on_satisfying_input(
 
 
 def test_native_godot_type_assertions_report_formatted_failures(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """New assertions record clean, type-aware failures (FR-1, R5, R6, AC-1)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "godot-types-failures.json"
     result = _run_native_manifest(
         project,
@@ -3992,9 +4073,11 @@ def test_native_godot_type_assertions_report_formatted_failures(
     assert freed_failure["actual"] == "<freed instance>", freed_failure
 
 
-def test_native_freed_and_null_assertions_fail_cleanly(godot_bin, tmp_path):
+def test_native_freed_and_null_assertions_fail_cleanly(
+    godot_bin, tmp_path, native_project_template
+):
     """Freed/null targets produce failures, never script errors (NFR-2, AC-1)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "freed-safety.json"
     result = _run_native_manifest(
         project,
@@ -4027,9 +4110,11 @@ def test_native_freed_and_null_assertions_fail_cleanly(godot_bin, tmp_path):
         ), (name, message)
 
 
-def test_native_freed_argument_guards_fail_cleanly(godot_bin, tmp_path):
+def test_native_freed_argument_guards_fail_cleanly(
+    godot_bin, tmp_path, native_project_template
+):
     """Freed arguments record failures, never script errors (NFR-2, F1/F2)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "freed-arguments.json"
     result = _run_native_manifest(
         project,
@@ -4056,9 +4141,11 @@ def test_native_freed_argument_guards_fail_cleanly(godot_bin, tmp_path):
         assert failure["message"] != "", failure
 
 
-def test_native_assert_is_still_reference_identity(godot_bin, tmp_path):
+def test_native_assert_is_still_reference_identity(
+    godot_bin, tmp_path, native_project_template
+):
     """NFR-1: assert_is keeps its reference-identity semantics."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "identity-compat.json"
     _run_native_manifest(
         project,
@@ -4081,10 +4168,10 @@ def test_native_assert_is_still_reference_identity(godot_bin, tmp_path):
 
 
 def test_native_packed_vector4_element_mismatch_fails_cleanly(
-    godot_bin, tmp_path
+    godot_bin, tmp_path, native_project_template
 ):
     """A wrong-typed PackedVector4Array element is a clean failure (FR-1, R4)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "packed-vector4-mismatch.json"
     manifest = _manifest(
         project,
@@ -4140,9 +4227,11 @@ SPY_STUB_METHODS = [
 ]
 
 
-def test_native_doubler_edge_cases(godot_bin, tmp_path):
+def test_native_doubler_edge_cases(
+    godot_bin, tmp_path, native_project_template
+):
     """The Doubler handles coroutines, typed returns and unusual targets (AC-2)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "doubler-edge.json"
     result = _run_native_manifest(
         project,
@@ -4166,9 +4255,11 @@ def test_native_doubler_edge_cases(godot_bin, tmp_path):
         assert entry["status"] == "passed", (entry["name"], entry["message"])
 
 
-def test_native_spy_and_callable_stubs(godot_bin, tmp_path):
+def test_native_spy_and_callable_stubs(
+    godot_bin, tmp_path, native_project_template
+):
     """spy(), to_call(), to_do_nothing() and assert_called args work (AC-3)."""
-    project = _prepare_project(tmp_path, godot_bin)
+    project = _prepare_project(native_project_template, tmp_path)
     result_path = tmp_path / "spy-stub.json"
     result = _run_native_manifest(
         project,

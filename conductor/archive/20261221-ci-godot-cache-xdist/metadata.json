@@ -1,0 +1,31 @@
+{
+  "id": "20261221-ci-godot-cache-xdist",
+  "title": "Cache Godot binaries in CI, session-import E2E fixtures, and enable xdist on integration/E2E",
+  "type": "chore",
+  "status": "complete",
+  "priority": "high",
+  "depends_on": [],
+  "created_at": "2026-12-21T10:15:00Z",
+  "updated_at": "2026-12-21T13:20:00Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "t3/ci-godot-cache-xdist",
+  "base_branch": "main",
+  "base_sha": "f147451f7d90d141674d8940dbcbfd05d6827681",
+  "progress": {
+    "phases_total": 3,
+    "phases_verified": 3,
+    "tasks_total": 23,
+    "tasks_done": 23
+  },
+  "last_checkpoint": "25d1dddf",
+  "review_verdict": "PASS WITH FINDINGS",
+  "review_rounds": 2,
+  "doc_sync": "none",
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/75",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-21T13:20:00Z",
+  "archive_path": "conductor/archive/20261221-ci-godot-cache-xdist"
+}

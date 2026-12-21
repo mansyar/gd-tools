@@ -163,8 +163,10 @@ CI=true pytest -m unit
 # Specific test file
 CI=true pytest tests/unit/test_config.py
 
-# With coverage report
+# With coverage report (HTML is opt-in; default addopts omit
+# --cov-report=html, so pass it explicitly when you want htmlcov/)
 CI=true pytest --cov=gd_tools --cov-branch --cov-report=term-missing
+CI=true pytest --cov-report=html
 ```
 
 On Windows (PowerShell), set the environment variable inline:
@@ -181,11 +183,11 @@ via the *E2E Full Matrix* workflow (`workflow_dispatch`). To run the same
 subset locally before pushing:
 
 ```bash
-# Smoke subset only (a few minutes; requires Godot)
-CI=true pytest tests/e2e/ -m "e2e and e2e_smoke" --no-cov
+# Smoke subset only (a few minutes; requires Godot; matches PR CI's -n 2)
+CI=true pytest tests/e2e/ -m "e2e and e2e_smoke" --no-cov -n 2
 
-# Full E2E suite (what the nightly workflow runs)
-CI=true pytest tests/e2e/ -m e2e --no-cov
+# Full E2E suite (what the nightly workflow runs; also uses -n 2)
+CI=true pytest tests/e2e/ -m e2e --no-cov -n 2
 ```
 
 ### 3.3 Coverage Thresholds

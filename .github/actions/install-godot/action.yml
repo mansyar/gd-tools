@@ -11,12 +11,52 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Cache Godot binary
+      id: cache-godot
+      uses: actions/cache@v4
+      with:
+        path: .godot-bin
+        key: godot-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}
+
+    - name: Check cached Godot binary
+      id: check-godot
+      shell: bash
+      env:
+        RUNNER_OS: ${{ runner.os }}
+      run: |
+        set -euo pipefail
+        if [ "$RUNNER_OS" = "Windows" ]; then
+          target_name="godot.exe"
+        else
+          target_name="godot"
+        fi
+        if [ -s "$GITHUB_WORKSPACE/.godot-bin/${target_name}" ]; then
+          cached_bin="$GITHUB_WORKSPACE/.godot-bin/${target_name}"
+          # Only trust a cached binary that is executable on POSIX and
+          # answers a --version probe; corrupt, truncated, or non-executable
+          # entries fall through to a clean download/extract.
+          if [ "$RUNNER_OS" = "Windows" ] || [ -x "$cached_bin" ]; then
+            if "$cached_bin" --version >/dev/null 2>&1; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+        else
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+        fi
+
     # bash is available on ubuntu, windows (Git Bash) and macOS runners, so
     # one script covers all three. chmod/sudo are POSIX-only concerns and
     # are guarded below; the macOS asset ships as a .app bundle, which the
     # extraction glob handles separately.
     - name: Download and install Godot ${{ inputs.version }}
       id: install
+      if: >-
+        steps.cache-godot.outputs.cache-hit != 'true' ||
+        steps.check-godot.outputs.ready != 'true'
       shell: bash
       env:
         GODOT_VERSION: ${{ inputs.version }}
@@ -80,7 +120,26 @@ runs:
 
         install_dir="$GITHUB_WORKSPACE/.godot-bin"
         mkdir -p "$install_dir"
+        # Replace any stale/corrupt cached binary so it adopts extracted mode.
+        rm -f "${install_dir}/${target_name}"
         cp "$extracted" "${install_dir}/${target_name}"
+
+        echo "Installed Godot ${GODOT_VERSION} into ${install_dir}"
+
+    - name: Configure Godot environment
+      id: configure
+      shell: bash
+      env:
+        RUNNER_OS: ${{ runner.os }}
+      run: |
+        set -euo pipefail
+
+        if [ "$RUNNER_OS" = "Windows" ]; then
+          target_name="godot.exe"
+        else
+          target_name="godot"
+        fi
+        install_dir="$GITHUB_WORKSPACE/.godot-bin"
 
         # Later steps resolve Godot through PATH on both platforms.
         echo "${install_dir}" >> "$GITHUB_PATH"
@@ -94,8 +153,6 @@ runs:
         fi
         echo "GODOT_BIN=${godot_bin}" >> "$GITHUB_ENV"
         echo "godot-bin=${godot_bin}" >> "$GITHUB_OUTPUT"
-
-        echo "Installed Godot ${GODOT_VERSION} at ${godot_bin}"
 
     - name: Verify Godot installation
       shell: bash

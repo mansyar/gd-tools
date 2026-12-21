@@ -30,10 +30,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-          cache: pip
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
 
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: uv pip install --system -e ".[dev]"
 
       - name: Lint (ruff)
         run: ruff check src/ tests/
@@ -84,6 +86,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ['3.10', '3.11', '3.12']
+        exclude:
+          # Stage 1 already runs ubuntu-latest on Python 3.12.
+          - os: ubuntu-latest
+            python-version: '3.12'
     steps:
       - uses: actions/checkout@v4
 
@@ -91,10 +97,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
 
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: uv pip install --system -e ".[dev]"
 
       - name: Run unit tests
         run: pytest tests/unit/ -m unit --no-cov --junitxml=junit-matrix.xml -n auto
@@ -127,10 +135,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-          cache: pip
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
 
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: uv pip install --system -e ".[dev]"
 
       - name: Install Godot
         uses: ./.github/actions/install-godot
@@ -146,11 +156,11 @@ jobs:
 
       - name: Run integration tests (Linux)
         if: runner.os == 'Linux'
-        run: xvfb-run -a pytest tests/integration/ -m integration --no-cov --durations=20 --junitxml=junit-integration.xml
+        run: xvfb-run -a pytest tests/integration/ -m integration --no-cov --durations=20 --junitxml=junit-integration.xml -n auto
 
       - name: Run integration tests (Windows/macOS)
         if: runner.os != 'Linux'
-        run: pytest tests/integration/ -m integration --no-cov --durations=20 --junitxml=junit-integration.xml
+        run: pytest tests/integration/ -m integration --no-cov --durations=20 --junitxml=junit-integration.xml -n auto
 
       - name: Upload test results
         uses: actions/upload-artifact@v4
@@ -165,7 +175,7 @@ jobs:
   # ──────────────────────────────────────────────────────────────────
   e2e:
     name: Stage 3 - E2E Smoke Tests (${{ matrix.godot-version }}, ${{ matrix.os }})
-    needs: integration
+    needs: lint-format-unit
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -180,10 +190,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-          cache: pip
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
 
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: uv pip install --system -e ".[dev]"
 
       - name: Install Godot
         uses: ./.github/actions/install-godot
@@ -191,7 +203,7 @@ jobs:
           version: ${{ matrix.godot-version }}
 
       - name: Run E2E smoke tests
-        run: pytest tests/e2e/ -m "e2e and e2e_smoke" --no-cov --durations=20 --junitxml=junit-e2e.xml
+        run: pytest tests/e2e/ -m "e2e and e2e_smoke" --no-cov --durations=20 --junitxml=junit-e2e.xml -n 2
 
       - name: Upload test results
         uses: actions/upload-artifact@v4

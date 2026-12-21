@@ -27,6 +27,12 @@ from gd_tools.init import register_coverage_autoload
 
 pytestmark = pytest.mark.integration
 
+# macOS arm64 CI runners share three xdist workers with the rest of the
+# integration suite; concurrent Godot launches can push engine boot past
+# 40s.  Keep the auto-close timeout well above that contention window so
+# the 5s periodic snapshot lands before the CLI kills the lingering game.
+PLAYTEST_TIMEOUT_SECONDS = 90
+
 FIXTURES_DIR = Path(__file__).parent.parent / "fixtures"
 AUTOLOAD_FIXTURE = FIXTURES_DIR / "autoload_coverage"
 COVERAGE_ADDON = (
@@ -208,14 +214,23 @@ def test_coverage_run_timeout_closes_game_and_reports(
     project = _prepare_cli_project(
         imported_base_project, tmp_path, LINGER_SCENE_SOURCE
     )
-    # 15s keeps the flush interval at its 5s cap, leaving ~10s of headroom
-    # for engine boot before the first periodic snapshot; a 6s timeout
-    # (3s interval) was falsified on macOS CI runners where boot alone can
-    # exceed 3s, killing the game before any snapshot landed. The
-    # close-and-report semantics this test exists to prove are unchanged.
-    result = _run_cli(project, ["--timeout", "15", "--report-format", "text"])
+    # The close-and-report semantics this test exists to prove are
+    # unchanged; only the boot headroom scales with xdist contention.
+    result = _run_cli(
+        project,
+        [
+            "--timeout",
+            str(PLAYTEST_TIMEOUT_SECONDS),
+            "--report-format",
+            "text",
+        ],
+    )
     assert result.exit_code == 0, result.output
     assert "Report written to:" in result.output
+    assert (
+        f"Playtest session reached the {PLAYTEST_TIMEOUT_SECONDS}s timeout"
+        in result.output
+    )
 
     coverage_dir = project / ".gd-tools" / "coverage"
     assert (coverage_dir / "coverage_report.txt").is_file()
@@ -284,7 +299,9 @@ def test_coverage_run_measures_expression_arms(imported_base_project, tmp_path):
         EXPRESSION_SCENE_SOURCE,
         subject=EXPRESSION_SUBJECT_SOURCE,
     )
-    result = _run_cli(project, ["--timeout", "15", "--report-format", "text"])
+    # This scene quits cleanly after 0.5s, so no --timeout is needed: it
+    # must run to full exit regardless of engine boot time under xdist.
+    result = _run_cli(project, ["--report-format", "text"])
     assert result.exit_code == 0, result.output
 
     coverage_dir = project / ".gd-tools" / "coverage"

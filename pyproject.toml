@@ -89,7 +89,6 @@ addopts = [
     "--cov=gd_tools",
     "--cov-branch",
     "--cov-report=term-missing",
-    "--cov-report=html",
 ]
 
 [tool.coverage.run]

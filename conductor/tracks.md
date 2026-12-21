@@ -413,3 +413,5 @@ _Archived tracks live in `./archive/`._
 
 - [x] **Track: Prepare v1.0.0 release readiness, CI hardening, and docs truth pass** — [20261219-v1-0-0-release-readiness](./archive/20261219-v1-0-0-release-readiness/index.md) — chore — high
 - [x] **Track: Fast CLI startup, lazy Click loading, non-blocking update check, and parallel doctor/init** - [20261221-fast-cli-startup-lazy-loading](./archive/20261221-fast-cli-startup-lazy-loading/index.md) - refactor - high
+- [x] **Track: Cache Godot binaries in CI, session-import E2E fixtures, and enable xdist on integration/E2E** - [20261221-ci-godot-cache-xdist](./archive/20261221-ci-godot-cache-xdist/index.md) - chore - high
+
