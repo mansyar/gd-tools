@@ -954,6 +954,36 @@ def _count_lint_calls(monkeypatch):
     return calls
 
 
+def _record_process_executor(monkeypatch, seen_tasks=None):
+    """Swap the lint process pool for an in-process executor."""
+    import gd_tools.lint_runner as runner
+
+    created: list[int] = []
+
+    class _InProcessExecutor:
+        def __init__(self, max_workers):
+            self.max_workers = max_workers
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def map(self, function, tasks):
+            tasks = list(tasks)
+            if seen_tasks is not None:
+                seen_tasks.extend(tasks)
+            return [function(task) for task in tasks]
+
+    def factory(max_workers):
+        created.append(max_workers)
+        return _InProcessExecutor(max_workers)
+
+    monkeypatch.setattr(runner, "_create_process_executor", factory)
+    return created
+
+
 def _issues(result):
     """Return issues as comparable tuples in result order."""
     return [
@@ -982,6 +1012,115 @@ def test_parallel_results_match_serial_discovery_order(tmp_path):
 
     assert serial.files_checked == parallel.files_checked == 4
     assert _issues(parallel) == _issues(serial)
+
+
+def test_process_pool_threshold_uses_serial_for_small_or_single_job_batches(
+    tmp_path, monkeypatch
+):
+    """Process workers start only for >=4 uncached files with jobs > 1."""
+    project = tmp_path / "project"
+    project.mkdir()
+    for index in range(4):
+        (project / f"f{index}.gd").write_text(
+            "extends Node\n", encoding="utf-8"
+        )
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+    created = _record_process_executor(monkeypatch)
+
+    run_lint(config, [str(project)], jobs=1, use_cache=False, cache_dir=cache)
+    assert created == []
+
+    run_lint(config, [str(project)], jobs=4, use_cache=False, cache_dir=cache)
+    assert created == [4]
+
+    small = tmp_path / "small"
+    small.mkdir()
+    for index in range(3):
+        (small / f"f{index}.gd").write_text("extends Node\n", encoding="utf-8")
+    run_lint(config, [str(small)], jobs=4, use_cache=False, cache_dir=cache)
+    assert created == [4]
+
+    warm_project = tmp_path / "warm"
+    warm_project.mkdir()
+    for index in range(4):
+        (warm_project / f"f{index}.gd").write_text(
+            "extends Node\n", encoding="utf-8"
+        )
+    run_lint(config, [str(warm_project)], jobs=4, cache_dir=cache)
+    assert created == [4, 4]
+    created.clear()
+    warm = run_lint(config, [str(warm_project)], jobs=4, cache_dir=cache)
+    assert created == []
+    assert warm.files_checked == 4
+
+
+def test_process_worker_chunks_preserve_discovery_order(tmp_path, monkeypatch):
+    """Chunked worker results flatten back into deterministic discovery order."""
+    from gd_tools.file_discovery import discover_gd_files
+
+    sources = [
+        "extends Node\n",
+        _BAD_SOURCE,
+        "extends Node\n\nfunc ():\n    pass\n",
+        "extends Node\n",
+        _BAD_SOURCE,
+    ]
+    for index, source in enumerate(sources):
+        (tmp_path / f"f{index}.gd").write_text(source, encoding="utf-8")
+    config = GdToolsConfig()
+    cache = _cache_dir(tmp_path)
+
+    serial = run_lint(
+        config, [str(tmp_path)], jobs=1, use_cache=False, cache_dir=cache
+    )
+    seen_tasks = []
+    created = _record_process_executor(monkeypatch, seen_tasks)
+    parallel = run_lint(
+        config, [str(tmp_path)], jobs=2, use_cache=False, cache_dir=cache
+    )
+
+    assert created == [2]
+    chunks = [chunk for _config, chunk in seen_tasks]
+    assert [len(chunk) for chunk in chunks] == [3, 2]
+    ordered_paths = [item.file_path for chunk in chunks for item in chunk]
+    assert ordered_paths == discover_gd_files(str(tmp_path))
+    assert _issues(parallel) == _issues(serial)
+
+
+def test_process_worker_error_propagates_without_partial_cache_writes(
+    tmp_path, monkeypatch
+):
+    """A worker exception aborts the run and leaves no partial cache entries."""
+    import gd_tools.lint_runner as runner
+
+    for index in range(4):
+        (tmp_path / f"f{index}.gd").write_text(
+            "extends Node\n", encoding="utf-8"
+        )
+    _record_process_executor(monkeypatch)
+    real = runner.lint_code
+    calls = []
+
+    def boom(code, lint_config):
+        calls.append(code)
+        if len(calls) >= 2:
+            raise RuntimeError("worker boom")
+        return real(code, lint_config)
+
+    monkeypatch.setattr(runner, "lint_code", boom)
+    cache = _cache_dir(tmp_path)
+
+    with pytest.raises(RuntimeError, match="worker boom"):
+        run_lint(
+            GdToolsConfig(),
+            [str(tmp_path)],
+            jobs=4,
+            use_cache=False,
+            cache_dir=cache,
+        )
+
+    assert _cache_keys(cache) == []
 
 
 def test_warm_cache_hit_skips_lint_code(tmp_path, monkeypatch):
@@ -1087,6 +1226,7 @@ def test_parallel_warm_cache_hits(tmp_path, monkeypatch):
         source = "extends Node\n" if index % 2 == 0 else _BAD_SOURCE
         (tmp_path / f"f{index}.gd").write_text(source, encoding="utf-8")
     calls = _count_lint_calls(monkeypatch)
+    _record_process_executor(monkeypatch)
     cache = _cache_dir(tmp_path)
     config = GdToolsConfig()
 
@@ -1229,7 +1369,7 @@ def test_warm_cache_hit_is_faster_than_cold(tmp_path):
     cache = _cache_dir(tmp_path)
 
     cold_start = time.perf_counter()
-    run_lint(config, [str(tmp_path)], use_cache=False, cache_dir=cache)
+    run_lint(config, [str(tmp_path)], jobs=1, use_cache=False, cache_dir=cache)
     cold = time.perf_counter() - cold_start
 
     # Take the best of several warm runs: a single OS/GC pause should not
@@ -1238,7 +1378,7 @@ def test_warm_cache_hit_is_faster_than_cold(tmp_path):
     warm = float("inf")
     for _ in range(3):
         warm_start = time.perf_counter()
-        warm_result = run_lint(config, [str(tmp_path)], cache_dir=cache)
+        warm_result = run_lint(config, [str(tmp_path)], jobs=1, cache_dir=cache)
         warm = min(warm, time.perf_counter() - warm_start)
 
     assert len(warm_result.errors) == file_count
@@ -1289,6 +1429,7 @@ def test_tool_versions_cached_once_per_process(tmp_path, monkeypatch):
             )
         cache = _cache_dir(tmp_path)
         config = GdToolsConfig()
+        _record_process_executor(monkeypatch)
         run_lint(config, [str(tmp_path)], jobs=4, cache_dir=cache)
         assert len(calls) == 1
         run_lint(config, [str(tmp_path)], jobs=4, cache_dir=cache)

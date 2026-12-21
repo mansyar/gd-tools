@@ -217,6 +217,8 @@ def test_lint_jobs_flag_matches_serial(tmp_path):
     """``--jobs 4`` produces byte-identical JSON to ``--jobs 1``."""
     _copy_fixture(tmp_path, "clean.gd")
     _copy_fixture(tmp_path, "bad.gd")
+    _copy_fixture(tmp_path, "clean.gd", "clean2.gd")
+    _copy_fixture(tmp_path, "bad.gd", "bad2.gd")
     runner = CliRunner()
     mock_config = GdToolsConfig()
 
@@ -248,6 +250,7 @@ def test_lint_jobs_flag_matches_serial(tmp_path):
 
     assert serial.exit_code == 1
     assert parallel.exit_code == 1
+    assert json.loads(serial.output)["files_checked"] == 4
     assert json.loads(parallel.output) == json.loads(serial.output)
 
 

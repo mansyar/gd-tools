@@ -257,6 +257,8 @@ def test_format_jobs_flag_matches_serial(tmp_path):
     """``--jobs 4`` produces the same report as ``--jobs 1``."""
     _copy_fixture(tmp_path, "clean.gd")
     _copy_fixture(tmp_path, "bad.gd")
+    _copy_fixture(tmp_path, "clean.gd", "clean2.gd")
+    _copy_fixture(tmp_path, "bad.gd", "bad2.gd")
     runner = CliRunner()
     mock_config = GdToolsConfig()
 
@@ -351,6 +353,8 @@ def test_format_diff_parallel_matches_serial(tmp_path):
     """Parallel ``--diff`` output is byte-identical to serial output."""
     _copy_fixture(tmp_path, "clean.gd")
     bad_file = _copy_fixture(tmp_path, "bad.gd")
+    _copy_fixture(tmp_path, "clean.gd", "clean2.gd")
+    _copy_fixture(tmp_path, "bad.gd", "bad2.gd")
     original = bad_file.read_text()
     runner = CliRunner()
 

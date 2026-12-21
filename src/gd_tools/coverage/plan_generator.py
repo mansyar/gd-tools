@@ -14,9 +14,12 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import os
 import re
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path, PurePath
 
 from gdtoolkit.parser import parser as gd_parser
@@ -1057,6 +1060,8 @@ def generate_plan(
     project_root: str,
     exclude_dirs: list[str] | None = None,
     test_dirs: list[str] | None = None,
+    *,
+    jobs: int | None = None,
 ) -> CoveragePlan:
     """Generate a coverage plan for a Godot project.
 
@@ -1070,13 +1075,23 @@ def generate_plan(
             Defaults to :data:`~gd_tools.config.DEFAULT_EXCLUDES`.
         test_dirs: Directories whose files should be excluded from
             coverage targets. Defaults to ``["test", "tests"]``.
+        jobs: Number of parallel workers. ``1`` runs serially; defaults
+            to ``min(8, os.cpu_count())``. Must be at least 1.
 
     Returns:
         A :class:`CoveragePlan` with one :class:`FilePlan` per
         discovered file that has trackable points. Files that yield no
         points (declaration- or data-only modules) are skipped with a
         visible warning instead of becoming silent omissions.
+
+    Raises:
+        ValueError: If ``jobs`` is less than 1.
     """
+    if jobs is None:
+        jobs = _DEFAULT_JOBS
+    if jobs < 1:
+        raise ValueError("jobs must be at least 1")
+
     if exclude_dirs is None:
         from gd_tools.config import DEFAULT_EXCLUDES
 
@@ -1085,64 +1100,17 @@ def generate_plan(
     if test_dirs is None:
         test_dirs = ["test", "tests"]
 
-    gd_files = discover_gd_files(project_root, excludes=exclude_dirs)
-
-    # Filter out files whose path contains a test directory component
-    gd_files = [
-        f
-        for f in gd_files
-        if not any(td in PurePath(f).parts for td in test_dirs)
-    ]
+    gd_files = _discover_files(project_root, exclude_dirs, test_dirs)
+    parsed_files = _parse_files_in_order(gd_files, project_root, jobs)
 
     file_plans: list[FilePlan] = []
     console = Console()
     stderr_console = Console(file=sys.stderr, soft_wrap=True)
-    for file_id, gd_file in enumerate(gd_files):
-        source = Path(gd_file).read_text(encoding="utf-8")
-        source_hash = (
-            "sha256:" + hashlib.sha256(source.encode("utf-8")).hexdigest()
-        )
-
-        try:
-            tree = parse_gdscript(source)
-            excluded, warnings = find_excluded_lines(source)
-            visitor = CoverageVisitor(
-                excluded_lines=set(excluded), source=source
-            )
-            visitor.visit(tree)
-        except LarkError:
-            console.print(
-                f"[yellow]Warning: Skipping '{gd_file}' — "
-                "syntax error prevents coverage parsing.[/yellow]"
-            )
-            continue
-
-        for warning in warnings:
-            stderr_console.print(
-                f"[yellow]Warning: '{gd_file}' {warning}[/yellow]"
-            )
-
-        if not visitor.points:
-            console.print(
-                f"[yellow]Warning: Skipping '{gd_file}' — "
-                "no trackable coverage points.[/yellow]"
-            )
-            continue
-
-        # Build res:// path
-        rel_path = Path(gd_file).relative_to(project_root)
-        res_path = "res://" + str(rel_path).replace("\\", "/")
-
-        file_plans.append(
-            FilePlan(
-                file_id=file_id,
-                path=res_path,
-                source_hash=source_hash,
-                lines=visitor.points,
-                excluded_lines=excluded,
-                warning_ignores=visitor.warning_ignores,
-            )
-        )
+    for file_id, parsed in enumerate(parsed_files):
+        _emit_plan_warnings(parsed, console, stderr_console)
+        if parsed.file_plan is not None:
+            parsed.file_plan.file_id = file_id
+            file_plans.append(parsed.file_plan)
 
     return CoveragePlan(
         version=PLAN_VERSION,
@@ -1225,8 +1193,14 @@ def _cached_plan_version(path: str) -> int | None:
     return None
 
 
+@lru_cache(maxsize=1)
 def _tool_versions() -> tuple[str, str]:
     """Return the ``gd-tools`` and ``gdtoolkit`` versions for invalidation.
+
+    The result is cached for the process so repeated file processing
+    does not re-query distribution metadata. Call
+    ``_tool_versions.cache_clear()`` to reset the process-local cache
+    (used by tests).
 
     Returns:
         A ``(gd_tools_version, gdtoolkit_version)`` pair. The gdtoolkit
@@ -1340,19 +1314,56 @@ def _meta_is_valid(
     )
 
 
-def _process_file(
-    gd_file: str,
-    project_root: str,
-    console: Console,
-    stderr_console: Console,
-) -> tuple[FilePlan | None, _FileMetaEntry]:
-    """Parse one file into a :class:`FilePlan` and its metadata entry.
+_DEFAULT_JOBS = min(8, os.cpu_count() or 1)
+"""Default worker count for coverage plan parsing."""
 
-    Mirrors :func:`generate_plan` per-file semantics, including skipping
-    files with syntax errors or no trackable points. The returned
-    :class:`FilePlan` has ``file_id=0``; the caller assigns the real
-    sequential id from discovery order.
-    """
+_PROCESS_POOL_MIN_FILES = 4
+"""Minimum files needing parsing before dispatching to process workers."""
+
+
+@dataclass
+class _ParsedPlanFile:
+    """Picklable parse result for one file, emitted by workers or serially."""
+
+    file_plan: FilePlan | None
+    mtime_ns: int
+    size: int
+    source_hash: str
+    status: str
+    console_warnings: list[str] = field(default_factory=list)
+    stderr_warnings: list[str] = field(default_factory=list)
+
+
+def _worker_init() -> None:
+    """Import gdtoolkit once per worker process before tasks run."""
+    import gdtoolkit.parser  # noqa: F401
+
+
+def _create_process_executor(max_workers: int) -> ProcessPoolExecutor:
+    """Create the plan process pool (patched by tests to avoid spawning)."""
+    return ProcessPoolExecutor(
+        max_workers=max_workers,
+        initializer=_worker_init,
+    )
+
+
+def _chunk_files(files: list[str], chunks: int) -> list[list[str]]:
+    """Split files into ``chunks`` contiguous, near-even groups."""
+    if not files:
+        return []
+    chunks = max(1, min(chunks, len(files)))
+    size, remainder = divmod(len(files), chunks)
+    grouped: list[list[str]] = []
+    start = 0
+    for index in range(chunks):
+        end = start + size + (1 if index < remainder else 0)
+        grouped.append(files[start:end])
+        start = end
+    return grouped
+
+
+def _parse_file_for_plan(gd_file: str, project_root: str) -> _ParsedPlanFile:
+    """Parse one file and collect warnings without touching a console."""
     source = Path(gd_file).read_text(encoding="utf-8")
     sha256 = _source_hash(source)
     state = _file_state(gd_file)
@@ -1367,23 +1378,40 @@ def _process_file(
         visitor = CoverageVisitor(excluded_lines=set(excluded), source=source)
         visitor.visit(tree)
     except LarkError:
-        console.print(
+        message = (
             f"[yellow]Warning: Skipping '{gd_file}' — "
             "syntax error prevents coverage parsing.[/yellow]"
         )
-        return None, _FileMetaEntry(mtime_ns, size, sha256, _FILE_SYNTAX_SKIP)
+        return _ParsedPlanFile(
+            None,
+            mtime_ns,
+            size,
+            sha256,
+            _FILE_SYNTAX_SKIP,
+            [message],
+            [],
+        )
 
-    for warning in warnings:
-        stderr_console.print(f"[yellow]Warning: '{gd_file}' {warning}[/yellow]")
-
+    stderr_warnings = [
+        f"[yellow]Warning: '{gd_file}' {warning}[/yellow]"
+        for warning in warnings
+    ]
     if not visitor.points:
-        console.print(
+        message = (
             f"[yellow]Warning: Skipping '{gd_file}' — "
             "no trackable coverage points.[/yellow]"
         )
-        return None, _FileMetaEntry(mtime_ns, size, sha256, _FILE_EMPTY_SKIP)
+        return _ParsedPlanFile(
+            None,
+            mtime_ns,
+            size,
+            sha256,
+            _FILE_EMPTY_SKIP,
+            [message],
+            stderr_warnings,
+        )
 
-    return (
+    return _ParsedPlanFile(
         FilePlan(
             file_id=0,
             path=_res_path(gd_file, project_root),
@@ -1392,8 +1420,71 @@ def _process_file(
             excluded_lines=excluded,
             warning_ignores=visitor.warning_ignores,
         ),
-        _FileMetaEntry(mtime_ns, size, sha256, _FILE_TRACKED),
+        mtime_ns,
+        size,
+        sha256,
+        _FILE_TRACKED,
+        [],
+        stderr_warnings,
     )
+
+
+def _emit_plan_warnings(
+    parsed: _ParsedPlanFile,
+    console: Console,
+    stderr_console: Console,
+) -> None:
+    """Print a parsed file's warnings in the original serial order."""
+    for warning in parsed.stderr_warnings:
+        stderr_console.print(warning)
+    for warning in parsed.console_warnings:
+        console.print(warning)
+
+
+def _parse_plan_chunk(args: tuple[str, list[str]]) -> list[_ParsedPlanFile]:
+    """Parse one chunk of files inside a worker process."""
+    project_root, files = args
+    return [_parse_file_for_plan(gd_file, project_root) for gd_file in files]
+
+
+def _parse_files_in_order(
+    gd_files: list[str], project_root: str, jobs: int
+) -> list[_ParsedPlanFile]:
+    """Parse files serially or across process chunks in discovery order."""
+    if not gd_files:
+        return []
+    if jobs > 1 and len(gd_files) >= _PROCESS_POOL_MIN_FILES:
+        worker_count = min(jobs, len(gd_files))
+        chunks = _chunk_files(gd_files, worker_count)
+        tasks = [(project_root, chunk) for chunk in chunks]
+        with _create_process_executor(worker_count) as executor:
+            chunk_results = list(executor.map(_parse_plan_chunk, tasks))
+        results: list[_ParsedPlanFile] = []
+        for chunk_result in chunk_results:
+            results.extend(chunk_result)
+        return results
+    return [_parse_file_for_plan(gd_file, project_root) for gd_file in gd_files]
+
+
+def _process_file(
+    gd_file: str,
+    project_root: str,
+    console: Console,
+    stderr_console: Console,
+) -> tuple[FilePlan | None, _FileMetaEntry]:
+    """Parse one file into a :class:`FilePlan` and its metadata entry.
+
+    Mirrors :func:`generate_plan` per-file semantics, including skipping
+    files with syntax errors or no trackable points. The returned
+    :class:`FilePlan` has ``file_id=0``; the caller assigns the real
+    sequential id from discovery order.
+    """
+    parsed = _parse_file_for_plan(gd_file, project_root)
+    _emit_plan_warnings(parsed, console, stderr_console)
+    entry = _FileMetaEntry(
+        parsed.mtime_ns, parsed.size, parsed.source_hash, parsed.status
+    )
+    return parsed.file_plan, entry
 
 
 def generate_plan_cached(
@@ -1402,6 +1493,8 @@ def generate_plan_cached(
     test_dirs: list[str] | None = None,
     cache_path: str | None = None,
     use_cache: bool = True,
+    *,
+    jobs: int | None = None,
 ) -> tuple[CoveragePlan, CacheStatus]:
     """Generate a coverage plan, reusing a hash-verified cached plan.
 
@@ -1426,12 +1519,22 @@ def generate_plan_cached(
             the file does not exist, the cache is always missed.
         use_cache: If ``False``, force full regeneration regardless
             of cache state.
+        jobs: Number of parallel workers. ``1`` runs serially; defaults
+            to ``min(8, os.cpu_count())``. Must be at least 1.
 
     Returns:
         A tuple of ``(CoveragePlan, CacheStatus)``. ``CacheStatus.hit``
         is ``True`` when the cached plan was reused; ``reason`` explains
         the outcome (e.g. ``"3 files unchanged"`` or ``"1 changed"``).
+
+    Raises:
+        ValueError: If ``jobs`` is less than 1.
     """
+    if jobs is None:
+        jobs = _DEFAULT_JOBS
+    if jobs < 1:
+        raise ValueError("jobs must be at least 1")
+
     if exclude_dirs is None:
         from gd_tools.config import DEFAULT_EXCLUDES
 
@@ -1445,7 +1548,7 @@ def generate_plan_cached(
 
     def rebuild(reason: str) -> tuple[CoveragePlan, CacheStatus]:
         """Regenerate the plan fully and repopulate the sidecar."""
-        plan = generate_plan(project_root, exclude_dirs, test_dirs)
+        plan = generate_plan(project_root, exclude_dirs, test_dirs, jobs=jobs)
         tracked_paths = {fp.path for fp in plan.files}
         entries: dict[str, dict[str, object]] = {}
         for gd_file in gd_files:
@@ -1524,21 +1627,7 @@ def generate_plan_cached(
     deleted = 0
     changed = 0
 
-    def process(res_path: str, gd_file: str) -> None:
-        """Parse a changed/added file and record its new metadata."""
-        nonlocal plan_changed, meta_changed
-        file_plan, entry = _process_file(
-            gd_file, project_root, console, stderr_console
-        )
-        new_entries[res_path] = entry.to_json()
-        # A file that changed but remained skipped does not alter the
-        # plan, yet its refreshed stat/hash must reach the sidecar.
-        meta_changed = True
-        if file_plan is not None:
-            plan_changed = True
-            reusable[res_path] = file_plan
-        elif res_path in cached_by_path:
-            plan_changed = True
+    pending: list[tuple[str, str]] = []
 
     current_paths: set[str] = set()
     for gd_file in gd_files:
@@ -1550,7 +1639,7 @@ def generate_plan_cached(
         if entry is None or state is None:
             if entry is None:
                 added += 1
-            process(res_path, gd_file)
+            pending.append((res_path, gd_file))
             continue
 
         mtime_ns, size = state
@@ -1566,7 +1655,7 @@ def generate_plan_cached(
                     # without the unvouched-for entry.
                     plan_changed = True
                 changed += 1
-                process(res_path, gd_file)
+                pending.append((res_path, gd_file))
                 continue
             new_entries[res_path] = entry.to_json()
             if valid_plan is not None:
@@ -1576,7 +1665,7 @@ def generate_plan_cached(
         try:
             source = Path(gd_file).read_text(encoding="utf-8")
         except OSError:
-            process(res_path, gd_file)
+            pending.append((res_path, gd_file))
             continue
         if _source_hash(source) == entry.sha256:
             # Touch / checkout: content matches, only stat data changed.
@@ -1587,14 +1676,36 @@ def generate_plan_cached(
                 updated.status == _FILE_TRACKED or res_path in cached_by_path
             ):
                 changed += 1
-                process(res_path, gd_file)
+                pending.append((res_path, gd_file))
                 continue
             new_entries[res_path] = updated.to_json()
             if valid_plan is not None:
                 reusable[res_path] = valid_plan
         else:
             changed += 1
-            process(res_path, gd_file)
+            pending.append((res_path, gd_file))
+
+    if pending:
+        parsed_pending = _parse_files_in_order(
+            [gd_file for _res_path, gd_file in pending], project_root, jobs
+        )
+        for (res_path, _gd_file), parsed in zip(pending, parsed_pending):
+            _emit_plan_warnings(parsed, console, stderr_console)
+            entry = _FileMetaEntry(
+                parsed.mtime_ns,
+                parsed.size,
+                parsed.source_hash,
+                parsed.status,
+            )
+            new_entries[res_path] = entry.to_json()
+            # A file that changed but remained skipped does not alter the
+            # plan, yet its refreshed stat/hash must reach the sidecar.
+            meta_changed = True
+            if parsed.file_plan is not None:
+                plan_changed = True
+                reusable[res_path] = parsed.file_plan
+            elif res_path in cached_by_path:
+                plan_changed = True
 
     # Check the union: a stale cached plan may still name a file that the
     # sidecar already dropped (for example when a caller refreshed the

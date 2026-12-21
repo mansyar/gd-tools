@@ -639,6 +639,36 @@ def _count_format_calls(monkeypatch):
     return calls
 
 
+def _record_process_executor(monkeypatch, seen_tasks=None):
+    """Swap the format process pool for an in-process executor."""
+    import gd_tools.format_runner as runner
+
+    created: list[int] = []
+
+    class _InProcessExecutor:
+        def __init__(self, max_workers):
+            self.max_workers = max_workers
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def map(self, function, tasks):
+            tasks = list(tasks)
+            if seen_tasks is not None:
+                seen_tasks.extend(tasks)
+            return [function(task) for task in tasks]
+
+    def factory(max_workers):
+        created.append(max_workers)
+        return _InProcessExecutor(max_workers)
+
+    monkeypatch.setattr(runner, "_create_process_executor", factory)
+    return created
+
+
 def _result_tuple(result):
     """Return comparable fields from a FormatResult."""
     return (
@@ -682,6 +712,153 @@ def test_parallel_results_match_serial_discovery_order(tmp_path):
     # One syntax-error file is skipped in each pass.
     assert serial.files_checked == parallel.files_checked == 3
     assert _result_tuple(parallel) == _result_tuple(serial)
+
+
+def test_process_pool_threshold_uses_serial_for_small_or_single_job_batches(
+    tmp_path, monkeypatch
+):
+    """Process workers start only for >=4 uncached files with jobs > 1."""
+    from gdtoolkit.formatter import format_code
+
+    clean = format_code(_UNFORMATTED, max_line_length=100)
+    project = tmp_path / "project"
+    project.mkdir()
+    for index in range(4):
+        (project / f"f{index}.gd").write_text(clean, encoding="utf-8")
+    cache = _cache_dir(tmp_path)
+    config = GdToolsConfig()
+    created = _record_process_executor(monkeypatch)
+
+    run_format(
+        config,
+        [str(project)],
+        check=True,
+        jobs=1,
+        use_cache=False,
+        cache_dir=cache,
+    )
+    assert created == []
+
+    run_format(
+        config,
+        [str(project)],
+        check=True,
+        jobs=4,
+        use_cache=False,
+        cache_dir=cache,
+    )
+    assert created == [4]
+
+    small = tmp_path / "small"
+    small.mkdir()
+    for index in range(3):
+        (small / f"f{index}.gd").write_text(clean, encoding="utf-8")
+    run_format(
+        config,
+        [str(small)],
+        check=True,
+        jobs=4,
+        use_cache=False,
+        cache_dir=cache,
+    )
+    assert created == [4]
+
+    warm_project = tmp_path / "warm"
+    warm_project.mkdir()
+    for index in range(4):
+        (warm_project / f"f{index}.gd").write_text(clean, encoding="utf-8")
+    run_format(config, [str(warm_project)], check=True, jobs=4, cache_dir=cache)
+    assert created == [4, 4]
+    created.clear()
+    warm = run_format(
+        config, [str(warm_project)], check=True, jobs=4, cache_dir=cache
+    )
+    assert created == []
+    assert warm.files_checked == 4
+    assert warm.files_needing_format == 0
+
+
+def test_process_worker_chunks_preserve_discovery_order(tmp_path, monkeypatch):
+    """Chunked worker results flatten back into deterministic discovery order."""
+    from gdtoolkit.formatter import format_code
+
+    from gd_tools.file_discovery import discover_gd_files
+
+    clean = format_code(_UNFORMATTED, max_line_length=100)
+    sources = [
+        clean,
+        _BAD_NAME,
+        "extends Node\nfunc ():\n    pass\n",
+        clean,
+        _BAD_NAME,
+    ]
+    for index, source in enumerate(sources):
+        (tmp_path / f"f{index}.gd").write_text(source, encoding="utf-8")
+    config = GdToolsConfig()
+    cache = _cache_dir(tmp_path)
+
+    serial = run_format(
+        config,
+        [str(tmp_path)],
+        check=True,
+        jobs=1,
+        use_cache=False,
+        cache_dir=cache,
+    )
+    seen_tasks = []
+    created = _record_process_executor(monkeypatch, seen_tasks)
+    parallel = run_format(
+        config,
+        [str(tmp_path)],
+        check=True,
+        jobs=2,
+        use_cache=False,
+        cache_dir=cache,
+    )
+
+    assert created == [2]
+    chunks = [chunk for _length, _check, _diff, chunk in seen_tasks]
+    assert [len(chunk) for chunk in chunks] == [3, 2]
+    ordered_paths = [item.file_path for chunk in chunks for item in chunk]
+    assert ordered_paths == discover_gd_files(str(tmp_path))
+    assert _result_tuple(parallel) == _result_tuple(serial)
+
+
+def test_process_worker_error_propagates_without_partial_cache_writes(
+    tmp_path, monkeypatch
+):
+    """A worker exception aborts the run and leaves no partial cache entries."""
+    from gdtoolkit.formatter import format_code
+
+    import gd_tools.format_runner as runner
+
+    clean = format_code(_UNFORMATTED, max_line_length=100)
+    for index in range(4):
+        (tmp_path / f"f{index}.gd").write_text(clean, encoding="utf-8")
+    _record_process_executor(monkeypatch)
+    real = runner.format_code
+    calls = []
+
+    def boom(code, **kwargs):
+        calls.append(code)
+        if len(calls) >= 2:
+            raise RuntimeError("worker boom")
+        return real(code, **kwargs)
+
+    monkeypatch.setattr(runner, "format_code", boom)
+    cache = _cache_dir(tmp_path)
+
+    with pytest.raises(RuntimeError, match="worker boom"):
+        run_format(
+            GdToolsConfig(),
+            [str(tmp_path)],
+            check=True,
+            jobs=4,
+            use_cache=False,
+            cache_dir=cache,
+        )
+
+    assert _cache_keys(cache) == []
 
 
 def test_warm_cache_hit_skips_format_code(tmp_path, monkeypatch):
@@ -838,6 +1015,7 @@ def test_parallel_warm_cache_hits(tmp_path, monkeypatch):
         )
         (tmp_path / f"f{index}.gd").write_text(source, encoding="utf-8")
     calls = _count_format_calls(monkeypatch)
+    _record_process_executor(monkeypatch)
     cache = _cache_dir(tmp_path)
     config = GdToolsConfig()
 
@@ -920,6 +1098,7 @@ def test_tool_versions_cached_once_per_process(tmp_path, monkeypatch):
             (tmp_path / f"f{index}.gd").write_text(clean, encoding="utf-8")
         cache = _cache_dir(tmp_path)
         config = GdToolsConfig()
+        _record_process_executor(monkeypatch)
         run_format(config, [str(tmp_path)], check=True, jobs=4, cache_dir=cache)
         assert len(calls) == 1
         run_format(config, [str(tmp_path)], check=True, jobs=4, cache_dir=cache)
