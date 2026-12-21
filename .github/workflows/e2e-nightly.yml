@@ -38,8 +38,11 @@ jobs:
           python-version: '3.12'
           cache: pip
 
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: uv pip install --system -e ".[dev]"
 
       - name: Install Godot
         uses: ./.github/actions/install-godot
@@ -47,7 +50,7 @@ jobs:
           version: ${{ matrix.godot-version }}
 
       - name: Run full E2E suite
-        run: pytest tests/e2e/ -m e2e --no-cov --durations=20 --junitxml=junit-e2e.xml
+        run: pytest tests/e2e/ -m e2e --no-cov --durations=20 --junitxml=junit-e2e.xml -n 2
 
       - name: Upload test results
         uses: actions/upload-artifact@v4
