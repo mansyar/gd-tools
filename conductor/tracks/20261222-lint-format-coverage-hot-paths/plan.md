@@ -117,8 +117,12 @@
 - **Covers:** F1, F2, F3
 - **Touches:** `src/gd_tools/commands/check.py`, `src/gd_tools/native_test/command.py`, `src/gd_tools/native_test/orchestrator.py`, `tests/unit/test_check_command.py`, `tests/integration/test_check_cli.py`, `tests/unit/test_native_command.py`, `docs/ARCHITECTURE.md`, `conductor/tracks/20261222-lint-format-coverage-hot-paths/verification/phase-R1.md`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_check_command.py tests/integration/test_check_cli.py tests/unit/test_sarif.py tests/unit/test_native_command.py --no-cov -q`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **R1.T1: Preserve main-thread interrupt/SIGTERM cleanup in concurrent check (F1)** — covers: F1
-- [ ] **R1.T2: Capture shared discovery failures as stage errors (F2)** — covers: F2
-- [ ] **R1.T3: Update ARCHITECTURE cache docs to SQLite WAL/process/concurrency (F3)** — covers: F3
+**Result:** verified
+**Checkpoint:** 360dec08
+**Evidence:** conductor/tracks/20261222-lint-format-coverage-hot-paths/verification/phase-R1.md
+
+- [x] **R1.T1: Preserve main-thread interrupt/SIGTERM cleanup in concurrent check (F1)** — covers: F1
+- [x] **R1.T2: Capture shared discovery failures as stage errors (F2)** — covers: F2
+- [x] **R1.T3: Update ARCHITECTURE cache docs to SQLite WAL/process/concurrency (F3)** — covers: F3
