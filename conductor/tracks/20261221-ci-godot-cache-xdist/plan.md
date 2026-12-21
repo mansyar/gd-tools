@@ -61,13 +61,19 @@ The primary appends after acceptance:
 - **Covers:** FR-7, NFR-1, NFR-2, NFR-3, NFR-4, NFR-5, NFR-6, AC-2, AC-8, AC-9, AC-10
 - **Touches:** `docs/TESTING_STRATEGY.md`, `docs/CONTRIBUTING.md`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P3.T1: Update directly affected documentation** - covers: FR-7
-  - [ ] **P3.T1.1: Update `docs/TESTING_STRATEGY.md`** workflow snippets, default pytest addopts list, uv installs, xdist flags, and parallel stage layout.
-  - [ ] **P3.T1.2: Update `docs/CONTRIBUTING.md`** only where it quotes changed CI install commands, stage dependencies, or default pytest coverage flags.
-- [ ] **P3.T2: Run the full local regression gate and record evidence** - covers: NFR-1, NFR-6
-  - [ ] **P3.T2.1: Run `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest`** and record pass counts, coverage, and any skips in phase evidence.
-  - [ ] **P3.T2.2: Capture local measurements** (default pytest no longer emits `htmlcov/`, E2E smoke under `-n 2`, import count once per worker) and add baseline comparisons to evidence.
-- [ ] **P3.T3: Capture CI cache-hit and timing evidence** - covers: NFR-1
-  - [ ] **P3.T3.1: After the PR workflow runs, record per-job wall times, runner-minute estimate, and Godot cache hit/miss status** versus the ~15–25 min / 32 min baseline in verification evidence; confirm all 3×3 integration and E2E smoke cells and 8 unit cells pass.
+- [x] **P3.T1: Update directly affected documentation** - covers: FR-7
+  - [x] **P3.T1.1: Update `docs/TESTING_STRATEGY.md`** workflow snippets, default pytest addopts list, uv installs, xdist flags, and parallel stage layout.
+  - [x] **P3.T1.2: Update `docs/CONTRIBUTING.md`** only where it quotes changed CI install commands, stage dependencies, or default pytest coverage flags.
+- [x] **P3.T2: Run the full local regression gate and record evidence** - covers: NFR-1, NFR-6
+  - [x] **P3.T2.1: Run `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest`** and record pass counts, coverage, and any skips in phase evidence.
+  - [x] **P3.T2.2: Capture local measurements** (default pytest no longer emits `htmlcov/`, E2E smoke under `-n 2`, import count once per worker) and add baseline comparisons to evidence.
+- [x] **P3.T3: Capture CI cache-hit and timing evidence** - covers: NFR-1
+  - [x] **P3.T3.1: After the PR workflow runs, record per-job wall times, runner-minute estimate, and Godot cache hit/miss status** versus the ~15–25 min / 32 min baseline in verification evidence; confirm all 3×3 integration and E2E smoke cells and 8 unit cells pass.
+
+<!--
+**Result:** verified
+**Checkpoint:** b4d087d3
+**Evidence:** conductor/tracks/20261221-ci-godot-cache-xdist/verification/phase-3.md
+-->

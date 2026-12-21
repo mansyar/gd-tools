@@ -5,7 +5,7 @@
 - **Date:** 2026-12-21
 - **Branch:** t3/ci-godot-cache-xdist
 - **Base commit:** 0498cb6f
-- **Head commit (docs):** d40ee640
+- **Head commit:** b4d087d3
 - **Result:** verified
 
 ## Commands
