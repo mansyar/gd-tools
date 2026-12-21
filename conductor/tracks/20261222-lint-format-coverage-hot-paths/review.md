@@ -3,24 +3,24 @@
 - **Track:** `20261222-lint-format-coverage-hot-paths`
 - **Type:** `refactor`
 - **Branch:** `refactor/20261222-lint-format-coverage-hot-paths`
-- **Range:** `262c17e1..1f7c3b04`
-- **Date:** `2026-12-22T03:30:32+11:00`
-- **Verdict:** `BLOCK`
+- **Range:** `262c17e1..35164e02`
+- **Date:** `2026-12-22`
+- **Verdict:** `PASS WITH FINDINGS`
 
 ## Summary
 
-Implementation and tests are largely solid: all evidenced checks pass at `1f7c3b04`, cache store, tool-version caching, format `--check` safety skip, process workers, coverage deduplication, and buffered concurrent output are in place. One High finding blocks: the default non-fail-fast `check` path runs the native test stage on a non-main thread, breaking the documented main-thread interrupt/SIGTERM cleanup contract and blocking on join after Ctrl+C. One Medium (shared discovery errors escape stage error capture) and one Low (stale cache docs in `docs/ARCHITECTURE.md`) are also recorded. Review volume strategy: Large (28 non-conductor files, 4124 insertions, 680 deletions) — per-phase checkpoint diffs reviewed plus cross-phase integration diff.
+Round 1 blocked on one High (F1: non-fail-fast `check` ran native tests on a non-main thread, breaking SIGTERM/interrupt cleanup), one Medium (F2: shared discovery errors escaped stage error capture), and one Low (F3: stale `docs/ARCHITECTURE.md` per-file JSON cache docs). Review Fixes Phase R1 (`360dec08`) resolved F1/F2/F3 with regression tests and updated docs; `conductor/tech-stack.md` was corrected in `a223afb5`; integrated verification was re-run at the R1 tree and passed (`35164e02`). Round 2 delta re-review confirmed all three original findings fixed with no new code defects, and raised two Low evidence-prose inconsistencies (F4/F5) in `verification/phase-R1.md`, which were corrected during post-review doc sync. No Critical/High/Medium findings remain. Review volume strategy: Large (28 non-conductor files in round 1) — per-phase checkpoint diffs plus cross-phase integration diff, then delta re-review of `363bc978..35164e02`.
 
 ## Verification
 
 | Layer | Command | Result | Evidence |
 | --- | --- | --- | --- |
-| static | `ruff check src/ tests/` | pass | `verification/integrated.md` (`1f7c3b04`, reused under freshness rule) |
-| static | `black --check src/ tests/` | pass | `verification/integrated.md` |
-| test (unit+integration) | `CI=true pytest tests/unit tests/integration -q` | pass | `verification/integrated.md` (2716 passed, 11 skipped, 94.34% coverage gate passed) |
+| static | `ruff check src/ tests/` | pass | `verification/integrated.md` at `35164e02` (reused; code tree `360dec08`) |
+| static | `black --check src/ tests/` | pass | `verification/integrated.md` (236 files unchanged) |
+| test (unit+integration) | `CI=true pytest tests/unit tests/integration -q` | pass | `verification/integrated.md` (2719 passed, 11 skipped, 94.37% coverage gate passed) |
 | e2e | `CI=true pytest -m e2e_smoke --no-cov -q` | pass | `verification/integrated.md` (5 passed) |
 | performance | `GD_TOOLS_RUN_BENCHMARK=1 pytest tests/performance/test_warm_cache_benchmark.py -m slow --no-cov -q` | pass | `verification/integrated.md` (4 passed) |
-| targeted check | `CI=true pytest tests/unit/test_check_command.py tests/integration/test_check_cli.py tests/unit/test_sarif.py --no-cov -q` | pass | phase-4 / rework evidence (150 passed at `a4ce2a79`) |
+| targeted R1 | `CI=true pytest tests/unit/test_check_command.py tests/integration/test_check_cli.py tests/unit/test_sarif.py tests/unit/test_native_command.py --no-cov -q` | pass | `verification/phase-R1.md` / `integrated.md` (148 passed) |
 
 ## Requirements
 
@@ -30,12 +30,12 @@ Implementation and tests are largely solid: all evidenced checks pass at `1f7c3b
 | FR-2 | P1.T3.1, P1.T3.2, P1.T3.3 | SQLite/legacy/corrupt/locked/concurrent tests, clean tests, perf sqlite assertion | covered |
 | FR-3 | P1.T4.1, P1.T4.2 | `--check` safety skip and lock tests | covered |
 | FR-4 | P2.T1.1–P2.T2.3 | process threshold/chunk/error/parity tests (unit + integration) | covered |
-| FR-5 | P4.T1.1–P4.T2.3 | overlap/order/error/shared-discovery tests | partial (F1, F2) |
+| FR-5 | P4.T1.1–P4.T2.3, R1.T1, R1.T2 | overlap/order/error/interrupt/shared-discovery tests | covered |
 | FR-6 | P3.T1.1–P3.T4.2 | single-read/parse/summary and parity tests across coverage modules | covered |
 | FR-7 | P1.T1.1, P1.T1.2, P4.T4.1, P4.T4.2 | `verification/benchmarks.md`, perf test | covered |
-| FR-8 | P4.T3.1, P4.T3.2 | tech-stack, TESTING_STRATEGY, stale-claim grep | partial (F3: ARCHITECTURE.md) |
+| FR-8 | P4.T3.1, P4.T3.2, R1.T3 | `docs/ARCHITECTURE.md`, `conductor/tech-stack.md` (`a223afb5`), `docs/TESTING_STRATEGY.md` | covered |
 | NFR-1 | P1–P4 | benchmark shortfalls documented | partial (honest documented shortfalls; no policy violation) |
-| NFR-2 | P1–P4 | parity suites; interrupt edge untested | partial (F1) |
+| NFR-2 | P1–P4, R1.T1, R1.T2 | parity suites; interrupt regression `tests/unit/test_check_command.py:586`; discovery-error tests | covered |
 | NFR-3 | P1.T3.1, P2.T1.1, P2.T2.2 | concurrent cache and Windows spawn parity tests | covered |
 | NFR-4 | P1.T3.1, P1.T3.2 | fail-open tests (corrupt, locked, unwritable) | covered |
 | NFR-5 | P1.T2.1, P1.T3.1, P2.T1.1, P4.T1.1 | pyproject unchanged, stdlib sqlite3 only, additive optional keywords | covered |
@@ -43,10 +43,10 @@ Implementation and tests are largely solid: all evidenced checks pass at `1f7c3b
 | AC-2 | P1.T3.1–P1.T3.3 | SQLite/legacy/corrupt/locked/concurrent/clean tests | covered |
 | AC-3 | P1.T4.1, P1.T4.2 | format `--check` safety skip/lock tests | covered |
 | AC-4 | P2.T1.3, P2.T2.3 | process parity tests | covered |
-| AC-5 | P4.T1.2, P4.T2.3 | check overlap/ordering/error/fail-fast/shared-discovery tests | partial (F1, F2) |
+| AC-5 | P4.T1.2, P4.T2.3, R1.T1, R1.T2 | check overlap/ordering/error/fail-fast/interrupt/shared-discovery tests | covered |
 | AC-6 | P3.T1.2–P3.T4.2 | coverage dedup tests | covered |
 | AC-7 | P1.T1.2, P4.T4.1 | benchmarks.md | covered |
-| AC-8 | P4.T3.1, P4.T3.2 | docs sync | partial (F3) |
+| AC-8 | P4.T3.1, P4.T3.2, R1.T3 | docs sync | covered |
 
 ## Findings
 
@@ -56,33 +56,39 @@ Implementation and tests are largely solid: all evidenced checks pass at `1f7c3b
 
 ### High
 
-- **F1 — Concurrent check breaks native test interrupt/SIGTERM cleanup**
-  - **File:** `src/gd_tools/commands/check.py:866-915`
-  - **What:** In non-fail-fast mode the native test stage runs on a non-main thread. `run_native_test_command` (`native_test/command.py:110`) and `_sigterm_as_interrupt` (`native_test/orchestrator.py:80`) install SIGTERM->KeyboardInterrupt handlers only on the main thread, and the main thread's interrupt `finally` re-joins the still-running non-daemon test thread (lines 912-913). Ctrl+C does not interrupt the test thread and the join blocks until Godot suites finish or time out; SIGTERM terminates without native cleanup.
-  - **Why:** Regresses the documented interrupt contract (kill in-flight Godot trees, publish incomplete index, exit 130) in the new default `gd-tools check` mode; spec Edge Cases explicitly require check signal/KeyboardInterrupt behavior preserved.
-  - **Fix:** Preserve main-thread signal handling: either run the native test stage on the main thread with sequential format+lint on a background thread (buffering preserves format/lint/test order), or add a main-thread SIGTERM handler plus thread-safe abort event checked by the native orchestrator/process registry so Godot trees are killed; never block indefinitely on `test_thread.join()` in the interrupt path.
+- **F1 — Concurrent check breaks native test interrupt/SIGTERM cleanup** — **fixed in `360dec08`**
+  - **File:** `src/gd_tools/commands/check.py:871-949`
+  - **What:** Round 1: non-fail-fast mode ran native test stage on a non-main thread, bypassing main-thread SIGTERM/KeyboardInterrupt handlers and blocking on join. Fix: native tests run on the main thread; sequential format+lint run on a daemon worker (`gd-tools-check-format-lint`); buffered output still emits in format, lint, test order; no blocking join on interrupt.
   - **Requirement:** FR-5 / NFR-2
-  - **Test gap:** Add a unit test for non-fail-fast `check` where the test stage blocks and the main thread receives KeyboardInterrupt (or SIGTERM), asserting prompt propagation, cancellation/cleanup, restored output streams, and interrupt exit behavior matching serial/fail-fast semantics.
+  - **Test gap:** Closed — `tests/unit/test_check_command.py::test_check_non_fail_fast_interrupt_propagates_and_cleans_up` covers prompt KeyboardInterrupt propagation, main-thread execution, cleanup, and stream restoration in both modes.
 
 ### Medium
 
-- **F2 — Shared discovery runs outside stage error capture**
-  - **File:** `src/gd_tools/commands/check.py:818-824`
-  - **What:** `_discover_shared_files(config, search_paths, ...)` is invoked before the stage runners and outside `try/except`. Previously discovery ran inside `run_format`/`run_lint`, whose stage wrappers converted failures into stage errors (exit code 2, JSON/SARIF envelope, stage error entry).
-  - **Why:** A discovery failure now escapes as an uncaught exception, emitting no JSON/SARIF/github-actions report envelope and bypassing documented stage-error aggregation.
-  - **Fix:** Wrap shared discovery in `try/except Exception` (or move it into the stage flow); on failure record an error stage for affected format/lint stage(s) with code 2 via `capture_error`/`_error_stage` and `finish(code)`.
+- **F2 — Shared discovery runs outside stage error capture** — **fixed in `360dec08`**
+  - **File:** `src/gd_tools/commands/check.py:819-843, 958-972`
+  - **What:** Round 1: `_discover_shared_files` could escape as an uncaught exception. Fix: wrapped in `try/except Exception`; failure synthesized as format/lint stage error outcomes (code 2) via `discovery_failure`, integrated with JSON/SARIF/github-actions error rendering and fail-fast attribution.
   - **Requirement:** FR-5 / NFR-2
-  - **Test gap:** Add a unit test patching `gd_tools.commands.check.discover_gd_files_many` to raise `OSError` and asserting `check --json` exits 2 with an error stage and valid JSON envelope.
+  - **Test gap:** Closed — `test_check_shared_discovery_error_is_recorded_as_stage_error` and `test_check_fail_fast_shared_discovery_error_stops_sequence`.
 
 ### Low
 
-- **F3 — `docs/ARCHITECTURE.md` still documents per-file JSON caches**
-  - **File:** `docs/ARCHITECTURE.md:1620-1650`
-  - **What:** Caching Architecture still describes per-file cache entries and `.gd-tools/cache/{lint,format}/<key>.json` atomic JSON writes, omitting SQLite WAL, legacy JSON cleanup, process workers, and check concurrency.
-  - **Why:** FR-8/AC-8 require directly affected current docs to match implementation without stale per-file JSON cache claims.
-  - **Fix:** Update Caching Architecture rows/prose to `.gd-tools/cache/{lint,format}/cache.sqlite3` (SQLite WAL via `ToolCacheStore`, path-keyed entries with hash/tool-version/config/max-line validation, fast hit on mtime_ns+size, legacy `*.json` cleanup on open, fail-open, atomic transactions, ProcessPoolExecutor only for `jobs > 1` and >=4 pending files).
+- **F3 — `docs/ARCHITECTURE.md` still documents per-file JSON caches** — **fixed in `360dec08`**
+  - **File:** `docs/ARCHITECTURE.md`
+  - **What:** Round 1: Caching Architecture still described per-file `<key>.json` caches. Fix: updated to SQLite WAL `ToolCacheStore`, path-keyed validation, legacy JSON cleanup, fail-open behavior, transactional writes, and process-pool threshold, matching implementation.
   - **Requirement:** FR-8 / AC-8
   - **Test gap:** none (documentation).
+
+- **F4 — Evidence cited squashed commit hash** — **fixed in post-review sync**
+  - **File:** `conductor/tracks/20261222-lint-format-coverage-hot-paths/verification/phase-R1.md:8, 60`
+  - **What:** Round 2: evidence cited `b043a4a1`, squashed into branch commit `360dec08`. Fix: replaced with `360dec08` and state commit `bd2ae9ee` reference.
+  - **Requirement:** FR-7 / track evidence integrity
+  - **Test gap:** none.
+
+- **F5 — Stale tech-stack follow-up note in R1 evidence** — **fixed in post-review sync**
+  - **File:** `conductor/tracks/20261222-lint-format-coverage-hot-paths/verification/phase-R1.md:54, 59`
+  - **What:** Round 2: evidence still said `conductor/tech-stack.md` needed correction, though `a223afb5` already fixed it. Fix: evidence now states the correction landed in `a223afb5`.
+  - **Requirement:** FR-8 / AC-8
+  - **Test gap:** none.
 
 ## Overrides
 
@@ -90,7 +96,7 @@ Implementation and tests are largely solid: all evidenced checks pass at `1f7c3b
 
 ## Plan compliance
 
-All four phases verified with checkpoints recorded in `plan.md` (`P1 98eeea7b`, `P2 15da31b1`, `P3 017335e3`, `P4 9bf952db`) and integrated rework `a4ce2a79` fixed the stale default-path test monkeypatch. Documented deviations accepted: Phase 3 `coverage/reporter.py` helper additions (outside Touches, minimal necessary for P3.T4); `.conductor/evidence/bench/plan_bench.py` `__main__` guard for Windows spawn (gitignored). P4.T3.2 doc grep was limited to two docs, leaving F3. Full unfiltered pytest (all Godot E2E) was not run; configured static, unit, integration, e2e_smoke, and performance layers passed at `1f7c3b04`.
+All four original phases plus Review Fixes Phase R1 are verified with checkpoints recorded in `plan.md` (`P1 98eeea7b`, `P2 15da31b1`, `P3 017335e3`, `P4 9bf952db`, `R1 360dec08`) and integrated rework `a4ce2a79` fixed the stale default-path test monkeypatch. Documented deviations accepted: Phase 3 `coverage/reporter.py` helper additions (outside Touches, minimal necessary for P3.T4); `.conductor/evidence/bench/plan_bench.py` `__main__` guard for Windows spawn (gitignored). R1 fixed F1/F2/F3; `conductor/tech-stack.md` corrected in `a223afb5`; integrated verification re-recorded in `35164e02`. Full unfiltered pytest (all Godot E2E) was not run; configured static, unit, integration, e2e_smoke, and performance layers passed on the R1 tree.
 
 ## Out of scope
 
@@ -100,15 +106,15 @@ All four phases verified with checkpoints recorded in `plan.md` (`P1 98eeea7b`, 
 
 ## Debt
 
-- Windows spawn overhead dominates very small per-file work at >=4 files (synthetic-100 cold regressions); revisit only under a future roadmap item, not in this track.
-- Native test interrupt wiring assumes test stage runs on the main thread; concurrent check (F1) needs an explicit abort path or main-thread test execution (fixed in R1).
+- Windows spawn overhead dominates very small per-file work at >=4 files (synthetic-100 cold regressions); revisit only under a future roadmap item, not in this track. (Carried from round 1.)
 
 ## Doc sync
 
-`pending` — post-review sync will confirm after R1.
+`updated` — pre-review sync committed `conductor/tech-stack.md` and `docs/TESTING_STRATEGY.md` in Phase 4; R1 commit `360dec08` updated `docs/ARCHITECTURE.md`; `a223afb5` corrected `conductor/tech-stack.md`; post-review sync corrected F4/F5 in `verification/phase-R1.md` and set `metadata.doc_sync = "updated"`.
 
 ## History
 
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | BLOCK | 0 | 1 | 1 | 1 | 0 |
+| 2 | PASS WITH FINDINGS | 0 | 0 | 0 | 2 | 5 (F1–F5) |
