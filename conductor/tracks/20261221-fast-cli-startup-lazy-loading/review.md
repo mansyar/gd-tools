@@ -114,7 +114,7 @@ Review checks reused the integrated verification because the code tree was uncha
   - **Fix:** Update dependency graph to `addon_check.py (-> packaging, project_root)` and add `project_root.py` to the module architecture diagram.
   - **Requirement:** FR-3
   - **Test gap:** none
-  - **Status:** open (Low, non-blocking; resolved in docs sync if applied).
+  - **Status:** resolved in post-review doc sync.
 
 ## Overrides
 
@@ -135,7 +135,7 @@ All four planned phases (P1-P4, 10 tasks) are verified with evidence in `verific
 
 ## Doc sync
 
-`pending`
+`updated` — after review-fix round 1: corrected `docs/TDD.md` dependency graph (`addon_check.py` -> `project_root`) and added `project_root.py` to the module architecture diagram (F5); no product/spec/tech-stack contract changes.
 
 ## History
 

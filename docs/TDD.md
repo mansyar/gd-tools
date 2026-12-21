@@ -39,6 +39,7 @@ src/gd_tools/
 ├── update_check.py           # PyPI update notification
 ├── addon_check.py            # Stale addon version detection
 ├── config.py                 # Pydantic models for gd-tools.toml
+├── project_root.py           # Zero-dependency project root discovery
 ├── godot.py                  # Godot binary detection + invocation
 ├── init.py                   # `gd-tools init` bootstrap flow
 ├── doctor.py                 # `gd-tools doctor` diagnostics
@@ -81,10 +82,11 @@ src/gd_tools/
 ```
 cli.py
 ├── config.py
+├── project_root.py (zero-dependency)
 ├── output.py (→ rich: Console, Table, Text; → verbosity: get_verbosity)
 ├── verbosity.py (Verbosity enum, get_verbosity/set_verbosity)
 ├── update_check.py (-> packaging, urllib.request)
-├── addon_check.py (-> packaging, config)
+├── addon_check.py (-> packaging, project_root)
 ├── godot.py
 ├── init.py (→ config, godot, output, verbosity)
 ├── doctor.py (→ config, godot)
