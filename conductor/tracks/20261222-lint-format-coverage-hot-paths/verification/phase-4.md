@@ -63,3 +63,9 @@ The verification command from the phase brief was executed as its four PowerShel
 - **Result:** PASS — ruff all checks passed; black 236 files unchanged; 86 targeted tests passed in 3.04s; 4 opt-in performance tests passed in 5.49s.
 - **Deviation review:** `.conductor/evidence/bench/plan_bench.py` is a gitignored benchmark driver; the `__main__` guard is required for Windows spawn and does not change measured behavior. Accepted.
 - **Benchmark review:** before/after medians, deltas, speedups, target shortfalls, and explanations are recorded in `verification/benchmarks.md` with identical fixtures and harness; no accuracy issues found.
+
+## Integrated verification rework
+
+- Initial integrated run (`CI=true pytest tests/unit tests/integration -q`) caught one stale unit test: `tests/unit/test_format_runner.py::test_run_format_default_paths` still monkeypatched `gd_tools.format_runner.discover_gd_files` after Phase 4 switched to `discover_gd_files_many`.
+- Rework commit `a4ce2a79` (`test(format): update default-path discovery monkeypatch`) updated the monkeypatch target. No source changes were required.
+- Re-run of static, full unit+integration, e2e smoke, and opt-in performance layers passed; see `verification/integrated.md`.
