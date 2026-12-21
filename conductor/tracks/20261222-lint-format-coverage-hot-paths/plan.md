@@ -41,16 +41,20 @@
 - **Covers:** FR-1, FR-4, AC-1, AC-4
 - **Touches:** `src/gd_tools/lint_runner.py`, `src/gd_tools/format_runner.py`, `src/gd_tools/coverage/plan_generator.py`, `tests/unit/test_lint_runner.py`, `tests/unit/test_format_runner.py`, `tests/unit/test_plan_generator.py`, `tests/integration/test_lint_integration.py`, `tests/integration/test_format_integration.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_lint_runner.py tests/unit/test_format_runner.py tests/unit/test_plan_generator.py tests/integration/test_lint_integration.py tests/integration/test_format_integration.py --no-cov -q`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P2.T1: Add process workers for lint and format execution** - covers: FR-4
-  - [ ] **P2.T1.1:** Add module-level, picklable worker functions + `ProcessPoolExecutor` initializer that imports `gdtoolkit` once per worker, chunks uncached files, and returns results in discovery order; use it only when `jobs > 1` and >=4 uncached files, otherwise keep the serial path.
-  - [ ] **P2.T1.2:** Ensure cache writes and worker exceptions behave identically to serial runs (no deadlocks, no partial corrupt entries, deterministic ordering) across Windows spawn semantics.
-  - [ ] **P2.T1.3:** Add unit/integration tests for executor selection thresholds, serial parity, discovery-order preservation, worker error propagation, and `jobs == 1`/`<4` serial behavior.
-- [ ] **P2.T2: Parallelize coverage plan parsing and cache plan tool versions** - covers: FR-1, FR-4
-  - [ ] **P2.T2.1:** Cache `plan_generator._tool_versions()` per process with the same fallback semantics and test coverage.
-  - [ ] **P2.T2.2:** Use process workers to parse changed/added files during `generate_plan_cached` when `jobs > 1` and >=4 files need parsing, preserving plan/meta cache semantics, skipped-file handling, and deterministic file order; keep serial path for small batches or `jobs == 1`.
-  - [ ] **P2.T2.3:** Add tests for cold multi-file plan parity serial vs process workers, threshold behavior, skipped/parse-error files, and cache sidecar equivalence.
+**Result:** verified
+**Checkpoint:** 15da31b1
+**Evidence:** conductor/tracks/20261222-lint-format-coverage-hot-paths/verification/phase-2.md
+
+- [x] **P2.T1: Add process workers for lint and format execution** - covers: FR-4
+  - [x] **P2.T1.1:** Add module-level, picklable worker functions + `ProcessPoolExecutor` initializer that imports `gdtoolkit` once per worker, chunks uncached files, and returns results in discovery order; use it only when `jobs > 1` and >=4 uncached files, otherwise keep the serial path.
+  - [x] **P2.T1.2:** Ensure cache writes and worker exceptions behave identically to serial runs (no deadlocks, no partial corrupt entries, deterministic ordering) across Windows spawn semantics.
+  - [x] **P2.T1.3:** Add unit/integration tests for executor selection thresholds, serial parity, discovery-order preservation, worker error propagation, and `jobs == 1`/`<4` serial behavior.
+- [x] **P2.T2: Parallelize coverage plan parsing and cache plan tool versions** - covers: FR-1, FR-4
+  - [x] **P2.T2.1:** Cache `plan_generator._tool_versions()` per process with the same fallback semantics and test coverage.
+  - [x] **P2.T2.2:** Use process workers to parse changed/added files during `generate_plan_cached` when `jobs > 1` and >=4 files need parsing, preserving plan/meta cache semantics, skipped-file handling, and deterministic file order; keep serial path for small batches or `jobs == 1`.
+  - [x] **P2.T2.3:** Add tests for cold multi-file plan parity serial vs process workers, threshold behavior, skipped/parse-error files, and cache sidecar equivalence.
 
 ## Phase 3: Coverage read/parse/summary deduplication
 
