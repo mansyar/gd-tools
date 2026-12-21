@@ -34,7 +34,6 @@ dependencies = [
     "tomli; python_version < '3.11'",
     "tomli_w",
     "pydantic >= 2.0",
-    "requests",
     "packaging",
     "watchdog",
 ]
