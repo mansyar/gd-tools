@@ -428,10 +428,8 @@ def test_spawn_refresh_posix_uses_start_new_session():
 
 
 def test_spawn_refresh_windows_uses_no_console_flags():
-    """NFR-6: Windows spawn uses detached/no-window creation flags."""
-    expected_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
-        subprocess, "DETACHED_PROCESS", 0
-    )
+    """NFR-6: Windows spawn uses CREATE_NO_WINDOW without DETACHED_PROCESS."""
+    expected_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     with (
         patch.object(update_check.sys, "platform", "win32"),
         patch("gd_tools.update_check.subprocess.Popen") as mock_popen,

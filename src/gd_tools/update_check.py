@@ -111,8 +111,9 @@ def _spawn_refresh() -> None:
 
     The worker's standard streams are connected to ``DEVNULL`` so it
     never writes into the CLI output stream or keeps the CLI alive.
-    Platform-safe flags detach the child process on Windows (no console
-    window) and POSIX (new session).
+    Platform-safe flags hide any console window on Windows
+    (``CREATE_NO_WINDOW`` alone; Win32 ignores it when combined with
+    ``DETACHED_PROCESS``) and detach via a new session on POSIX.
     """
     kwargs: dict = {
         "stdin": subprocess.DEVNULL,
@@ -121,9 +122,7 @@ def _spawn_refresh() -> None:
         "close_fds": True,
     }
     if sys.platform == "win32":
-        kwargs["creationflags"] = getattr(
-            subprocess, "CREATE_NO_WINDOW", 0
-        ) | getattr(subprocess, "DETACHED_PROCESS", 0)
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     else:
         kwargs["start_new_session"] = True
     subprocess.Popen(

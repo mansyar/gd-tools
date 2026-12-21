@@ -141,4 +141,4 @@ All four planned phases (P1-P4, 10 tasks) are verified with evidence in `verific
 
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | PASS WITH FINDINGS | 0 | 0 | 1 | 4 | 0 |
+| 1 | PASS WITH FINDINGS | 0 | 0 | 1 | 4 | 1 (F1) |
