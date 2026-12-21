@@ -38,14 +38,21 @@
 - **Covers:** FR-2, FR-3, NFR-5, AC-3, AC-4
 - **Touches:** `tests/e2e/test_native_runtime.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/e2e/test_native_runtime.py -m "e2e and e2e_smoke" --no-cov -n 2 -q`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P2.T1: Add session-scoped pre-imported native fixture template** - covers: FR-2
-  - [ ] **P2.T1.1: Create a session fixture** using `tmp_path_factory` that builds the pristine fixture copy (fixture project + `gd-tools-test` addon + `gd-tools-coverage/coverage_core.gd`) and calls `import_godot_project` once per worker session, including `.godot/`.
-  - [ ] **P2.T1.2: Change `_prepare_project`** to copy the imported template into each test's `tmp_path` as a fresh isolated copy without calling `import_godot_project` per test; keep `test_native_fixture_loads_without_gut` behavior intact.
-- [ ] **P2.T2: Validate fixture under xdist** - covers: FR-3
-  - [ ] **P2.T2.1: Run the E2E smoke subset with `-n 2`** and verify the shared template remains pristine while per-test copies isolate mutations/artifacts; record the import-count reduction in phase evidence.
-  - [ ] **P2.T2.2: Resolve any worker temp/artifact collisions** by fixing only the E2E helper if needed; do not change production code.
+- [x] **P2.T1: Add session-scoped pre-imported native fixture template** - covers: FR-2
+  - [x] **P2.T1.1: Create a session fixture** using `tmp_path_factory` that builds the pristine fixture copy (fixture project + `gd-tools-test` addon + `gd-tools-coverage/coverage_core.gd`) and calls `import_godot_project` once per worker session, including `.godot/`.
+  - [x] **P2.T1.2: Change `_prepare_project`** to copy the imported template into each test's `tmp_path` as a fresh isolated copy without calling `import_godot_project` per test; keep `test_native_fixture_loads_without_gut` behavior intact.
+- [x] **P2.T2: Validate fixture under xdist** - covers: FR-3
+  - [x] **P2.T2.1: Run the E2E smoke subset with `-n 2`** and verify the shared template remains pristine while per-test copies isolate mutations/artifacts; record the import-count reduction in phase evidence.
+  - [x] **P2.T2.2: Resolve any worker temp/artifact collisions** by fixing only the E2E helper if needed; do not change production code.
+
+<!--
+The primary appends after acceptance:
+**Result:** verified
+**Checkpoint:** d0776865
+**Evidence:** conductor/tracks/20261221-ci-godot-cache-xdist/verification/phase-2.md
+-->
 
 ## Phase 3: Documentation Sync, Full Regression Gate, and CI Performance Evidence
 
