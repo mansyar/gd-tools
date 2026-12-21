@@ -1,0 +1,31 @@
+{
+  "id": "20261221-fast-cli-startup-lazy-loading",
+  "title": "Fast CLI startup, lazy Click loading, non-blocking update check, and parallel doctor/init",
+  "type": "refactor",
+  "status": "new",
+  "priority": "high",
+  "depends_on": [],
+  "created_at": "2026-12-21T08:08:51Z",
+  "updated_at": "2026-12-21T08:08:51Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "refactor/20261221-fast-cli-startup-lazy-loading",
+  "base_branch": "main",
+  "base_sha": "5973e0c44522eca3e6eccbbc827d16081396e665",
+  "progress": {
+    "phases_total": 4,
+    "phases_verified": 0,
+    "tasks_total": 10,
+    "tasks_done": 0
+  },
+  "last_checkpoint": null,
+  "review_verdict": null,
+  "review_rounds": 0,
+  "doc_sync": "pending",
+  "pr_url": null,
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": null,
+  "archive_path": null
+}
