@@ -5,7 +5,7 @@
 - **Date:** 2026-12-22
 - **Branch:** `refactor/20261222-lint-format-coverage-hot-paths`
 - **Phase base commit:** `363bc978`
-- **Head commit (measured source state):** `b043a4a1` (review-fix commit on top of phase base; this report is committed separately)
+- **Head commit (measured source state):** `360dec08` (R1 review-fix commit on top of phase base; this report was committed separately in state commit `bd2ae9ee`)
 - **Covers:** FR-5, FR-8, NFR-2, AC-5, AC-8
 - **Result:** verified
 
@@ -51,10 +51,10 @@ The verification command from the phase brief was executed as its PowerShell-saf
 - **Command:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_check_command.py tests/integration/test_check_cli.py tests/unit/test_sarif.py tests/unit/test_native_command.py --no-cov -q` (PowerShell steps)
 - **Result:** PASS — ruff all checks passed; black 236 files unchanged; 148 tests passed in 4.90s.
 - **Finding review:** F1 root cause fixed by keeping native tests on the main thread and moving sequential format+lint to a daemon worker, with regression test asserting prompt `KeyboardInterrupt` propagation and cleanup; F2 discovery errors captured with JSON envelope exit 2 tests; F3 `docs/ARCHITECTURE.md` caching section now matches SQLite implementation. No deviations from R1 Touches.
-- **Follow-up:** `conductor/tech-stack.md` line 29 still says the test stage runs on a thread; update during post-review doc sync to reflect main-thread native tests + threaded format/lint.
+- **Follow-up:** `conductor/tech-stack.md` concurrency wording was corrected in `a223afb5` to reflect main-thread native tests plus sequential format+lint on a daemon worker.
 
 ## Notes
 
 - `src/gd_tools/native_test/command.py` and `src/gd_tools/native_test/orchestrator.py` needed no changes once the test stage returned to the main thread; their existing main-thread SIGTERM/interrupt handling is restored by the check orchestration change.
-- `conductor/tech-stack.md` (not in R1 `Touches`) still describes the concurrent `check` test stage as running "on a thread alongside sequential format+lint". The overlap/output-ordering behavior it documents remains true, but the thread assignment is now inverted; the primary may want to refresh that sentence during docs sync.
-- Commit: `b043a4a1` (`fix(check): keep native tests on main thread and report discovery errors`).
+- `conductor/tech-stack.md` (not in R1 `Touches`) was corrected in `a223afb5` to describe the concurrent `check` test stage as native tests on the main thread plus sequential format+lint on a daemon worker.
+- Commit: `360dec08` (`fix(check): keep native tests on main thread and report discovery errors`; squashed from R1 work including `b043a4a1`).
