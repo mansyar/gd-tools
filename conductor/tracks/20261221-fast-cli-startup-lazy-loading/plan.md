@@ -55,15 +55,15 @@
 - **Covers:** FR-5, FR-6, NFR-2, NFR-5, NFR-6, AC-7, AC-8, AC-9
 - **Touches:** `src/gd_tools/godot.py`, `src/gd_tools/doctor.py`, `tests/unit/test_godot.py`, `tests/unit/test_doctor.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_godot.py tests/unit/test_doctor.py tests/unit/test_cli.py -q`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P3.T1: Cache `godot --version` by `(path, mtime_ns, size)`** — covers: FR-5
-  - [ ] **P3.T1.1: Add thread-safe in-process cache with invalidation when path or file stats change** — covers: FR-5, AC-7, NFR-5
-  - [ ] **P3.T1.2: Wire cache into `get_godot_version`/`find_godot` while preserving `GodotNotFoundError` messages** — covers: FR-5, AC-7
-- [ ] **P3.T2: Resolve Godot once, check gdtoolkit in-process, run doctor checks concurrently** — covers: FR-6
-  - [ ] **P3.T2.1: Resolve `GodotInfo` once in `run_doctor` and share it with binary/version checks while keeping standalone helpers working** — covers: FR-6, AC-8
-  - [ ] **P3.T2.2: Replace `gdlint --version`/`gdformat --version` subprocess checks with `shutil.which` + `importlib.util.find_spec("gdtoolkit")` and update tests** — covers: FR-6, AC-8, AC-9
-  - [ ] **P3.T2.3: Run independent checks concurrently, preserve canonical result order and per-check exception isolation** — covers: FR-6, AC-8, AC-9, NFR-5
+- [x] **P3.T1: Cache `godot --version` by `(path, mtime_ns, size)`** — covers: FR-5
+  - [x] **P3.T1.1: Add thread-safe in-process cache with invalidation when path or file stats change** — covers: FR-5, AC-7, NFR-5
+  - [x] **P3.T1.2: Wire cache into `get_godot_version`/`find_godot` while preserving `GodotNotFoundError` messages** — covers: FR-5, AC-7
+- [x] **P3.T2: Resolve Godot once, check gdtoolkit in-process, run doctor checks concurrently** — covers: FR-6
+  - [x] **P3.T2.1: Resolve `GodotInfo` once in `run_doctor` and share it with binary/version checks while keeping standalone helpers working** — covers: FR-6, AC-8
+  - [x] **P3.T2.2: Replace `gdlint --version`/`gdformat --version` subprocess checks with `shutil.which` + `importlib.util.find_spec("gdtoolkit")` and update tests** — covers: FR-6, AC-8, AC-9
+  - [x] **P3.T2.3: Run independent checks concurrently, preserve canonical result order and per-check exception isolation** — covers: FR-6, AC-8, AC-9, NFR-5
 
 ## Phase 4: Idempotent Init Copies and Full Regression Gate
 

@@ -54,3 +54,10 @@ None. All edits are within the phase Touches: `src/gd_tools/godot.py`, `src/gd_t
 - `run_doctor` runs all nine checks in a `ThreadPoolExecutor` and collects futures in submission order, preserving canonical result order and per-check exception isolation.
 - Warm in-process doctor timing measured median 23.50 ms (well under the 400 ms NFR-2 target) on the reference machine; recorded as evidence, not an assertion.
 - Task commits: `62b54a31` (P3.T1 godot cache), `abb17708` (P3.T2 doctor), plus this evidence file commit.
+
+## Primary verification
+
+- Independently ran `ruff check src/ tests/`, `black --check src/ tests/`, and `CI=true pytest tests/unit/test_godot.py tests/unit/test_doctor.py tests/unit/test_cli.py -q --no-cov`: all passed (302 tests passed).
+- `phase_guard.py --phase 3 --reported-commits 62b54a31,abb17708,240c8e9b --phase-base 6439135f`: `ok: true`, clean tree, no touches/state/secret violations.
+- Confirmed Godot version probing is cached by path/mtime/size and `doctor` resolves Godot once, checks gdtoolkit in-process, and preserves deterministic canonical order and exception isolation; warm in-process doctor median 23.50 ms.
+- Verdict: verified. Full `CI=true pytest` coverage gate remains scheduled for Phase 4 / integrated verification.

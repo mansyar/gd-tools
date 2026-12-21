@@ -6,7 +6,7 @@
   "priority": "high",
   "depends_on": [],
   "created_at": "2026-12-21T08:08:51Z",
-  "updated_at": "2026-12-21T08:52:01Z",
+  "updated_at": "2026-12-21T08:55:13Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "t3/fast-cli-startup-lazy-loading",
@@ -14,11 +14,11 @@
   "base_sha": "5973e0c44522eca3e6eccbbc827d16081396e665",
   "progress": {
     "phases_total": 4,
-    "phases_verified": 2,
+    "phases_verified": 3,
     "tasks_total": 10,
-    "tasks_done": 7
+    "tasks_done": 9
   },
-  "last_checkpoint": "3d06457d",
+  "last_checkpoint": "240c8e9b",
   "review_verdict": null,
   "review_rounds": 0,
   "doc_sync": "pending",
