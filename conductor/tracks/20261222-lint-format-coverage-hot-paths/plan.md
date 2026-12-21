@@ -108,3 +108,17 @@
 - [x] **P4.T4: Capture post-change benchmarks and finalize before/after evidence** - covers: FR-7
   - [x] **P4.T4.1:** Re-run the baseline benchmark matrix on the final branch with identical commands/environment and append post-change timings, deltas, and speedup calculations to `verification/benchmarks.md`.
   - [x] **P4.T4.2:** Extend/adjust performance benchmark tests if needed to cover the new cache layout and process paths, and record any target shortfall with an explanation.
+
+
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings F1, F2, F3.
+- **Depends on:** Phase 4
+- **Covers:** F1, F2, F3
+- **Touches:** `src/gd_tools/commands/check.py`, `src/gd_tools/native_test/command.py`, `src/gd_tools/native_test/orchestrator.py`, `tests/unit/test_check_command.py`, `tests/integration/test_check_cli.py`, `tests/unit/test_native_command.py`, `docs/ARCHITECTURE.md`, `conductor/tracks/20261222-lint-format-coverage-hot-paths/verification/phase-R1.md`
+- **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_check_command.py tests/integration/test_check_cli.py tests/unit/test_sarif.py tests/unit/test_native_command.py --no-cov -q`
+- **Status:** pending
+
+- [ ] **R1.T1: Preserve main-thread interrupt/SIGTERM cleanup in concurrent check (F1)** — covers: F1
+- [ ] **R1.T2: Capture shared discovery failures as stage errors (F2)** — covers: F2
+- [ ] **R1.T3: Update ARCHITECTURE cache docs to SQLite WAL/process/concurrency (F3)** — covers: F3
