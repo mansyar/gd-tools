@@ -5,9 +5,11 @@ and configuration checks and reports pass/fail status with actionable
 fix hints. See TDD \u00a73.6 and PRD \u00a78.
 """
 
+import importlib.util
 import re
-import subprocess
+import shutil
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,6 +33,7 @@ from .config import (
 )
 from .errors import ConfigError
 from .godot import (
+    GodotInfo,
     GodotNotFoundError,
     check_version_compatible,
     find_godot,
@@ -94,19 +97,45 @@ def _legacy_optional_result(
 
 # --- Godot and External Tool Checks ---
 
+_UNRESOLVED = object()
 
-def check_godot_binary(config: GdToolsConfig) -> CheckResult:
+
+def _resolve_godot_for_check(
+    config: GdToolsConfig,
+    godot_info: GodotInfo | None | object,
+    godot_error: Exception | None,
+) -> GodotInfo | None:
+    """Resolve Godot info once, sharing a pre-resolved result when given."""
+    if godot_info is not _UNRESOLVED:
+        return godot_info  # type: ignore[return-value]
+    if godot_error is not None:
+        if isinstance(godot_error, GodotNotFoundError):
+            return None
+        raise godot_error
+    try:
+        return find_godot(config.godot)
+    except GodotNotFoundError:
+        return None
+
+
+def check_godot_binary(
+    config: GdToolsConfig,
+    *,
+    godot_info: GodotInfo | None | object = _UNRESOLVED,
+    godot_error: Exception | None = None,
+) -> CheckResult:
     """Check that a Godot binary is found via the detection chain.
 
     Args:
         config: The gd-tools configuration containing Godot settings.
+        godot_info: Pre-resolved Godot info shared by ``run_doctor``.
+        godot_error: Pre-resolved resolution error shared by ``run_doctor``.
 
     Returns:
         CheckResult indicating whether the Godot binary was found.
     """
-    try:
-        info = find_godot(config.godot)
-    except GodotNotFoundError:
+    info = _resolve_godot_for_check(config, godot_info, godot_error)
+    if info is None:
         return CheckResult(
             name="Godot Binary",
             passed=False,
@@ -125,18 +154,24 @@ def check_godot_binary(config: GdToolsConfig) -> CheckResult:
     )
 
 
-def check_godot_version(config: GdToolsConfig) -> CheckResult:
+def check_godot_version(
+    config: GdToolsConfig,
+    *,
+    godot_info: GodotInfo | None | object = _UNRESOLVED,
+    godot_error: Exception | None = None,
+) -> CheckResult:
     """Check that the detected Godot version is >= 4.5.0.
 
     Args:
         config: The gd-tools configuration containing Godot settings.
+        godot_info: Pre-resolved Godot info shared by ``run_doctor``.
+        godot_error: Pre-resolved resolution error shared by ``run_doctor``.
 
     Returns:
         CheckResult indicating whether the Godot version is compatible.
     """
-    try:
-        info = find_godot(config.godot)
-    except GodotNotFoundError:
+    info = _resolve_godot_for_check(config, godot_info, godot_error)
+    if info is None:
         return CheckResult(
             name="Godot Version",
             passed=False,
@@ -168,27 +203,30 @@ def check_godot_version(config: GdToolsConfig) -> CheckResult:
 
 
 def check_gdtoolkit() -> CheckResult:
-    """Check that gdlint and gdformat CLI tools are installed.
+    """Check that gdlint, gdformat, and the gdtoolkit package are available.
+
+    Detection is in-process: ``shutil.which`` locates the executables and
+    ``importlib.util.find_spec`` verifies the package without spawning
+    subprocesses.
 
     Returns:
-        CheckResult indicating whether both tools are available.
+        CheckResult indicating whether both tools and the package exist.
     """
-    missing = []
-    for tool in ("gdlint", "gdformat"):
-        try:
-            subprocess.run(
-                [tool, "--version"],
-                capture_output=True,
-                timeout=10,
-            )
-        except FileNotFoundError:
-            missing.append(tool)
+    missing = [
+        tool for tool in ("gdlint", "gdformat") if shutil.which(tool) is None
+    ]
+    package_missing = importlib.util.find_spec("gdtoolkit") is None
 
-    if missing:
+    if missing or package_missing:
+        details = []
+        if missing:
+            details.append(f"Missing tools: {', '.join(missing)}")
+        if package_missing:
+            details.append("gdtoolkit package not found")
         return CheckResult(
             name="GD Toolkit",
             passed=False,
-            message=f"Missing tools: {', '.join(missing)}",
+            message="; ".join(details),
             fix_hint="Install gdtoolkit: pip install gdtoolkit",
             severity="critical",
         )
@@ -572,9 +610,30 @@ def run_doctor() -> DoctorResult:
     except ConfigError:
         config = GdToolsConfig()
 
+    godot_info: GodotInfo | None | object = _UNRESOLVED
+    godot_error: Exception | None = None
+    try:
+        godot_info = find_godot(config.godot)
+    except Exception as exc:
+        godot_error = exc
+
     check_specs = [
-        ("Godot Binary", lambda: check_godot_binary(config)),
-        ("Godot Version", lambda: check_godot_version(config)),
+        (
+            "Godot Binary",
+            lambda: check_godot_binary(
+                config,
+                godot_info=godot_info,
+                godot_error=godot_error,
+            ),
+        ),
+        (
+            "Godot Version",
+            lambda: check_godot_version(
+                config,
+                godot_info=godot_info,
+                godot_error=godot_error,
+            ),
+        ),
         (
             "Native Test Addon",
             lambda: check_native_test_addon(project_root),
@@ -596,18 +655,22 @@ def run_doctor() -> DoctorResult:
         ),
     ]
 
-    for name, fn in check_specs:
+    def _run_check(name, fn):
         try:
-            checks.append(fn())
+            return fn()
         except Exception as exc:
-            checks.append(
-                CheckResult(
-                    name=name,
-                    passed=False,
-                    message=f"Unexpected error: {exc}",
-                    severity="critical",
-                )
+            return CheckResult(
+                name=name,
+                passed=False,
+                message=f"Unexpected error: {exc}",
+                severity="critical",
             )
+
+    with ThreadPoolExecutor(max_workers=len(check_specs)) as executor:
+        futures = [
+            executor.submit(_run_check, name, fn) for name, fn in check_specs
+        ]
+        checks = [future.result() for future in futures]
 
     all_passed = all(c.passed or c.severity != "critical" for c in checks)
     return DoctorResult(checks=checks, all_passed=all_passed)
