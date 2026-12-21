@@ -34,12 +34,14 @@
 |---------|---------|
 | `pytest` | Test framework for gd-tools itself |
 | `pytest-cov` | Coverage measurement for gd-tools's own code |
-| `pytest-xdist` | Parallel pytest execution for CI unit-test jobs (`-n auto`; local runs stay serial) |
+| `pytest-xdist` | Parallel pytest execution for CI unit/integration (`-n auto`) and E2E (`-n 2`) jobs; local runs stay serial |
 | `ruff` | Linter for gd-tools Python code |
 | `black` | Formatter for gd-tools Python code |
 | `commitizen` | Conventional commit enforcement, automated semantic versioning, and changelog generation |
 
 > **Note (2026-07-13):** `commitizen` was added to enforce [Conventional Commits](https://www.conventionalcommits.org/) across the project. It provides automated version bumping via `cz bump` (driven by `v$version` tags) and changelog generation via `cz changelog`. Configuration lives in `pyproject.toml` under `[tool.commitizen]`. The CI pipeline validates commit messages on pull requests (see §8).
+
+> **Note (2026-12-21):** CI jobs install dependencies with `uv` (`astral-sh/setup-uv@v6` + `uv pip install --system -e ".[dev]"`), and Godot jobs use the cached composite action `.github/actions/install-godot` (`actions/cache@v4`). Integration jobs run pytest with `-n auto`; PR/nightly E2E jobs use `-n 2`; unit jobs keep `-n auto`. Default pytest addopts omit `--cov-report=html` (CI Stage 1 requests HTML/XML explicitly). No new dependency or configuration key was introduced.
 
 ---
 
