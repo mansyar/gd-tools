@@ -13,8 +13,8 @@ import click
 from packaging.version import parse as parse_version
 
 from gd_tools import __version__
-from gd_tools.config import find_project_root
 from gd_tools.json_envelope import is_json_mode
+from gd_tools.project_root import find_project_root
 
 ADDON_VERSION_FILENAME = "_version.txt"
 COVERAGE_ADDON_DIR = "gd-tools-coverage"

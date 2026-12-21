@@ -1,5 +1,9 @@
 """Unit tests for the stale addon detection module."""
 
+import os
+import subprocess
+import sys
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -213,3 +217,26 @@ def test_unparseable_native_addon_warns_stale(mock_find_root, tmp_path, capsys):
     assert "Native test" in captured.err
     assert "outdated" in captured.err
     assert "not-a-version" in captured.err
+
+
+def test_importing_addon_check_does_not_import_config():
+    """addon_check uses project_root directly, avoiding config dependencies."""
+    repo_root = Path(__file__).resolve().parents[2]
+    script = (
+        "import sys\n"
+        "import gd_tools.addon_check\n"
+        "loaded = [m for m in sys.modules if "
+        "m == 'gd_tools.config' or m.startswith('gd_tools.config.') "
+        "or m == 'pydantic' or m.startswith('pydantic.')]\n"
+        "assert not loaded, loaded\n"
+    )
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(repo_root / "src")
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        cwd=repo_root,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr

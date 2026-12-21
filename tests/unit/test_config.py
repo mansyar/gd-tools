@@ -6,6 +6,9 @@ serialization, and rc-file generation.
 
 import io
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import yaml
@@ -1285,3 +1288,26 @@ def test_gdtools_config_unknown_section_still_rejected():
     """Unknown top-level sections remain forbidden."""
     with pytest.raises(ValidationError):
         GdToolsConfig(**{"covrage": {"min_percent": 50}})
+
+
+def test_importing_config_does_not_load_rich_table_yaml_or_tomli_w():
+    """Heavy config helpers are imported lazily inside functions."""
+    repo_root = Path(__file__).resolve().parents[2]
+    script = (
+        "import sys\n"
+        "import gd_tools.config\n"
+        "forbidden = ('rich.table', 'yaml', 'tomli_w')\n"
+        "loaded = [m for m in sys.modules if "
+        "any(m == f or m.startswith(f + '.') for f in forbidden)]\n"
+        "assert not loaded, loaded\n"
+    )
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(repo_root / "src")
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        cwd=repo_root,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
