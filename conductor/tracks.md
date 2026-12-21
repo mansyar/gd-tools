@@ -416,4 +416,4 @@ _Archived tracks live in `./archive/`._
 - [x] **Track: Cache Godot binaries in CI, session-import E2E fixtures, and enable xdist on integration/E2E** - [20261221-ci-godot-cache-xdist](./archive/20261221-ci-godot-cache-xdist/index.md) - chore - high
 
 - [x] **Track: Fix lint/format/coverage cache hot paths and add ProcessPoolExecutor + parallel check stages** - [20261222-lint-format-coverage-hot-paths](./archive/20261222-lint-format-coverage-hot-paths/index.md) - refactor - high
-- [ ] **Track: Batched multi-suite native test workers, smart import cache, and flat-array coverage collector** - [20261222-batched-native-test-workers](./tracks/20261222-batched-native-test-workers/index.md) - feature - high
+- [~] **Track: Batched multi-suite native test workers, smart import cache, and flat-array coverage collector** - [20261222-batched-native-test-workers](./tracks/20261222-batched-native-test-workers/index.md) - feature - high
