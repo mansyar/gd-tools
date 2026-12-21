@@ -70,9 +70,11 @@ baseline.
 - Skip `check_formatting_safety` during format `--check` mode (which never
   writes to disk), while keeping it for write mode.
 - Use `ProcessPoolExecutor` for lint, format, and coverage plan parsing when
-  there are at least 4 uncached files and `jobs > 1`; keep serial behavior for
-  `jobs == 1` or fewer than 4 uncached files; initialize workers so `gdtoolkit`
-  is imported once per worker; preserve discovery order.
+  there are at least 4 uncached files, `jobs > 1`, and aggregate pending source
+  size reaches 32 KiB; keep serial behavior for `jobs == 1`, fewer than 4
+  uncached files, or many-tiny-file batches below that work threshold;
+  initialize workers so `gdtoolkit` is imported once per worker; preserve
+  discovery order.
 - Run `gd-tools check`'s test stage concurrently with format+lint when
   `--fail-fast` is off; keep `--fail-fast` sequential/early-exit; buffer stage
   output and preserve deterministic text/JSON/SARIF/github-actions output and
@@ -115,7 +117,7 @@ baseline.
 | FR-1 | Tool-version lookups for lint, format, and coverage plan generation are cached per process (`lru_cache(maxsize=1)` or equivalent) so repeated file processing does not call `importlib.metadata.version` per file; fallback `"unknown"` behavior is preserved. | must |
 | FR-2 | Lint and format caches are stored in a versioned SQLite database per tool under the existing `.gd-tools/cache/{lint,format}/` directory using WAL mode and a busy timeout. Cache keys/identity (content hash, config hash, max line length, tool versions) and fast-hit no-read/no-rewrite behavior are preserved. Corrupt or unwritable cache storage fails open; concurrent processes are safe; legacy per-file JSON entries are ignored and best-effort removed on first open/write; `clean --cache` and `clean --all` remove the cache directories as before. | must |
 | FR-3 | Format `--check` mode does not call `check_formatting_safety` when formatted output differs; write mode still runs the safety check before writing. | must |
-| FR-4 | Lint, format, and coverage plan generation use `ProcessPoolExecutor` when `jobs > 1` and there are at least 4 uncached files, with one-time `gdtoolkit` import in worker initializers, chunked work, deterministic discovery-order results, and serial path for `jobs == 1` or fewer than 4 uncached files. Behavior matches the serial path on Windows/macOS/Linux. | must |
+| FR-4 | Lint, format, and coverage plan generation use `ProcessPoolExecutor` when `jobs > 1`, there are at least 4 uncached files, and aggregate pending source size is at least 32 KiB, with one-time `gdtoolkit` import in worker initializers, chunked work, deterministic discovery-order results, and serial path for `jobs == 1`, fewer than 4 uncached files, or smaller many-tiny-file batches. Behavior matches the serial path on Windows/macOS/Linux. | must |
 | FR-5 | `gd-tools check` runs the test stage concurrently with the format+lint stages when `--fail-fast` is off; stage output is buffered and emitted in format, lint, test order with unchanged report/sariff/github-actions structures and exit code aggregation. `--fail-fast` retains sequential early exit. Skip flags and coverage-addon gate checks behave as before. Format and lint share one file-discovery pass. | must |
 | FR-6 | Coverage plan generation, native command reuse, baseline diffing, multi-format orchestration, and HTML/terminal/diff reporters avoid the redundant reads, parses, git subprocess calls, and summary recomputations enumerated in the scope; observable plan/coverage/diff/report data remains structurally equivalent (plan JSON whitespace may be compact). | must |
 | FR-7 | Before/after timings for representative workloads (warm lint, dirty/cold format check, cold lint/plan generation, check, coverage report) are captured on the base commit and after implementation, with commands, environment, and results recorded in `verification/benchmarks.md`. | must |
@@ -125,7 +127,7 @@ baseline.
 
 | ID | Requirement |
 | --- | --- |
-| NFR-1 | Performance: measured results meet the Goals & Success Metrics speedups on representative fixtures; small inputs (`<4` uncached files or `jobs == 1`) do not regress materially from process-spawn overhead. |
+| NFR-1 | Performance: measured results meet the Goals & Success Metrics speedups on representative fixtures; small inputs (`<4` uncached files, `jobs == 1`, or many-tiny-file batches below the 32 KiB work threshold) do not regress materially from process-spawn overhead. |
 | NFR-2 | Determinism and parity: results, discovery order, report payloads, stdout/stderr behavior, JSON envelope, SARIF, github-actions output, and exit codes are identical to the pre-change serial behavior (except compact JSON whitespace in `plan.json`). |
 | NFR-3 | Cross-platform: works on Windows (spawn process start method), macOS, and Linux; SQLite WAL/busy handling is portable; no platform-specific locking primitives are introduced. |
 | NFR-4 | Cache safety: reads/writes fail open on corrupt, locked, or unwritable cache storage; no stale entries are served; concurrent invocations cannot corrupt the store; cache files remain disposable under `.gd-tools/`. |
@@ -138,7 +140,7 @@ baseline.
 | AC-1 | A warm lint/format run over many unchanged files performs at most one tool-version metadata lookup per process and serves cached results without invoking `lint_code`/`format_code` or rewriting entries. | FR-1 |
 | AC-2 | Lint/format cache entries persist in SQLite WAL databases under the existing cache directories; repeated and concurrent runs return identical results; warm hits do not rewrite rows; corrupt/unwritable cache fails open; legacy JSON entries are cleaned lazily; `clean --cache`/`--all` still removes the cache directories and includes them in inventory. | FR-2 |
 | AC-3 | A unit test proves `format --check` on a changed file skips `check_formatting_safety`, while write mode calls it. | FR-3 |
-| AC-4 | Lint/format/plan tests and parity tests prove `ProcessPoolExecutor` is used only for `jobs > 1` with >=4 uncached files, worker results preserve discovery order and match serial results, and `jobs == 1` or <4 uncached files stay serial. | FR-4 |
+| AC-4 | Lint/format/plan tests and parity tests prove `ProcessPoolExecutor` is used only for `jobs > 1` with >=4 uncached files and at least 32 KiB aggregate pending source work, worker results preserve discovery order and match serial results, and `jobs == 1`, <4 uncached files, or many-tiny-file batches below that work threshold stay serial. | FR-4 |
 | AC-5 | `check` tests prove default non-fail-fast mode runs test concurrently with format+lint (e.g. barrier/timing synchronization), emits deterministic text/JSON/SARIF/github-actions output, aggregates exit codes identically, and `--fail-fast` remains sequential; format/lint share one discovery pass. | FR-5 |
 | AC-6 | Coverage tests prove single read/parse/summary computation behavior across plan generation, native command, baseline diff/save, multi-format orchestration, and reporters, with structurally equivalent outputs and no regressions. | FR-6 |
 | AC-7 | `verification/benchmarks.md` records base and post-change timings, commands, environment, and measured speedups/shortfalls against the metrics in Goals & Success Metrics. | FR-7 |
@@ -146,7 +148,9 @@ baseline.
 
 ## Edge Cases
 
-- Empty file list, 1 file, 3 uncached files, `jobs == 1`, `jobs > cpu_count`, files with parse errors/skips.
+- Empty file list, 1 file, 3 uncached files, `jobs == 1`, `jobs > cpu_count`,
+  many tiny files whose aggregate work is below the process-pool threshold,
+  files with parse errors/skips.
 - Cache directory unwritable, corrupt/non-SQLite DB, locked DB from another process, zero-byte DB, legacy JSON + new DB coexisting, WAL sidecar files during cleanup.
 - Windows spawn re-importing modules; worker exceptions propagation; worker initializer import failure; non-picklable inputs avoided.
 - `check`: stage exception in one concurrent stage, format/lint failure with passing/failing test, all skip flags, `--fail-fast`, `--json` envelope, SARIF, github-actions, coverage addon gate refusal, `--changed`, signal/KeyboardInterrupt behavior.

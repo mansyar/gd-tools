@@ -246,10 +246,10 @@ def test_format_cache_warm_runs_serve_cached_results(
     _report("format_cache", record_property, cold, warm_times)
 
 
-def test_process_worker_cold_populates_cache_and_warm_skips_pool(
+def test_many_tiny_files_cold_skip_pool_and_warm_serve_cache(
     tmp_path, record_property
 ) -> None:
-    """Cold jobs>1 runs use workers and populate SQLite; warm runs skip them."""
+    """Many tiny files stay in-process cold; warm runs skip the pool too."""
     pytest.importorskip("gdtoolkit")
     from gdtoolkit.formatter import format_code
 
@@ -267,25 +267,33 @@ def test_process_worker_cold_populates_cache_and_warm_skips_pool(
     lint_cache = project / ".gd-tools" / "cache" / "lint"
     format_cache = project / ".gd-tools" / "cache" / "format"
 
-    lint_cold, _ = _timed(
-        lambda: run_lint(
-            config,
-            [str(project)],
-            jobs=4,
-            use_cache=False,
-            cache_dir=lint_cache,
+    with patch(
+        "gd_tools.lint_runner.ProcessPoolExecutor",
+        side_effect=AssertionError("tiny lint cold spawned process workers"),
+    ):
+        lint_cold, _ = _timed(
+            lambda: run_lint(
+                config,
+                [str(project)],
+                jobs=4,
+                use_cache=False,
+                cache_dir=lint_cache,
+            )
         )
-    )
-    format_cold, _ = _timed(
-        lambda: run_format(
-            config,
-            [str(project)],
-            check=True,
-            jobs=4,
-            use_cache=False,
-            cache_dir=format_cache,
+    with patch(
+        "gd_tools.format_runner.ProcessPoolExecutor",
+        side_effect=AssertionError("tiny format cold spawned process workers"),
+    ):
+        format_cold, _ = _timed(
+            lambda: run_format(
+                config,
+                [str(project)],
+                check=True,
+                jobs=4,
+                use_cache=False,
+                cache_dir=format_cache,
+            )
         )
-    )
     _assert_sqlite_cache_populated(lint_cache)
     _assert_sqlite_cache_populated(format_cache)
 
@@ -325,10 +333,10 @@ def test_process_worker_cold_populates_cache_and_warm_skips_pool(
             format_warm_times.append(elapsed)
 
     lint_warm_median = _report(
-        "process_lint_cache", record_property, lint_cold, lint_warm_times
+        "tiny_lint_cache", record_property, lint_cold, lint_warm_times
     )
     format_warm_median = _report(
-        "process_format_cache",
+        "tiny_format_cache",
         record_property,
         format_cold,
         format_warm_times,

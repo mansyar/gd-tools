@@ -33,6 +33,15 @@ def _copy_fixture(tmp_path: Path, name: str, dest_name: str | None = None):
     return dst
 
 
+def _pad_for_process_pool(tmp_path: Path) -> None:
+    """Pad root fixtures past the aggregate process-work threshold."""
+    pad = ("# " + "x" * 197 + "\n") * 50
+    for gd_file in tmp_path.rglob("*.gd"):
+        gd_file.write_text(
+            gd_file.read_text(encoding="utf-8") + pad, encoding="utf-8"
+        )
+
+
 # --- Full format runs (default mode) ---
 
 
@@ -259,6 +268,7 @@ def test_format_jobs_flag_matches_serial(tmp_path):
     _copy_fixture(tmp_path, "bad.gd")
     _copy_fixture(tmp_path, "clean.gd", "clean2.gd")
     _copy_fixture(tmp_path, "bad.gd", "bad2.gd")
+    _pad_for_process_pool(tmp_path)
     runner = CliRunner()
     mock_config = GdToolsConfig()
 
@@ -355,6 +365,7 @@ def test_format_diff_parallel_matches_serial(tmp_path):
     bad_file = _copy_fixture(tmp_path, "bad.gd")
     _copy_fixture(tmp_path, "clean.gd", "clean2.gd")
     _copy_fixture(tmp_path, "bad.gd", "bad2.gd")
+    _pad_for_process_pool(tmp_path)
     original = bad_file.read_text()
     runner = CliRunner()
 

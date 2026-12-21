@@ -544,8 +544,10 @@ def test_render_uncovered_panels_branch_type_annotations():
 - Per-tool SQLite WAL cache under `.gd-tools/cache/{lint,format}/cache.sqlite3`:
   content-hash/tool-version invalidation, cached tool versions (`"unknown"`
   fallback), legacy `*.json` cleanup, and fail-open errors
-- Optional `ProcessPoolExecutor` path only when `jobs > 1` and at least 4
-  pending files (serial fallback otherwise; warm cache hits skip workers)
+- Optional `ProcessPoolExecutor` path only when `jobs > 1`, at least 4
+  pending files, and aggregate pending source size is at least 32 KiB (serial
+  fallback otherwise, including many-tiny-file batches; warm cache hits skip
+  workers)
 - `gd-tools check` concurrency: format+lint and test overlap when
   `--fail-fast` is off, buffered output is emitted in format/lint/test
   order, and fail-fast remains sequential with early exit

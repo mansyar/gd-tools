@@ -1343,6 +1343,9 @@ _DEFAULT_JOBS = min(8, os.cpu_count() or 1)
 _PROCESS_POOL_MIN_FILES = 4
 """Minimum files needing parsing before dispatching to process workers."""
 
+_PROCESS_POOL_MIN_TOTAL_BYTES = 32 * 1024
+"""Minimum total source bytes needed to amortize process startup overhead."""
+
 
 @dataclass
 class _ParsedPlanFile:
@@ -1470,13 +1473,33 @@ def _parse_plan_chunk(args: tuple[str, list[str]]) -> list[_ParsedPlanFile]:
     return [_parse_file_for_plan(gd_file, project_root) for gd_file in files]
 
 
+def _total_file_bytes(gd_files: list[str]) -> int:
+    """Return the total byte size of files, treating stat errors as zero."""
+    total = 0
+    for gd_file in gd_files:
+        try:
+            total += Path(gd_file).stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def _should_use_process_pool(gd_files: list[str], jobs: int) -> bool:
+    """Return True when pending plan files justify process workers."""
+    return (
+        jobs > 1
+        and len(gd_files) >= _PROCESS_POOL_MIN_FILES
+        and _total_file_bytes(gd_files) >= _PROCESS_POOL_MIN_TOTAL_BYTES
+    )
+
+
 def _parse_files_in_order(
     gd_files: list[str], project_root: str, jobs: int
 ) -> list[_ParsedPlanFile]:
     """Parse files serially or across process chunks in discovery order."""
     if not gd_files:
         return []
-    if jobs > 1 and len(gd_files) >= _PROCESS_POOL_MIN_FILES:
+    if _should_use_process_pool(gd_files, jobs):
         worker_count = min(jobs, len(gd_files))
         chunks = _chunk_files(gd_files, worker_count)
         tasks = [(project_root, chunk) for chunk in chunks]

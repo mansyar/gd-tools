@@ -153,6 +153,9 @@ _DEFAULT_JOBS = min(8, os.cpu_count() or 1)
 _PROCESS_POOL_MIN_FILES = 4
 """Minimum uncached files before dispatching work to process workers."""
 
+_PROCESS_POOL_MIN_TOTAL_BYTES = 32 * 1024
+"""Minimum total source bytes needed to amortize process startup overhead."""
+
 _LINT_LOCK = threading.Lock()
 """gdtoolkit's Lark parser keeps shared state; serialize its calls so
 parallel workers cannot corrupt each other's results."""
@@ -556,11 +559,23 @@ def _prepare_lint_file(
     )
 
 
+def _should_use_process_pool(
+    file_count: int, total_bytes: int, jobs: int
+) -> bool:
+    """Return True when a batch is large enough for process workers."""
+    return (
+        jobs > 1
+        and file_count >= _PROCESS_POOL_MIN_FILES
+        and total_bytes >= _PROCESS_POOL_MIN_TOTAL_BYTES
+    )
+
+
 def _lint_uncached(
     items: list[_LintWorkItem], lint_config: Mapping, jobs: int
 ) -> list[_FileOutcome]:
     """Lint uncached items serially or across process chunks."""
-    if jobs > 1 and len(items) >= _PROCESS_POOL_MIN_FILES:
+    total_bytes = sum(item.size for item in items)
+    if _should_use_process_pool(len(items), total_bytes, jobs):
         worker_config = _plain_config_value(lint_config)
         worker_count = min(jobs, len(items))
         chunks = _chunk_work(items, worker_count)

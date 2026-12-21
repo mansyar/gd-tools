@@ -1654,7 +1654,8 @@ best-effort when the store opens. The store fails open: a corrupt,
 locked, or unwritable database degrades to an empty cache without failing
 the run. A cached file skips its linter/formatter call entirely; a cold
 run still populates the cache so the next invocation is warm. Uncached
-work uses a `ProcessPoolExecutor` only when `--jobs` > 1 and at least
-four files are pending; otherwise it runs in-process. Opt-in warm-cache
+work uses a `ProcessPoolExecutor` only when `--jobs` > 1, at least
+four files are pending, and aggregate pending source size reaches 32 KiB
+(many-tiny-file batches stay in-process); otherwise it runs in-process. Opt-in warm-cache
 benchmarks under `tests/performance/` measure the difference
 (`GD_TOOLS_RUN_BENCHMARK=1 pytest tests/performance`).

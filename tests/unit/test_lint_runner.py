@@ -984,6 +984,14 @@ def _record_process_executor(monkeypatch, seen_tasks=None):
     return created
 
 
+_PROCESS_POOL_PAD = ("# " + "x" * 197 + "\n") * 50
+
+
+def _padded_source(source: str) -> str:
+    """Pad source past the aggregate process-work threshold."""
+    return source + _PROCESS_POOL_PAD
+
+
 def _issues(result):
     """Return issues as comparable tuples in result order."""
     return [
@@ -994,12 +1002,19 @@ def _issues(result):
 
 def test_parallel_results_match_serial_discovery_order(tmp_path):
     """Parallel lint output matches serial output in discovery order."""
-    (tmp_path / "a_clean.gd").write_text("extends Node\n", encoding="utf-8")
-    (tmp_path / "b_bad.gd").write_text(_BAD_SOURCE, encoding="utf-8")
-    (tmp_path / "c_broken.gd").write_text(
-        "extends Node\n\nfunc ():\n    pass\n", encoding="utf-8"
+    (tmp_path / "a_clean.gd").write_text(
+        _padded_source("extends Node\n"), encoding="utf-8"
     )
-    (tmp_path / "d_clean.gd").write_text("extends Node\n", encoding="utf-8")
+    (tmp_path / "b_bad.gd").write_text(
+        _padded_source(_BAD_SOURCE), encoding="utf-8"
+    )
+    (tmp_path / "c_broken.gd").write_text(
+        _padded_source("extends Node\n\nfunc ():\n    pass\n"),
+        encoding="utf-8",
+    )
+    (tmp_path / "d_clean.gd").write_text(
+        _padded_source("extends Node\n"), encoding="utf-8"
+    )
     config = GdToolsConfig()
     cache = _cache_dir(tmp_path)
 
@@ -1017,13 +1032,12 @@ def test_parallel_results_match_serial_discovery_order(tmp_path):
 def test_process_pool_threshold_uses_serial_for_small_or_single_job_batches(
     tmp_path, monkeypatch
 ):
-    """Process workers start only for >=4 uncached files with jobs > 1."""
+    """Process workers start only for large >=4-file batches with jobs > 1."""
+    large = _padded_source("extends Node\n")
     project = tmp_path / "project"
     project.mkdir()
     for index in range(4):
-        (project / f"f{index}.gd").write_text(
-            "extends Node\n", encoding="utf-8"
-        )
+        (project / f"f{index}.gd").write_text(large, encoding="utf-8")
     cache = _cache_dir(tmp_path)
     config = GdToolsConfig()
     created = _record_process_executor(monkeypatch)
@@ -1037,22 +1051,43 @@ def test_process_pool_threshold_uses_serial_for_small_or_single_job_batches(
     small = tmp_path / "small"
     small.mkdir()
     for index in range(3):
-        (small / f"f{index}.gd").write_text("extends Node\n", encoding="utf-8")
+        (small / f"f{index}.gd").write_text(large, encoding="utf-8")
     run_lint(config, [str(small)], jobs=4, use_cache=False, cache_dir=cache)
     assert created == [4]
 
     warm_project = tmp_path / "warm"
     warm_project.mkdir()
     for index in range(4):
-        (warm_project / f"f{index}.gd").write_text(
-            "extends Node\n", encoding="utf-8"
-        )
+        (warm_project / f"f{index}.gd").write_text(large, encoding="utf-8")
     run_lint(config, [str(warm_project)], jobs=4, cache_dir=cache)
     assert created == [4, 4]
     created.clear()
     warm = run_lint(config, [str(warm_project)], jobs=4, cache_dir=cache)
     assert created == []
     assert warm.files_checked == 4
+
+
+def test_process_pool_threshold_uses_serial_for_many_tiny_files(
+    tmp_path, monkeypatch
+):
+    """Many tiny files stay in-process when total work cannot amortize spawn."""
+    for index in range(40):
+        (tmp_path / f"f{index:03d}.gd").write_text(
+            "extends Node\n", encoding="utf-8"
+        )
+    cache = _cache_dir(tmp_path)
+    created = _record_process_executor(monkeypatch)
+
+    result = run_lint(
+        GdToolsConfig(),
+        [str(tmp_path)],
+        jobs=4,
+        use_cache=False,
+        cache_dir=cache,
+    )
+
+    assert created == []
+    assert result.files_checked == 40
 
 
 def test_process_worker_chunks_preserve_discovery_order(tmp_path, monkeypatch):
@@ -1067,7 +1102,9 @@ def test_process_worker_chunks_preserve_discovery_order(tmp_path, monkeypatch):
         _BAD_SOURCE,
     ]
     for index, source in enumerate(sources):
-        (tmp_path / f"f{index}.gd").write_text(source, encoding="utf-8")
+        (tmp_path / f"f{index}.gd").write_text(
+            _padded_source(source), encoding="utf-8"
+        )
     config = GdToolsConfig()
     cache = _cache_dir(tmp_path)
 
@@ -1096,7 +1133,7 @@ def test_process_worker_error_propagates_without_partial_cache_writes(
 
     for index in range(4):
         (tmp_path / f"f{index}.gd").write_text(
-            "extends Node\n", encoding="utf-8"
+            _padded_source("extends Node\n"), encoding="utf-8"
         )
     _record_process_executor(monkeypatch)
     real = runner.lint_code
@@ -1224,7 +1261,9 @@ def test_parallel_warm_cache_hits(tmp_path, monkeypatch):
     """Concurrent cache writes on a cold run are safely readable on warm."""
     for index in range(6):
         source = "extends Node\n" if index % 2 == 0 else _BAD_SOURCE
-        (tmp_path / f"f{index}.gd").write_text(source, encoding="utf-8")
+        (tmp_path / f"f{index}.gd").write_text(
+            _padded_source(source), encoding="utf-8"
+        )
     calls = _count_lint_calls(monkeypatch)
     _record_process_executor(monkeypatch)
     cache = _cache_dir(tmp_path)
@@ -1425,7 +1464,7 @@ def test_tool_versions_cached_once_per_process(tmp_path, monkeypatch):
     try:
         for index in range(8):
             (tmp_path / f"f{index}.gd").write_text(
-                "extends Node\n", encoding="utf-8"
+                _padded_source("extends Node\n"), encoding="utf-8"
             )
         cache = _cache_dir(tmp_path)
         config = GdToolsConfig()

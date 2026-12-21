@@ -669,6 +669,14 @@ def _record_process_executor(monkeypatch, seen_tasks=None):
     return created
 
 
+_PROCESS_POOL_PAD = ("# " + "x" * 197 + "\n") * 50
+
+
+def _padded_source(source: str) -> str:
+    """Pad source past the aggregate process-work threshold."""
+    return source + _PROCESS_POOL_PAD
+
+
 def _result_tuple(result):
     """Return comparable fields from a FormatResult."""
     return (
@@ -683,12 +691,19 @@ def _result_tuple(result):
 
 def test_parallel_results_match_serial_discovery_order(tmp_path):
     """Parallel format output matches serial output in discovery order."""
-    (tmp_path / "a_clean.gd").write_text("extends Node\n", encoding="utf-8")
-    (tmp_path / "b_bad.gd").write_text(_BAD_NAME, encoding="utf-8")
-    (tmp_path / "c_broken.gd").write_text(
-        "extends Node\nfunc ():\n    pass\n", encoding="utf-8"
+    (tmp_path / "a_clean.gd").write_text(
+        _padded_source("extends Node\n"), encoding="utf-8"
     )
-    (tmp_path / "d_clean.gd").write_text("extends Node\n", encoding="utf-8")
+    (tmp_path / "b_bad.gd").write_text(
+        _padded_source(_BAD_NAME), encoding="utf-8"
+    )
+    (tmp_path / "c_broken.gd").write_text(
+        _padded_source("extends Node\nfunc ():\n    pass\n"),
+        encoding="utf-8",
+    )
+    (tmp_path / "d_clean.gd").write_text(
+        _padded_source("extends Node\n"), encoding="utf-8"
+    )
     config = GdToolsConfig()
     cache = _cache_dir(tmp_path)
 
@@ -717,10 +732,10 @@ def test_parallel_results_match_serial_discovery_order(tmp_path):
 def test_process_pool_threshold_uses_serial_for_small_or_single_job_batches(
     tmp_path, monkeypatch
 ):
-    """Process workers start only for >=4 uncached files with jobs > 1."""
+    """Process workers start only for large >=4-file batches with jobs > 1."""
     from gdtoolkit.formatter import format_code
 
-    clean = format_code(_UNFORMATTED, max_line_length=100)
+    clean = _padded_source(format_code(_UNFORMATTED, max_line_length=100))
     project = tmp_path / "project"
     project.mkdir()
     for index in range(4):
@@ -778,6 +793,30 @@ def test_process_pool_threshold_uses_serial_for_small_or_single_job_batches(
     assert warm.files_needing_format == 0
 
 
+def test_process_pool_threshold_uses_serial_for_many_tiny_files(
+    tmp_path, monkeypatch
+):
+    """Many tiny files stay in-process when total work cannot amortize spawn."""
+    for index in range(40):
+        (tmp_path / f"f{index:03d}.gd").write_text(
+            "extends Node\n", encoding="utf-8"
+        )
+    cache = _cache_dir(tmp_path)
+    created = _record_process_executor(monkeypatch)
+
+    result = run_format(
+        GdToolsConfig(),
+        [str(tmp_path)],
+        check=True,
+        jobs=4,
+        use_cache=False,
+        cache_dir=cache,
+    )
+
+    assert created == []
+    assert result.files_checked == 40
+
+
 def test_process_worker_chunks_preserve_discovery_order(tmp_path, monkeypatch):
     """Chunked worker results flatten back into deterministic discovery order."""
     from gdtoolkit.formatter import format_code
@@ -793,7 +832,9 @@ def test_process_worker_chunks_preserve_discovery_order(tmp_path, monkeypatch):
         _BAD_NAME,
     ]
     for index, source in enumerate(sources):
-        (tmp_path / f"f{index}.gd").write_text(source, encoding="utf-8")
+        (tmp_path / f"f{index}.gd").write_text(
+            _padded_source(source), encoding="utf-8"
+        )
     config = GdToolsConfig()
     cache = _cache_dir(tmp_path)
 
@@ -834,7 +875,9 @@ def test_process_worker_error_propagates_without_partial_cache_writes(
 
     clean = format_code(_UNFORMATTED, max_line_length=100)
     for index in range(4):
-        (tmp_path / f"f{index}.gd").write_text(clean, encoding="utf-8")
+        (tmp_path / f"f{index}.gd").write_text(
+            _padded_source(clean), encoding="utf-8"
+        )
     _record_process_executor(monkeypatch)
     real = runner.format_code
     calls = []
@@ -1013,7 +1056,9 @@ def test_parallel_warm_cache_hits(tmp_path, monkeypatch):
             if index % 2 == 0
             else format_code(_UNFORMATTED, max_line_length=100)
         )
-        (tmp_path / f"f{index}.gd").write_text(source, encoding="utf-8")
+        (tmp_path / f"f{index}.gd").write_text(
+            _padded_source(source), encoding="utf-8"
+        )
     calls = _count_format_calls(monkeypatch)
     _record_process_executor(monkeypatch)
     cache = _cache_dir(tmp_path)
@@ -1093,7 +1138,7 @@ def test_tool_versions_cached_once_per_process(tmp_path, monkeypatch):
 
     monkeypatch.setattr(importlib.metadata, "version", fake_version)
     try:
-        clean = format_code(_UNFORMATTED, max_line_length=100)
+        clean = _padded_source(format_code(_UNFORMATTED, max_line_length=100))
         for index in range(8):
             (tmp_path / f"f{index}.gd").write_text(clean, encoding="utf-8")
         cache = _cache_dir(tmp_path)

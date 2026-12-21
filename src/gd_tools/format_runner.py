@@ -38,6 +38,7 @@ from gd_tools.tool_cache_store import ToolCacheStore
 FORMAT_CACHE_VERSION = 1
 _DEFAULT_JOBS = min(8, os.cpu_count() or 1)
 _PROCESS_POOL_MIN_FILES = 4
+_PROCESS_POOL_MIN_TOTAL_BYTES = 32 * 1024
 # gdtoolkit's parser keeps shared state: parse/format work and the safety
 # validation parse are serialized, while file I/O and result aggregation
 # stay concurrent.
@@ -208,6 +209,7 @@ class _FormatWorkItem:
 
     file_path: str
     code: str
+    size: int = 0
 
 
 @dataclass
@@ -402,7 +404,20 @@ def _prepare_format_file(
         mtime_ns=stat.st_mtime_ns,
         size=stat.st_size,
         content_hash=content_hash,
-        item=_FormatWorkItem(file_path=file_path, code=original_code),
+        item=_FormatWorkItem(
+            file_path=file_path, code=original_code, size=stat.st_size
+        ),
+    )
+
+
+def _should_use_process_pool(
+    file_count: int, total_bytes: int, jobs: int
+) -> bool:
+    """Return True when a batch is large enough for process workers."""
+    return (
+        jobs > 1
+        and file_count >= _PROCESS_POOL_MIN_FILES
+        and total_bytes >= _PROCESS_POOL_MIN_TOTAL_BYTES
     )
 
 
@@ -414,7 +429,8 @@ def _format_uncached(
     jobs: int,
 ) -> list[_FormatOutcome]:
     """Format uncached items serially or across process chunks."""
-    if jobs > 1 and len(items) >= _PROCESS_POOL_MIN_FILES:
+    total_bytes = sum(item.size for item in items)
+    if _should_use_process_pool(len(items), total_bytes, jobs):
         worker_count = min(jobs, len(items))
         chunks = _chunk_work(items, worker_count)
         tasks = [(max_line_length, check, diff, chunk) for chunk in chunks]

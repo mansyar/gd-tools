@@ -1845,16 +1845,32 @@ def test_plan_missing_tool_metadata_uses_stable_unknown(monkeypatch):
         plan_generator._tool_versions.cache_clear()
 
 
+_PLAN_PROCESS_POOL_PAD = ("# " + "x" * 197 + "\n") * 50
+
+
+def _padded_plan_source(source: str) -> str:
+    """Pad source past the aggregate process-work threshold."""
+    return source + _PLAN_PROCESS_POOL_PAD
+
+
 def _write_multi_file_project(project):
     project.mkdir(parents=True, exist_ok=True)
-    (project / "a_tracked.gd").write_text(_SIMPLE_SRC, encoding="utf-8")
-    (project / "b_other.gd").write_text(_OTHER_SRC, encoding="utf-8")
-    (project / "c_syntax.gd").write_text(
-        "extends Node\n\nfunc ():\n    pass\n", encoding="utf-8"
+    (project / "a_tracked.gd").write_text(
+        _padded_plan_source(_SIMPLE_SRC), encoding="utf-8"
     )
-    (project / "d_empty.gd").write_text(_DATA_ONLY_SRC, encoding="utf-8")
+    (project / "b_other.gd").write_text(
+        _padded_plan_source(_OTHER_SRC), encoding="utf-8"
+    )
+    (project / "c_syntax.gd").write_text(
+        _padded_plan_source("extends Node\n\nfunc ():\n    pass\n"),
+        encoding="utf-8",
+    )
+    (project / "d_empty.gd").write_text(
+        _padded_plan_source(_DATA_ONLY_SRC), encoding="utf-8"
+    )
     (project / "e_tracked.gd").write_text(
-        "extends Node\nfunc _ready():\n    print(3)\n", encoding="utf-8"
+        _padded_plan_source("extends Node\nfunc _ready():\n    print(3)\n"),
+        encoding="utf-8",
     )
 
 
@@ -1916,7 +1932,7 @@ def test_generate_plan_cached_cold_process_matches_serial_sidecar(tmp_path):
 def test_cached_plan_process_threshold_uses_serial_for_small_batches(
     tmp_path, monkeypatch
 ):
-    """Process workers start only for >=4 pending files with jobs > 1."""
+    """Process workers start only for large >=4-file pending batches."""
     created = _record_plan_executor(monkeypatch)
 
     def prepare(name):
@@ -1924,7 +1940,9 @@ def test_cached_plan_process_threshold_uses_serial_for_small_batches(
         root.mkdir()
         for index in range(5):
             (root / f"f{index}.gd").write_text(
-                f"extends Node\nfunc _ready():\n    print({index})\n",
+                _padded_plan_source(
+                    f"extends Node\nfunc _ready():\n    print({index})\n"
+                ),
                 encoding="utf-8",
             )
         cache_path = root / "plan.json"
@@ -1938,7 +1956,9 @@ def test_cached_plan_process_threshold_uses_serial_for_small_batches(
     def rewrite(root, count):
         for index in range(count):
             (root / f"f{index}.gd").write_text(
-                f"extends Node\nfunc _ready():\n    print({index + 100})\n",
+                _padded_plan_source(
+                    f"extends Node\nfunc _ready():\n    print({index + 100})\n"
+                ),
                 encoding="utf-8",
             )
 
@@ -1967,13 +1987,34 @@ def test_cached_plan_process_threshold_uses_serial_for_small_batches(
     assert created == [4]
 
 
+def test_plan_process_threshold_uses_serial_for_many_tiny_files(
+    tmp_path, monkeypatch
+):
+    """Many tiny files stay in-process when total work cannot amortize spawn."""
+    project = tmp_path / "tiny"
+    project.mkdir()
+    for index in range(40):
+        (project / f"f{index:03d}.gd").write_text(
+            f"extends Node\nfunc _ready():\n    print({index})\n",
+            encoding="utf-8",
+        )
+    created = _record_plan_executor(monkeypatch)
+
+    plan = generate_plan(str(project), jobs=4)
+
+    assert created == []
+    assert len(plan.files) == 40
+
+
 def test_cached_plan_partial_miss_process_matches_serial(tmp_path, capsys):
     """Changed/added parsing matches serial order, skips and sidecars."""
     project = tmp_path / "project"
     project.mkdir()
     for index in range(5):
         (project / f"f{index}.gd").write_text(
-            f"extends Node\nfunc _ready():\n    print({index})\n",
+            _padded_plan_source(
+                f"extends Node\nfunc _ready():\n    print({index})\n"
+            ),
             encoding="utf-8",
         )
     serial_dir = tmp_path / "serial"
@@ -1990,14 +2031,19 @@ def test_cached_plan_partial_miss_process_matches_serial(tmp_path, capsys):
         write_plan_json(plan, str(cache_path))
 
     (project / "f0.gd").write_text(
-        "extends Node\nfunc _ready():\n    print(10)\n", encoding="utf-8"
+        _padded_plan_source("extends Node\nfunc _ready():\n    print(10)\n"),
+        encoding="utf-8",
     )
     (project / "f1.gd").write_text(
-        "extends Node\n\nfunc ():\n    pass\n", encoding="utf-8"
+        _padded_plan_source("extends Node\n\nfunc ():\n    pass\n"),
+        encoding="utf-8",
     )
-    (project / "f2.gd").write_text(_DATA_ONLY_SRC, encoding="utf-8")
+    (project / "f2.gd").write_text(
+        _padded_plan_source(_DATA_ONLY_SRC), encoding="utf-8"
+    )
     (project / "f3.gd").write_text(
-        "extends Node\nfunc _ready():\n    print(30)\n", encoding="utf-8"
+        _padded_plan_source("extends Node\nfunc _ready():\n    print(30)\n"),
+        encoding="utf-8",
     )
 
     serial_plan, serial_status = generate_plan_cached(

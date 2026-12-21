@@ -293,3 +293,105 @@ slowdown.
   every fixture (lint bundled 29 errors; dirty format fixtures report all
   files needing formatting; clean scenarios exit 0; matching non-dirty format
   baseline behavior; consistent cache hit reports).
+
+## Post-completion rework: ProcessPoolExecutor work threshold (2026-12-22)
+
+- **Covers:** FR-4, NFR-1, AC-4, AC-7; addresses tower rework request on
+  PR #76 for the synthetic100 cold regressions in the table above.
+- **Change:** lint, format, and plan parsing now spawn process workers only
+  when `jobs > 1`, at least 4 files need work, and aggregate pending source
+  size reaches 32 KiB. The bundled fixture (14 files, ~343 KiB) still uses
+  workers; the 100-file synthetic fixture (~15 KiB total) stays in-process
+  and avoids Windows spawn/IPC overhead. Cache writes remain in the parent
+  with unchanged discovery-order parity.
+
+### Environment and harness parity
+
+Same machine and interpreter as the previous run: Windows-11-10.0.26300-SP0,
+20 logical CPUs, Python 3.13.5, gdtoolkit 4.8.0, Godot
+`4.8.stable.official.6b1d9928d`, ruff 0.15.21, black, pytest. Fixtures and
+harness were unchanged from the baseline/previous post-change runs; the
+fresh run used `python .conductor/evidence/bench/harness.py` from the repo
+root with 3 timed iterations per scenario and cold caches cleared. Previous
+post-change results were saved to
+`.conductor/evidence/bench/results-pre-rework.json` before the rerun.
+
+### Rework raw timings
+
+| Scenario | Fixture | Raw (ms) | Median (ms) | Min (ms) | Exit |
+| --- | --- | --- | --- | --- | --- |
+| Cold lint | `bundled` | 2134.7, 2137.9, 2226.6 | 2137.9 | 2134.7 | 1 |
+| Warm lint | `bundled` | 508.3, 486.7, 509.4 | 508.3 | 486.7 | 1 |
+| Cold lint | `synthetic100` | 1131.1, 1034.1, 981.5 | 1034.1 | 981.5 | 0 |
+| Warm lint | `synthetic100` | 554.0, 547.5, 511.2 | 547.5 | 511.2 | 0 |
+| Dirty/cold `format --check` | `bundled-dirty` | 2054.1, 2084.8, 2134.5 | 2084.8 | 2054.1 | 1 |
+| Dirty/cold `format --check` | `synthetic100-dirty` | 922.3, 823.6, 874.5 | 874.5 | 823.6 | 1 |
+| Clean/cold `format --check` | `bundled-clean` | 2102.5, 2264.3, 2159.2 | 2159.2 | 2102.5 | 0 |
+| Clean/warm `format --check` | `bundled-clean` | 477.9, 467.9, 483.2 | 477.9 | 467.9 | 0 |
+| Clean/cold `format --check` | `synthetic100-clean` | 950.6, 849.8, 862.5 | 862.5 | 849.8 | 0 |
+| Clean/warm `format --check` | `synthetic100-clean` | 464.0, 500.4, 517.1 | 500.4 | 464.0 | 0 |
+| Cold `check --skip-test` | `bundled` | 3682.0, 3899.5, 3717.8 | 3717.8 | 3682.0 | 1 |
+| Warm `check --skip-test` | `bundled` | 2131.5, 2102.5, 2083.0 | 2102.5 | 2083.0 | 1 |
+| Cold `check --skip-test` | `synthetic100` | 1062.0, 1037.4, 1039.0 | 1039.0 | 1037.4 | 1 |
+| Warm `check --skip-test` | `synthetic100` | 786.2, 777.7, 804.6 | 786.2 | 777.7 | 1 |
+| Cold plan generation | `bundled` | 1359.1, 1433.9, 1560.4 | 1433.9 | 1359.1 | 0 |
+| Warm plan generation | `bundled` | 54.1, 32.4, 30.2 | 32.4 | 30.2 | 0 |
+| Cold plan generation | `synthetic100` | 308.4, 320.8, 320.9 | 320.8 | 308.4 | 0 |
+| Warm plan generation | `synthetic100` | 42.5, 22.7, 23.1 | 23.1 | 22.7 | 0 |
+| Coverage report | `bundled` | 553.9, 515.2, 494.2 | 515.2 | 494.2 | 0 |
+| Coverage report | `synthetic100` | 502.0, 508.3, 491.1 | 502.0 | 491.1 | 0 |
+
+Plan-generation subprocess wall medians: cold `bundled` 1875.4 ms, warm
+`bundled` 532.4 ms, cold `synthetic100` 757.5 ms, warm `synthetic100`
+438.3 ms. Cache hits were `false` for every cold run and `true` for every
+warm run (`14 files unchanged` / `100 files unchanged`).
+
+### Rework before/after comparison
+
+Baseline medians are from the Phase 1 baseline table above; rework medians are
+from this fresh run. Speedup = baseline median / rework median.
+
+| Scenario | Fixture | Baseline median (ms) | Previous post (ms) | Rework median (ms) | Speedup | Target | Target status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Cold lint | `bundled` | 5800.9 | 2262.2 | 2137.9 | 2.71x | 6x-12x | shortfall (gain preserved) |
+| Warm lint | `bundled` | 1323.1 | 511.5 | 508.3 | 2.60x | 3x-10x | shortfall |
+| Cold lint | `synthetic100` | 1184.6 | 1805.8 | 1034.1 | 1.15x | 6x-12x | no longer regressed; shortfall vs target |
+| Warm lint | `synthetic100` | 589.4 | 518.9 | 547.5 | 1.08x | 3x-10x | shortfall |
+| Dirty/cold `format --check` | `bundled-dirty` | 6274.8 | 2133.5 | 2084.8 | 3.01x | ~2.4x | met (gain preserved) |
+| Dirty/cold `format --check` | `synthetic100-dirty` | 1545.3 | 1661.2 | 874.5 | 1.77x | ~2.4x | no longer regressed; shortfall vs target |
+| Clean/cold `format --check` | `bundled-clean` | 4514.7 | 2276.3 | 2159.2 | 2.09x | 6x-12x | shortfall (gain preserved) |
+| Clean/warm `format --check` | `bundled-clean` | 1141.5 | 487.1 | 477.9 | 2.39x | 3x-10x | shortfall |
+| Clean/cold `format --check` | `synthetic100-clean` | 893.7 | 1869.5 | 862.5 | 1.04x | 6x-12x | no longer regressed; shortfall vs target |
+| Clean/warm `format --check` | `synthetic100-clean` | 636.1 | 498.6 | 500.4 | 1.27x | 3x-10x | shortfall |
+| Cold `check --skip-test` | `bundled` | 14895.4 | 3793.7 | 3717.8 | 4.01x | 2x-3x | met |
+| Warm `check --skip-test` | `bundled` | 14628.3 | 2107.3 | 2102.5 | 6.96x | 2x-3x | met |
+| Cold `check --skip-test` | `synthetic100` | 2876.6 | 3019.4 | 1039.0 | 2.77x | 2x-3x | met |
+| Warm `check --skip-test` | `synthetic100` | 1816.9 | 1706.4 | 786.2 | 2.31x | 2x-3x | met |
+| Cold plan generation | `bundled` | 2788.1 | 1474.9 | 1433.9 | 1.94x | 6x-12x | shortfall (gain preserved) |
+| Warm plan generation | `bundled` | 65.3 | 25.3 | 32.4 | 2.02x | 3x-10x | shortfall (within noise of previous) |
+| Cold plan generation | `synthetic100` | 527.8 | 1080.2 | 320.8 | 1.65x | 6x-12x | no longer regressed; shortfall vs target |
+| Warm plan generation | `synthetic100` | 52.8 | 22.6 | 23.1 | 2.29x | 3x-10x | shortfall |
+| Coverage report | `bundled` | 897.7 | 462.2 | 515.2 | 1.74x | 2x-3x | shortfall (near target) |
+| Coverage report | `synthetic100` | 618.6 | 485.9 | 502.0 | 1.23x | 2x-3x | shortfall |
+
+### Rework assessment
+
+- **Synthetic100 regressions eliminated:** cold lint improved from 0.66x to
+  1.15x, dirty format from 0.93x to 1.77x, clean cold format from 0.48x to
+  1.04x, and cold plan from 0.49x to 1.65x vs baseline. Synthetic cold
+  `check --skip-test` moved from 0.95x to 2.77x (target met) and warm from
+  1.06x to 2.31x (target met).
+- **Bundled gains preserved:** bundled medians remain within run-to-run noise
+  of the previous post-change results and keep check targets met (4.01x
+  cold / 6.96x warm), dirty format target met (3.01x), and the warm/cold
+  lint/format/plan speedups recorded above.
+- **Remaining shortfalls vs aspirational targets:** bundled warm caches stay
+  at ~2x-2.6x (target 3x-10x), bundled cold lint/format/plan at 1.9x-2.7x
+  (target 6x-12x), and synthetic warm/cold scenarios at 1.0x-2.3x where
+  interpreter/CLI startup dominates; coverage reporting is 1.23x-1.74x.
+  These are unchanged from the Phase 4 assessment and are not spawn-overhead
+  regressions.
+- **Threshold contract:** >=4 pending files is still required, plus `jobs > 1`
+  and >=32 KiB aggregate pending source size; unit tests cover serial for
+  `jobs == 1`, <4 files, and many-tiny-file batches, worker use for large
+  batches, and warm hits skipping workers.
