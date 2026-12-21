@@ -9,14 +9,19 @@ Integration coverage with the real format/lint runners lives in
 
 from __future__ import annotations
 
+import _thread
 import json
+import sys
 import threading
+import time
 from unittest.mock import patch
 
+import click
 import pytest
 from click.testing import CliRunner
 
 from gd_tools.cli import cli
+from gd_tools.commands.check import check as check_command
 from gd_tools.config import GdToolsConfig
 from gd_tools.errors import (
     ConfigError,
@@ -494,6 +499,114 @@ def test_check_output_independent_of_completion_order(report_format):
     assert first.output == second.output
 
 
+def _run_interrupted_check(*, fail_fast: bool):
+    """Invoke ``check`` on this (main) thread and interrupt its test stage."""
+    test_started = threading.Event()
+    test_release = threading.Event()
+    test_cleaned = threading.Event()
+    ran_on_main_thread = False
+
+    def blocking_test(*_args, **_kwargs):
+        nonlocal ran_on_main_thread
+        ran_on_main_thread = (
+            threading.current_thread() is threading.main_thread()
+        )
+        test_started.set()
+        deadline = time.monotonic() + 2.0
+        try:
+            while not test_release.is_set() and time.monotonic() < deadline:
+                time.sleep(0.01)
+        finally:
+            test_cleaned.set()
+        return _test_result()
+
+    def send_interrupt():
+        if test_started.wait(timeout=5):
+            _thread.interrupt_main()
+
+    interrupter = threading.Thread(target=send_interrupt, daemon=True)
+    original_out = sys.stdout
+    original_err = sys.stderr
+    raised: BaseException | None = None
+    elapsed = 0.0
+
+    with (
+        patch(
+            "gd_tools.commands.check.load_config",
+            return_value=GdToolsConfig(),
+        ),
+        patch(
+            "gd_tools.commands.check.run_format",
+            return_value=_format_result(),
+        ),
+        patch("gd_tools.commands.check.run_lint", return_value=_lint_result()),
+        patch(
+            "gd_tools.commands.check.run_native_test_command",
+            side_effect=blocking_test,
+        ),
+        patch(
+            "gd_tools.commands.check.check_coverage_addon_gate",
+            return_value=None,
+        ),
+    ):
+        ctx = click.Context(check_command, info_name="check")
+        interrupter.start()
+        started = time.monotonic()
+        try:
+            with ctx:
+                check_command.callback(
+                    (),
+                    False,
+                    False,
+                    False,
+                    False,
+                    False,
+                    fail_fast,
+                    False,
+                    None,
+                    "text",
+                )
+        except BaseException as exc:
+            raised = exc
+        finally:
+            elapsed = time.monotonic() - started
+            test_release.set()
+            interrupter.join(timeout=5)
+
+    return (
+        raised,
+        elapsed,
+        test_cleaned.is_set(),
+        ran_on_main_thread,
+        sys.stdout is original_out,
+        sys.stderr is original_err,
+    )
+
+
+def test_check_non_fail_fast_interrupt_propagates_and_cleans_up():
+    """Ctrl+C while the concurrent test stage blocks cancels promptly,
+    restores process streams, and propagates like the fail-fast path."""
+    outcomes = {
+        fail_fast: _run_interrupted_check(fail_fast=fail_fast)
+        for fail_fast in (False, True)
+    }
+    for fail_fast, outcome in outcomes.items():
+        (
+            raised,
+            elapsed,
+            cleaned,
+            ran_on_main_thread,
+            stdout_restored,
+            stderr_restored,
+        ) = outcome
+        assert isinstance(raised, KeyboardInterrupt), (fail_fast, raised)
+        assert elapsed < 1.0, (fail_fast, elapsed)
+        assert cleaned, fail_fast
+        assert ran_on_main_thread, fail_fast
+        assert stdout_restored, fail_fast
+        assert stderr_restored, fail_fast
+
+
 # ---------------------------------------------------------------------------
 # Shared file discovery
 # ---------------------------------------------------------------------------
@@ -541,6 +654,40 @@ def test_check_different_excludes_discover_per_stage():
     lint_kwargs = mocks["run_lint"].call_args.kwargs
     assert fmt_kwargs["_precomputed_files"] == ["fmt.gd"]
     assert lint_kwargs["_precomputed_files"] == ["lint.gd"]
+
+
+def test_check_shared_discovery_error_is_recorded_as_stage_error():
+    with patch(
+        "gd_tools.commands.check.discover_gd_files_many",
+        side_effect=OSError("discovery boom"),
+    ):
+        result, mocks = _invoke(["--json", "check"])
+    assert result.exit_code == 2
+    envelope = _parse_envelope(result)
+    data = envelope["data"]
+    for stage in ("format", "lint"):
+        assert data["stages"][stage]["status"] == "error"
+        assert "discovery boom" in data["stages"][stage]["error"]
+    assert data["stages"]["test"]["status"] == "passed"
+    mocks["run_format"].assert_not_called()
+    mocks["run_lint"].assert_not_called()
+    assert envelope["errors"]
+
+
+def test_check_fail_fast_shared_discovery_error_stops_sequence():
+    with patch(
+        "gd_tools.commands.check.discover_gd_files_many",
+        side_effect=OSError("discovery boom"),
+    ):
+        result, mocks = _invoke(["--json", "check", "--fail-fast"])
+    assert result.exit_code == 2
+    data = _parse_envelope(result)["data"]
+    assert data["stages"]["format"]["status"] == "error"
+    assert data["stages"]["lint"]["reason"] == "fail-fast"
+    assert data["stages"]["test"]["reason"] == "fail-fast"
+    mocks["run_format"].assert_not_called()
+    mocks["run_lint"].assert_not_called()
+    mocks["run_native_test_command"].assert_not_called()
 
 
 # ---------------------------------------------------------------------------

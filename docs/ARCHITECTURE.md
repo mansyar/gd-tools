@@ -1618,17 +1618,17 @@ they report hit/miss reasons under `--verbose` only, and they live under
 `.gd-tools/`. `gd-tools clean --cache` removes the tool caches under
 `.gd-tools/cache/` (the coverage plan cache is removed by
 `gd-tools clean --coverage`). `--no-cache` bypasses cache *reads*: lint
-and format still re-analyze every file and refresh their per-file cache
-entries so the next invocation is warm, while `test --coverage --no-cache`
-fully regenerates the plan and its sidecar.
+and format still re-analyze every file and refresh their cache entries so
+the next invocation is warm, while `test --coverage --no-cache` fully
+regenerates the plan and its sidecar.
 
 | Cache | Module | Storage | Keyed by | Eliminates |
 | --- | --- | --- | --- | --- |
 | Coverage plan | `coverage/plan_generator.py` (`generate_plan_cached`) | `.gd-tools/coverage/plan.json` + `plan.meta.json` sidecar | Source file paths + hashes in the plan | AST plan generation |
 | Import freshness | `native_test/import_cache.py` (`check_import_cache` / `store_import_freshness`) | `.gd-tools/native/import-cache/state.json` | `project.godot`, all import-relevant project files (scripts, shaders, scenes, resources, `.import` sidecars, metadata, assets, addons), Godot version | The `godot --headless --import` process |
 | Integration preflight | `native_test/preflight_cache.py` (`run_preflight_cached`) | `.gd-tools/native/preflight-cache/<key>.json` | Discovered suites, test-file contents, `project.godot`, Godot version, bundled addon scripts | The preflight Godot process |
-| Lint results | `lint_runner.py` (`run_lint`) | `.gd-tools/cache/lint/<key>.json` | File contents, lint config hash, `gdtoolkit` version, cache schema | Per-file `gdlint` analysis |
-| Format checks | `format_runner.py` (`run_format`) | `.gd-tools/cache/format/<key>.json` | File contents, formatter config hash, `gdtoolkit` version, cache schema | Per-file `gdformat` analysis |
+| Lint results | `lint_runner.py` (`run_lint`), `tool_cache_store.py` (`ToolCacheStore`) | `.gd-tools/cache/lint/cache.sqlite3` (SQLite WAL) | Source file path, validated by content hash, lint config hash, `gdtoolkit` version; `mtime_ns` + size fast hit | Per-file `gdlint` analysis |
+| Format checks | `format_runner.py` (`run_format`), `tool_cache_store.py` (`ToolCacheStore`) | `.gd-tools/cache/format/cache.sqlite3` (SQLite WAL) | Source file path, validated by content hash, formatter config hash, `gdtoolkit` version, max line length; `mtime_ns` + size fast hit | Per-file `gdformat` analysis |
 
 The import cache is consulted first: `run_native_test_command` gates its
 import step through `_ensure_project_imported()`, which computes the
@@ -1637,15 +1637,24 @@ entirely on a hit. Freshness is recorded only after a successful import,
 so a failed or timed-out import always re-runs on the next invocation.
 The preflight cache is consulted after the import step, and the coverage
 plan cache is consulted when `--coverage` is active. A cache write race
-between concurrent runs is benign: writes are atomic
-(`write_json_atomic`), and a lost race only means one redundant import,
-preflight, or plan generation.
+between concurrent runs is benign: writes are atomic (JSON caches via
+`write_json_atomic`, tool caches via SQLite transactions), and a lost
+race only means one redundant import, preflight, or plan generation.
 
 The lint and format caches need no Godot binary. `run_lint` and
-`run_format` discover `.gd` files, hash each file together with the
-relevant config and the `gdtoolkit` version, and fan the work out across
-`--jobs` workers. A cached file skips its linter/formatter call entirely;
-a cold run still populates the cache so the next invocation is warm.
-Both caches use atomic writes and fail open like the caches above. Opt-in
-warm-cache benchmarks under `tests/performance/` measure the difference
+`run_format` discover `.gd` files, then open a `ToolCacheStore` backed by
+one SQLite database per tool with WAL journaling, a busy timeout, a
+versioned schema, path-keyed rows, and single-transaction writes. Each
+entry is validated against the source content hash, tool version, and
+relevant config hash (format also checks max line length); a matching
+`mtime_ns` + size is the fast path that trusts the entry without
+re-reading source, while content-hash/config/version checks validate
+slower reads. Legacy per-file `*.json` entries are cleaned up
+best-effort when the store opens. The store fails open: a corrupt,
+locked, or unwritable database degrades to an empty cache without failing
+the run. A cached file skips its linter/formatter call entirely; a cold
+run still populates the cache so the next invocation is warm. Uncached
+work uses a `ProcessPoolExecutor` only when `--jobs` > 1 and at least
+four files are pending; otherwise it runs in-process. Opt-in warm-cache
+benchmarks under `tests/performance/` measure the difference
 (`GD_TOOLS_RUN_BENCHMARK=1 pytest tests/performance`).

@@ -816,12 +816,31 @@ def check(
         forwarded["use_cache"] = False
 
     search_paths = _resolve_search_paths(paths)
-    format_files, lint_files = _discover_shared_files(
-        config,
-        search_paths,
-        skip_format=skip_format,
-        skip_lint=skip_lint,
-    )
+    discovery_error: Exception | None = None
+    try:
+        format_files, lint_files = _discover_shared_files(
+            config,
+            search_paths,
+            skip_format=skip_format,
+            skip_lint=skip_lint,
+        )
+    except Exception as e:
+        # Shared discovery is an optimization; record its failure as a
+        # stage error instead of letting it escape the report envelope.
+        discovery_error = e
+        format_files = None
+        lint_files = None
+
+    def discovery_failure(error: Exception) -> _StageOutcome:
+        code = getattr(error, "exit_code", 2)
+        return _StageOutcome(
+            stage=_error_stage(
+                str(error), code, "failed" if code == 1 else "error"
+            ),
+            code=code if code in (1, 2) else 2,
+            error=error,
+            error_message=f"Error: {error}",
+        )
 
     def apply_outcome(name: str, outcome: _StageOutcome) -> None:
         nonlocal exit_code
@@ -847,70 +866,77 @@ def check(
         outcomes: dict[str, _StageOutcome] = {}
         sinks: dict[str, _StageSink] = {}
         skipped: dict[str, str] = {}
-        test_holder: dict[str, Any] = {}
+        scan_holder: dict[str, Any] = {}
 
-        test_sink = capture.new_sink()
-
-        def run_test() -> None:
+        def run_format_and_lint() -> None:
             try:
-                with capture.bind(test_sink):
-                    test_holder["outcome"] = _run_test_stage(
-                        config,
-                        coverage=coverage,
-                        no_cache=no_cache,
-                        changed=changed,
-                    )
+                if skip_format:
+                    skipped["format"] = "--skip-format"
+                elif discovery_error is not None:
+                    outcomes["format"] = discovery_failure(discovery_error)
+                else:
+                    sink = capture.new_sink()
+                    sinks["format"] = sink
+                    with capture.bind(sink):
+                        outcomes["format"] = _run_format_stage(
+                            config,
+                            search_paths,
+                            forwarded,
+                            format_files,
+                        )
+                if skip_lint:
+                    skipped["lint"] = "--skip-lint"
+                elif discovery_error is not None:
+                    outcomes["lint"] = discovery_failure(discovery_error)
+                else:
+                    sink = capture.new_sink()
+                    sinks["lint"] = sink
+                    with capture.bind(sink):
+                        outcomes["lint"] = _run_lint_stage(
+                            config,
+                            search_paths,
+                            report_format,
+                            forwarded,
+                            lint_files,
+                        )
             except BaseException as exc:  # pragma: no cover - defensive
-                test_holder["exception"] = exc
+                scan_holder["exception"] = exc
 
-        test_thread: threading.Thread | None = None
+        # Native tests stay on the main thread so their SIGTERM handler
+        # and KeyboardInterrupt cleanup behave as in serial mode. The
+        # sequential format+lint stages run on a daemon worker.
+        scan_thread: threading.Thread | None = None
         if not skip_test:
-            sinks["test"] = test_sink
-            test_thread = threading.Thread(
-                target=run_test,
-                name="gd-tools-check-test",
+            scan_thread = threading.Thread(
+                target=run_format_and_lint,
+                name="gd-tools-check-format-lint",
+                daemon=True,
             )
 
         sys.stdout = capture.stdout
         sys.stderr = capture.stderr
         try:
-            if test_thread is not None:
-                test_thread.start()
-            if skip_format:
-                skipped["format"] = "--skip-format"
+            if scan_thread is not None:
+                scan_thread.start()
             else:
-                sink = capture.new_sink()
-                sinks["format"] = sink
-                with capture.bind(sink):
-                    outcomes["format"] = _run_format_stage(
-                        config,
-                        search_paths,
-                        forwarded,
-                        format_files,
-                    )
-            if skip_lint:
-                skipped["lint"] = "--skip-lint"
-            else:
-                sink = capture.new_sink()
-                sinks["lint"] = sink
-                with capture.bind(sink):
-                    outcomes["lint"] = _run_lint_stage(
-                        config,
-                        search_paths,
-                        report_format,
-                        forwarded,
-                        lint_files,
-                    )
-            if test_thread is not None:
-                test_thread.join()
-                if "exception" in test_holder:
-                    raise test_holder["exception"]
-                outcomes["test"] = test_holder["outcome"]
-            else:
+                run_format_and_lint()
+            if skip_test:
                 skipped["test"] = "--skip-test"
+            else:
+                test_sink = capture.new_sink()
+                sinks["test"] = test_sink
+                with capture.bind(test_sink):
+                    outcomes["test"] = _run_test_stage(
+                        config,
+                        coverage=coverage,
+                        no_cache=no_cache,
+                        changed=changed,
+                    )
+            if scan_thread is not None:
+                scan_thread.join()
+                if "exception" in scan_holder:
+                    raise scan_holder["exception"]
         finally:
-            if test_thread is not None and test_thread.is_alive():
-                test_thread.join()
             sys.stdout = original_out
             sys.stderr = original_err
 
@@ -931,6 +957,8 @@ def check(
     # --- Stage 1: format check -------------------------------------------
     if skip_format:
         stages["format"] = _skipped_stage("--skip-format")
+    elif discovery_error is not None:
+        apply_outcome("format", discovery_failure(discovery_error))
     else:
         with _stage_output(report_format):
             format_outcome = _run_format_stage(
