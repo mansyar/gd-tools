@@ -129,6 +129,15 @@ class TestRootParseErrorsJson:
         assert envelope["command"] == "doctor"
         assert envelope["errors"][0]["code"] == "BadParameter"
 
+    def test_unknown_command_emits_envelope(self) -> None:
+        result = CliRunner().invoke(cli, ["--json", "no-such-command"])
+        assert result.exit_code == 2
+        envelope = _parse_stdout(result)
+        assert envelope["ok"] is False
+        assert envelope["exit_code"] == 2
+        assert envelope["errors"][0]["code"] == "NoSuchCommand"
+        assert "Error:" in result.stderr
+
 
 class TestSubcommandLocalJsonFlag:
     """A subcommand's own ``--json`` must not trigger the root envelope.

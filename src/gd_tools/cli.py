@@ -1,5 +1,6 @@
 """CLI entry point for gd-tools."""
 
+import importlib
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -12,22 +13,6 @@ from click.shell_completion import (
 )
 
 from . import __version__
-from .addon_check import check_addon_version
-from .commands.addons import addons
-from .commands.check import check
-from .commands.clean import clean
-from .commands.completion import create_completion_command
-from .commands.config import config
-from .commands.coverage import coverage
-from .commands.doctor import doctor
-from .commands.format import format
-from .commands.init import init
-from .commands.install_hooks import install_hooks
-from .commands.lint import lint
-from .commands.migrate import migrate
-from .commands.test import test
-from .commands.version import version
-from .config import set_explicit_project_root
 from .json_envelope import (
     build_envelope,
     drain_data_payload,
@@ -40,8 +25,109 @@ from .json_envelope import (
     reset_json_mode,
     set_json_mode,
 )
-from .update_check import check_for_update
+from .project_root import set_explicit_project_root
 from .verbosity import Verbosity, set_verbosity
+
+# Command name -> (module path, attribute or factory name, help text).
+# Loading is deferred to GdToolsGroup.get_command so root --version/--help
+# and dispatch to one subcommand never import unrelated command modules.
+_LAZY_COMMANDS: dict[str, tuple[str, str, str]] = {
+    "addons": (
+        "gd_tools.commands.addons",
+        "addons",
+        "Inspect and update gd-tools' managed Godot addons.",
+    ),
+    "check": (
+        "gd_tools.commands.check",
+        "check",
+        "Run format check, lint, and tests in sequence.",
+    ),
+    "clean": (
+        "gd_tools.commands.clean",
+        "clean",
+        "Remove generated artifacts under .gd-tools "
+        "(inventory only with no flags).",
+    ),
+    "completion": (
+        "gd_tools.commands.completion",
+        "create_completion_command",
+        "Generate shell completion scripts for gd-tools.",
+    ),
+    "config": (
+        "gd_tools.commands.config",
+        "config",
+        "Configuration management commands.",
+    ),
+    "coverage": (
+        "gd_tools.commands.coverage",
+        "coverage",
+        "Coverage reporting commands.",
+    ),
+    "doctor": (
+        "gd_tools.commands.doctor",
+        "doctor",
+        "Check the environment for required tools.",
+    ),
+    "format": (
+        "gd_tools.commands.format",
+        "format",
+        "Format GDScript files.",
+    ),
+    "init": (
+        "gd_tools.commands.init",
+        "init",
+        "Initialize a new gd-tools configuration.",
+    ),
+    "install-hooks": (
+        "gd_tools.commands.install_hooks",
+        "install_hooks",
+        "Install pre-commit hooks for gd-tools in the current project.",
+    ),
+    "lint": (
+        "gd_tools.commands.lint",
+        "lint",
+        "Lint GDScript files.",
+    ),
+    "migrate": (
+        "gd_tools.commands.migrate",
+        "migrate",
+        "Migrate GUT suites to the native runtime.",
+    ),
+    "test": (
+        "gd_tools.commands.test",
+        "test",
+        "Run GDScript tests with the native runtime.",
+    ),
+    "version": (
+        "gd_tools.commands.version",
+        "version",
+        "Display version information for all components.",
+    ),
+}
+
+
+def check_for_update() -> str | None:
+    """Lazily call the update checker.
+
+    Kept as a module-level name so tests can patch
+    ``gd_tools.cli.check_for_update`` while startup avoids importing
+    :mod:`gd_tools.update_check`.
+    """
+    from .update_check import check_for_update as _check_for_update
+
+    return _check_for_update()
+
+
+def check_addon_version() -> None:
+    """Lazily call the addon version checker.
+
+    Kept as a module-level name so tests can patch
+    ``gd_tools.cli.check_addon_version`` while startup avoids importing
+    :mod:`gd_tools.addon_check`.
+    """
+    from .addon_check import check_addon_version as _check_addon_version
+
+    return _check_addon_version()
 
 
 def _configure_windows_utf8() -> None:
@@ -192,13 +278,71 @@ def _has_root_json_flag(args: list[str]) -> bool:
 
 
 class GdToolsGroup(click.Group):
-    """Custom Click group that converts NotImplementedError to exit code 2.
+    """Custom Click group with lazy command loading and exit code 2 on stubs.
 
-    Stub commands raise ``NotImplementedError`` to indicate they are not
-    yet implemented. This class catches that exception and exits with
-    code 2 (configuration/usage error), consistent with the gd-tools
-    error convention.
+    Commands are registered as lightweight placeholders so help and
+    completion never import command modules. The real Click command is
+    imported only when it is invoked. Stub commands raise
+    ``NotImplementedError`` to indicate they are not yet implemented;
+    this class catches that exception and exits with code 2
+    (configuration/usage error), consistent with the gd-tools error
+    convention.
     """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._loaded_commands: dict[str, click.Command] = {}
+        self.commands = {
+            name: click.Command(name=name, help=help_text)
+            for name, (
+                _module_name,
+                _attr_name,
+                help_text,
+            ) in _LAZY_COMMANDS.items()
+        }
+
+    def list_commands(self, ctx: click.Context) -> list[str]:
+        """List command names alphabetically without importing them."""
+        return sorted(_LAZY_COMMANDS)
+
+    def get_command(
+        self, ctx: click.Context, cmd_name: str
+    ) -> click.Command | None:
+        """Import and return the selected command, caching it."""
+        if cmd_name not in _LAZY_COMMANDS:
+            return None
+        if cmd_name in self._loaded_commands:
+            return self._loaded_commands[cmd_name]
+        module_name, attr_name, _help_text = _LAZY_COMMANDS[cmd_name]
+        module = importlib.import_module(module_name)
+        target = getattr(module, attr_name)
+        command = target(self) if cmd_name == "completion" else target
+        self._loaded_commands[cmd_name] = command
+        self.commands[cmd_name] = command
+        return command
+
+    def format_commands(
+        self, ctx: click.Context, formatter: click.HelpFormatter
+    ) -> None:
+        """Render help from placeholders without loading command modules."""
+        commands: list[tuple[str, click.Command]] = []
+        for subcommand in self.list_commands(ctx):
+            cmd = self.commands.get(subcommand)
+            if cmd is None:
+                continue
+            if cmd.hidden:
+                continue
+            commands.append((subcommand, cmd))
+
+        if commands:
+            limit = formatter.width - 6 - max(len(cmd[0]) for cmd in commands)
+            rows = []
+            for subcommand, cmd in commands:
+                help_text = cmd.get_short_help_str(limit)
+                rows.append((subcommand, help_text))
+            if rows:
+                with formatter.section("Commands"):
+                    formatter.write_dl(rows)
 
     def main(
         self,
@@ -451,24 +595,3 @@ def cli(
         set_verbosity(Verbosity.QUIET)
     else:
         set_verbosity(Verbosity.DEFAULT)
-
-
-# Register the extracted commands, preserving the original help order:
-# init, doctor, addons, version, clean, install-hooks, test, migrate,
-# lint, format, coverage, config, completion.
-cli.add_command(init)
-cli.add_command(doctor)
-cli.add_command(addons)
-cli.add_command(version)
-cli.add_command(clean)
-cli.add_command(install_hooks)
-
-
-cli.add_command(test)
-cli.add_command(migrate)
-cli.add_command(lint)
-cli.add_command(format)
-cli.add_command(check)
-cli.add_command(coverage)
-cli.add_command(config)
-cli.add_command(create_completion_command(cli))
