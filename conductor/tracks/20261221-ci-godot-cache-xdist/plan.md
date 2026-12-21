@@ -14,23 +14,21 @@
 - **Covers:** FR-1, FR-3, FR-4, FR-5, FR-6, NFR-2, NFR-3, NFR-4, AC-1, AC-2, AC-5, AC-6, AC-7
 - **Touches:** `.github/actions/install-godot/action.yml`, `.github/workflows/ci.yml`, `.github/workflows/e2e-nightly.yml`, `pyproject.toml`, `tests/unit/test_ci_config.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_ci_config.py --no-cov -q`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P1.T1: Add Godot binary cache to install-godot action** - covers: FR-1
-  - [ ] **P1.T1.1: Add `actions/cache@v4` step** keyed on `godot-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}`, caching the `.godot-bin` install directory; make download/extract/sign conditional on cache miss or missing binary while keeping PATH, `GODOT_BIN`, `godot-bin`, and `godot --version` verification on cache hits.
-  - [ ] **P1.T1.2: Add `tests/unit/test_ci_config.py` contract tests** asserting the cache action/key, cache-hit export/verify steps, and graceful miss fallback.
-- [ ] **P1.T2: Update CI workflow topology and uv installs** - covers: FR-4, FR-5
-  - [ ] **P1.T2.1: Remove `e2e.needs: integration`** so E2E runs in parallel with integration; exclude the duplicate `ubuntu-latest` + Python `3.12` cell in `matrix-unit`; add `astral-sh/setup-uv` and `uv pip install --system -e ".[dev]"` to all CI and nightly jobs.
-  - [ ] **P1.T2.2: Extend `test_ci_config.py`** with assertions for job dependencies, the 8-cell unit matrix, and uv setup/install steps.
-- [ ] **P1.T3: Enable xdist flags and move HTML coverage out of defaults** - covers: FR-3, FR-6
-  - [ ] **P1.T3.1: Add xdist flags** (`-n auto` for integration; `-n 2` for PR E2E smoke and nightly full E2E) to workflow pytest commands and contract tests.
-  - [ ] **P1.T3.2: Remove `--cov-report=html`** from `pyproject.toml` default addopts; add it explicitly to the Stage 1 CI unit command; add contract assertions for both.
+- [x] **P1.T1: Add Godot binary cache to install-godot action** - covers: FR-1
+  - [x] **P1.T1.1: Add `actions/cache@v4` step** keyed on `godot-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}`, caching the `.godot-bin` install directory; make download/extract/sign conditional on cache miss or missing binary while keeping PATH, `GODOT_BIN`, `godot-bin`, and `godot --version` verification on cache hits.
+  - [x] **P1.T1.2: Add `tests/unit/test_ci_config.py` contract tests** asserting the cache action/key, cache-hit export/verify steps, and graceful miss fallback.
+- [x] **P1.T2: Update CI workflow topology and uv installs** - covers: FR-4, FR-5
+  - [x] **P1.T2.1: Remove `e2e.needs: integration`** so E2E runs in parallel with integration; exclude the duplicate `ubuntu-latest` + Python `3.12` cell in `matrix-unit`; add `astral-sh/setup-uv` and `uv pip install --system -e ".[dev]"` to all CI and nightly jobs.
+  - [x] **P1.T2.2: Extend `test_ci_config.py`** with assertions for job dependencies, the 8-cell unit matrix, and uv setup/install steps.
+- [x] **P1.T3: Enable xdist flags and move HTML coverage out of defaults** - covers: FR-3, FR-6
+  - [x] **P1.T3.1: Add xdist flags** (`-n auto` for integration; `-n 2` for PR E2E smoke and nightly full E2E) to workflow pytest commands and contract tests.
+  - [x] **P1.T3.2: Remove `--cov-report=html`** from `pyproject.toml` default addopts; add it explicitly to the Stage 1 CI unit command; add contract assertions for both.
 
-<!--
-The primary appends after acceptance:
 **Result:** verified
-**Checkpoint:** <short-sha>
-**Evidence:** conductor/tracks/<track-id>/verification/phase-1.md
+**Checkpoint:** 01e57c63
+**Evidence:** conductor/tracks/20261221-ci-godot-cache-xdist/verification/phase-1.md
 -->
 
 ## Phase 2: Session-Imported Native E2E Fixture and xdist Verification
