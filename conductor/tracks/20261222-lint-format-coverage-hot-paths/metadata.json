@@ -1,0 +1,31 @@
+{
+  "id": "20261222-lint-format-coverage-hot-paths",
+  "title": "Fix lint/format/coverage cache hot paths and add ProcessPoolExecutor + parallel check stages",
+  "type": "refactor",
+  "status": "new",
+  "priority": "high",
+  "depends_on": [],
+  "created_at": "2026-12-22T01:04:52Z",
+  "updated_at": "2026-12-22T01:04:52Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "refactor/20261222-lint-format-coverage-hot-paths",
+  "base_branch": "main",
+  "base_sha": "262c17e1dfde3102d1d2d810d1e54be1f475d1d1",
+  "progress": {
+    "phases_total": 4,
+    "phases_verified": 0,
+    "tasks_total": 46,
+    "tasks_done": 0
+  },
+  "last_checkpoint": null,
+  "review_verdict": null,
+  "review_rounds": 0,
+  "doc_sync": "pending",
+  "pr_url": null,
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": null,
+  "archive_path": null
+}

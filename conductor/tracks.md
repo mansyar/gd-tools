@@ -415,3 +415,4 @@ _Archived tracks live in `./archive/`._
 - [x] **Track: Fast CLI startup, lazy Click loading, non-blocking update check, and parallel doctor/init** - [20261221-fast-cli-startup-lazy-loading](./archive/20261221-fast-cli-startup-lazy-loading/index.md) - refactor - high
 - [x] **Track: Cache Godot binaries in CI, session-import E2E fixtures, and enable xdist on integration/E2E** - [20261221-ci-godot-cache-xdist](./archive/20261221-ci-godot-cache-xdist/index.md) - chore - high
 
+- [ ] **Track: Fix lint/format/coverage cache hot paths and add ProcessPoolExecutor + parallel check stages** - [20261222-lint-format-coverage-hot-paths](./tracks/20261222-lint-format-coverage-hot-paths/index.md) - refactor - high
