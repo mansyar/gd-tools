@@ -157,7 +157,10 @@ Configured checks were independently verified on the final code tree
 
 ## Doc sync
 
-`pending` - post-review sync runs after review fixes and delta re-review.
+`none` - post-review sync found no additional product/tech/strategy doc
+changes needed after R2 (the R1 `docs/TESTING_STRATEGY.md` fixes are already
+in `7873e269`); `review.md` and `metadata.json` updated and integrated
+verification refreshed for final tree `25d1dddf`.
 
 ## History
 
