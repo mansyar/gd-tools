@@ -89,18 +89,22 @@
 - **Covers:** FR-5, FR-7, FR-8, AC-5, AC-7, AC-8
 - **Touches:** `src/gd_tools/commands/check.py`, `src/gd_tools/lint_runner.py`, `src/gd_tools/format_runner.py`, `src/gd_tools/file_discovery.py`, `tests/unit/test_check_command.py`, `tests/integration/test_check_cli.py`, `tests/unit/test_sarif.py`, `tests/performance/test_warm_cache_benchmark.py`, `conductor/tech-stack.md`, `docs/TESTING_STRATEGY.md`, `conductor/tracks/20261222-lint-format-coverage-hot-paths/verification/benchmarks.md`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_check_command.py tests/integration/test_check_cli.py tests/unit/test_sarif.py --no-cov -q && GD_TOOLS_RUN_BENCHMARK=1 pytest tests/performance/test_warm_cache_benchmark.py -m slow --no-cov -q`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P4.T1: Share one file-discovery pass between format and lint stages** - covers: FR-5
-  - [ ] **P4.T1.1:** Add an internal/shared file-list parameter or helper so `check` discovers matching `.gd` files once and passes them to both `run_format` and `run_lint` without changing their public defaults.
-  - [ ] **P4.T1.2:** Add tests proving discovery runs once and format/lint results on filtered/excluded paths are identical.
-- [ ] **P4.T2: Run the check test stage concurrently when fail-fast is off** - covers: FR-5
-  - [ ] **P4.T2.1:** Run format+lint and test concurrently when `--fail-fast` is off, buffering each stage's captured stdout/stderr and emitting sections in format, lint, test order; preserve JSON envelope, SARIF, github-actions, text output, skip flags, coverage-addon gate, and exit-code aggregation.
-  - [ ] **P4.T2.2:** Keep `--fail-fast` sequential with early exit and preserve stage exception handling in all modes.
-  - [ ] **P4.T2.3:** Add unit/integration tests with threads/barriers proving overlap, deterministic output/report ordering, error aggregation, skip flags, and fail-fast early exit.
-- [ ] **P4.T3: Update documentation for caches, process workers, and check concurrency** - covers: FR-8
-  - [ ] **P4.T3.1:** Update `conductor/tech-stack.md` notes and any stale `docs/TESTING_STRATEGY.md` references to describe SQLite WAL tool caches, cached tool versions, process-worker threshold/fallback, check concurrency, and legacy JSON cleanup.
-  - [ ] **P4.T3.2:** Grep docs for stale per-file JSON cache or serial-check claims and fix only directly affected statements.
-- [ ] **P4.T4: Capture post-change benchmarks and finalize before/after evidence** - covers: FR-7
-  - [ ] **P4.T4.1:** Re-run the baseline benchmark matrix on the final branch with identical commands/environment and append post-change timings, deltas, and speedup calculations to `verification/benchmarks.md`.
-  - [ ] **P4.T4.2:** Extend/adjust performance benchmark tests if needed to cover the new cache layout and process paths, and record any target shortfall with an explanation.
+**Result:** verified
+**Checkpoint:** 9bf952db
+**Evidence:** conductor/tracks/20261222-lint-format-coverage-hot-paths/verification/phase-4.md
+
+- [x] **P4.T1: Share one file-discovery pass between format and lint stages** - covers: FR-5
+  - [x] **P4.T1.1:** Add an internal/shared file-list parameter or helper so `check` discovers matching `.gd` files once and passes them to both `run_format` and `run_lint` without changing their public defaults.
+  - [x] **P4.T1.2:** Add tests proving discovery runs once and format/lint results on filtered/excluded paths are identical.
+- [x] **P4.T2: Run the check test stage concurrently when fail-fast is off** - covers: FR-5
+  - [x] **P4.T2.1:** Run format+lint and test concurrently when `--fail-fast` is off, buffering each stage's captured stdout/stderr and emitting sections in format, lint, test order; preserve JSON envelope, SARIF, github-actions, text output, skip flags, coverage-addon gate, and exit-code aggregation.
+  - [x] **P4.T2.2:** Keep `--fail-fast` sequential with early exit and preserve stage exception handling in all modes.
+  - [x] **P4.T2.3:** Add unit/integration tests with threads/barriers proving overlap, deterministic output/report ordering, error aggregation, skip flags, and fail-fast early exit.
+- [x] **P4.T3: Update documentation for caches, process workers, and check concurrency** - covers: FR-8
+  - [x] **P4.T3.1:** Update `conductor/tech-stack.md` notes and any stale `docs/TESTING_STRATEGY.md` references to describe SQLite WAL tool caches, cached tool versions, process-worker threshold/fallback, check concurrency, and legacy JSON cleanup.
+  - [x] **P4.T3.2:** Grep docs for stale per-file JSON cache or serial-check claims and fix only directly affected statements.
+- [x] **P4.T4: Capture post-change benchmarks and finalize before/after evidence** - covers: FR-7
+  - [x] **P4.T4.1:** Re-run the baseline benchmark matrix on the final branch with identical commands/environment and append post-change timings, deltas, and speedup calculations to `verification/benchmarks.md`.
+  - [x] **P4.T4.2:** Extend/adjust performance benchmark tests if needed to cover the new cache layout and process paths, and record any target shortfall with an explanation.
