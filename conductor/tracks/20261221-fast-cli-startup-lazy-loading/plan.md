@@ -15,6 +15,9 @@
 - **Touches:** `src/gd_tools/cli.py`, `src/gd_tools/__init__.py`, `src/gd_tools/_version.py`, `src/gd_tools/project_root.py`, `src/gd_tools/config.py`, `src/gd_tools/addon_check.py`, `pyproject.toml`, `tests/unit/test_cli.py`, `tests/unit/test_cli_json.py`, `tests/unit/test_cli_json_payloads.py`, `tests/unit/test_config.py`, `tests/unit/test_addon_check.py`, `tests/unit/test_project_root.py`, `tests/unit/test_version.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_cli.py tests/unit/test_cli_json.py tests/unit/test_cli_json_payloads.py tests/unit/test_config.py tests/unit/test_addon_check.py tests/unit/test_project_root.py tests/unit/test_version.py -q`
 - **Status:** verified
+**Result:** verified
+**Checkpoint:** aefd3a5f
+**Evidence:** conductor/tracks/20261221-fast-cli-startup-lazy-loading/verification/phase-1.md
 
 - [x] **P1.T1: Convert root Click group to lazy dispatch** - covers: FR-1
   - [x] **P1.T1.1: Add import-isolation and CLI regression tests** - covers: AC-1, AC-2
@@ -34,6 +37,9 @@
 - **Touches:** `src/gd_tools/update_check.py`, `pyproject.toml`, `docs/CONTRIBUTING.md`, `docs/TESTING_STRATEGY.md`, `docs/TDD.md`, `tests/unit/test_update_check.py`, `tests/unit/conftest.py`, `tests/unit/test_cli_json.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_update_check.py tests/unit/test_cli_json.py tests/unit/test_cli.py -q`
 - **Status:** verified
+**Result:** verified
+**Checkpoint:** 3d06457d
+**Evidence:** conductor/tracks/20261221-fast-cli-startup-lazy-loading/verification/phase-2.md
 
 - [x] **P2.T1: Implement stdlib fetch and atomic cache refresh worker** — covers: FR-4
   - [x] **P2.T1.1: Replace `requests` with `urllib.request` in `_fetch_latest_version` and make `_write_cache` atomic (temp file + replace)** — covers: FR-4, AC-5, AC-6
@@ -56,6 +62,9 @@
 - **Touches:** `src/gd_tools/godot.py`, `src/gd_tools/doctor.py`, `tests/unit/test_godot.py`, `tests/unit/test_doctor.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_godot.py tests/unit/test_doctor.py tests/unit/test_cli.py -q`
 - **Status:** verified
+**Result:** verified
+**Checkpoint:** 240c8e9b
+**Evidence:** conductor/tracks/20261221-fast-cli-startup-lazy-loading/verification/phase-3.md
 
 - [x] **P3.T1: Cache `godot --version` by `(path, mtime_ns, size)`** — covers: FR-5
   - [x] **P3.T1.1: Add thread-safe in-process cache with invalidation when path or file stats change** — covers: FR-5, AC-7, NFR-5
@@ -73,6 +82,9 @@
 - **Touches:** `src/gd_tools/init.py`, `tests/unit/test_init.py`, `tests/integration/test_init_integration.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest`
 - **Status:** verified
+**Result:** verified
+**Checkpoint:** a3d42f9e
+**Evidence:** conductor/tracks/20261221-fast-cli-startup-lazy-loading/verification/phase-4.md
 
 - [x] **P4.T1: Skip `shutil.copy2` for byte-identical addon files** — covers: FR-7
   - [x] **P4.T1.1: Update coverage, native-test, and editor installers to skip copy when destination bytes equal bundled bytes** — covers: FR-7, AC-10
