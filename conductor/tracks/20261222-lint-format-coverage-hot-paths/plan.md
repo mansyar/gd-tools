@@ -63,20 +63,24 @@
 - **Covers:** FR-6, AC-6
 - **Touches:** `src/gd_tools/coverage/plan_generator.py`, `src/gd_tools/coverage/orchestrator.py`, `src/gd_tools/coverage/diff_reporter.py`, `src/gd_tools/coverage/html_reporter.py`, `src/gd_tools/coverage/terminal_reporter.py`, `src/gd_tools/commands/coverage.py`, `src/gd_tools/native_test/command.py`, `tests/unit/test_plan_generator.py`, `tests/unit/test_diff_reporter.py`, `tests/unit/test_html_reporter.py`, `tests/unit/test_terminal_reporter.py`, `tests/unit/test_coverage_cli_multi_format.py`, `tests/unit/test_native_command.py`, `tests/unit/test_coverage_patch_cli.py`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_plan_generator.py tests/unit/test_diff_reporter.py tests/unit/test_html_reporter.py tests/unit/test_terminal_reporter.py tests/unit/test_coverage_cli_multi_format.py tests/unit/test_native_command.py tests/unit/test_coverage_patch_cli.py --no-cov -q`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P3.T1: Eliminate redundant plan generation reads, parses, walks, and scans** - covers: FR-6
-  - [ ] **P3.T1.1:** Make cold rebuild read/hash each source once, parse cached `plan.json` once on warm hits, prune `test_dirs` inside `os.walk`, skip `_scan_annotations` when `"gd-tools:"` is absent, compact JSON separators, and optimize the O(P x V) `func_var_inf` scan.
-  - [ ] **P3.T1.2:** Add tests verifying single-read/single-parse behavior, annotation fast-path equivalence, unchanged plan semantics, compact JSON readability by all consumers, and parse-error/skipped-file parity.
-- [ ] **P3.T2: Reuse in-memory plans and single reads across coverage outputs** - covers: FR-6
-  - [ ] **P3.T2.1:** Make `native_test/command.py` reuse its in-memory plan instead of re-reading `plan.json`, and make `commands/coverage.py`/`coverage/orchestrator.py` read `plan.json` and `coverage.json` once across multi-format outputs.
-  - [ ] **P3.T2.2:** Add tests verifying read/parse counts and identical multi-format/JSON/SARIF/HTML/LCOV/Cobertura/diff outputs.
-- [ ] **P3.T3: Remove baseline temp-file round-trip and combine git metadata lookup** - covers: FR-6
-  - [ ] **P3.T3.1:** Validate baseline JSON in memory in `load_baseline`, parse once in `save_baseline`, and combine branch/commit `git rev-parse` calls; preserve missing-git and corrupt-baseline behavior.
-  - [ ] **P3.T3.2:** Add unit tests for corrupt baseline handling, save/load round-trip, and single git metadata call.
-- [ ] **P3.T4: Compute file summaries once and reuse overall summaries** - covers: FR-6
-  - [ ] **P3.T4.1:** Refactor HTML/terminal/diff reporters and orchestrator so per-file `FileSummary` objects are computed once and overall summaries derive from them instead of recomputing.
-  - [ ] **P3.T4.2:** Add tests proving report output parity and reduced `compute_summary`/`FileSummary` recomputation.
+**Result:** verified
+**Checkpoint:** 017335e3
+**Evidence:** conductor/tracks/20261222-lint-format-coverage-hot-paths/verification/phase-3.md
+
+- [x] **P3.T1: Eliminate redundant plan generation reads, parses, walks, and scans** - covers: FR-6
+  - [x] **P3.T1.1:** Make cold rebuild read/hash each source once, parse cached `plan.json` once on warm hits, prune `test_dirs` inside `os.walk`, skip `_scan_annotations` when `"gd-tools:"` is absent, compact JSON separators, and optimize the O(P x V) `func_var_inf` scan.
+  - [x] **P3.T1.2:** Add tests verifying single-read/single-parse behavior, annotation fast-path equivalence, unchanged plan semantics, compact JSON readability by all consumers, and parse-error/skipped-file parity.
+- [x] **P3.T2: Reuse in-memory plans and single reads across coverage outputs** - covers: FR-6
+  - [x] **P3.T2.1:** Make `native_test/command.py` reuse its in-memory plan instead of re-reading `plan.json`, and make `commands/coverage.py`/`coverage/orchestrator.py` read `plan.json` and `coverage.json` once across multi-format outputs.
+  - [x] **P3.T2.2:** Add tests verifying read/parse counts and identical multi-format/JSON/SARIF/HTML/LCOV/Cobertura/diff outputs.
+- [x] **P3.T3: Remove baseline temp-file round-trip and combine git metadata lookup** - covers: FR-6
+  - [x] **P3.T3.1:** Validate baseline JSON in memory in `load_baseline`, parse once in `save_baseline`, and combine branch/commit `git rev-parse` calls; preserve missing-git and corrupt-baseline behavior.
+  - [x] **P3.T3.2:** Add unit tests for corrupt baseline handling, save/load round-trip, and single git metadata call.
+- [x] **P3.T4: Compute file summaries once and reuse overall summaries** - covers: FR-6
+  - [x] **P3.T4.1:** Refactor HTML/terminal/diff reporters and orchestrator so per-file `FileSummary` objects are computed once and overall summaries derive from them instead of recomputing.
+  - [x] **P3.T4.2:** Add tests proving report output parity and reduced `compute_summary`/`FileSummary` recomputation.
 
 ## Phase 4: Parallel check stages, shared discovery, documentation sync, and final benchmark evidence
 
