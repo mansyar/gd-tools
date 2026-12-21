@@ -126,19 +126,20 @@ tests/
 ```toml
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
 markers = [
-    "unit: fast tests, no external dependencies",
-    "integration: requires Godot binary",
-    "e2e: full end-to-end scenarios",
-    "slow: tests that take >5s",
+    "unit: Unit tests for individual modules.",
+    "integration: Integration tests for command flows.",
+    "e2e: End-to-end tests for full workflows.",
+    "e2e_smoke: Fast critical-path E2E subset for PR CI.",
+    "slow: Tests that take a long time to run.",
 ]
 addopts = [
     "--strict-markers",
     "--strict-config",
-    "-ra",
     "--cov=gd_tools",
+    "--cov-branch",
     "--cov-report=term-missing",
-    "--cov-report=html",
 ]
 
 [tool.coverage.run]
@@ -171,8 +172,9 @@ pytest tests/e2e/ -m e2e
 # Skip slow tests
 pytest -m "not slow"
 
-# With coverage report
-pytest --cov=gd_tools --cov-report=html --cov-report=term
+# With coverage report (HTML is opt-in; default addopts only print
+# term-missing to the terminal and do not write htmlcov/)
+pytest --cov=gd_tools --cov-report=term-missing --cov-report=html
 
 # Single test file
 pytest tests/unit/test_plan_generator.py -v
@@ -1268,14 +1270,23 @@ monkeypatch.delenv("GODOT_BIN", raising=False)
 > `.github/workflows/ci.yml`. The example below is a condensed reference;
 > see the actual workflow file for the authoritative implementation.
 
-The CI pipeline uses staged gating with three sequential jobs plus a
-cross-platform matrix:
+The CI pipeline uses staged gating: Stage 1 (`lint-format-unit`) gates three
+parallel groups — the cross-platform `matrix-unit` matrix (8 cells) and the
+3×3 Godot/OS matrices for `integration` (9 cells) and `e2e` smoke (9 cells).
+Every job installs dependencies with `uv` (`astral-sh/setup-uv` followed by
+`uv pip install --system -e ".[dev]"`). Godot jobs install the engine through
+the shared cached composite action `.github/actions/install-godot`, which uses
+`actions/cache@v4` keyed on OS, architecture, and requested Godot version; on
+a cache hit the download/extract step is skipped while `PATH`, `GODOT_BIN`,
+`godot-bin`, and `godot --version` verification still run.
 
-> **Parallel unit jobs:** the unit-test jobs (Stage 1 and `matrix-unit`)
-> run under [pytest-xdist](https://pytest-xdist.readthedocs.io/) with
-> `-n auto` (added in track `test_suite_audit_speed_20261008`). Local
-> runs stay serial by default — pass `-n auto` manually if you want to
-> parallelize locally.
+> **Parallel jobs and xdist:** the unit-test jobs (Stage 1 and `matrix-unit`)
+> and the `integration` jobs run under
+> [pytest-xdist](https://pytest-xdist.readthedocs.io/) with `-n auto`
+> (unit jobs added in track `test_suite_audit_speed_20261008`). PR `e2e`
+> smoke and nightly full E2E run with `-n 2`. Local runs stay serial by
+> default — pass `-n auto` (unit/integration) or `-n 2` (E2E) manually if
+> you want to parallelize locally.
 
 ```yaml
 name: CI
@@ -1287,13 +1298,12 @@ on:
 
 env:
   CI: 'true'
-  GODOT_VERSION: '4.6.1'
 
 permissions:
   contents: read
 
 jobs:
-  # Stage 1: Lint, format, unit tests (fast, no Godot)
+  # Stage 1: Lint, format, unit tests with coverage (fast, no Godot)
   lint-format-unit:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1303,22 +1313,36 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - run: pip install -e ".[dev]"
+      - uses: astral-sh/setup-uv@v6
+      - run: uv pip install --system -e ".[dev]"
       - run: ruff check src/ tests/
       - run: black --check src/ tests/
-      - run: pytest tests/unit/ -m unit --cov=gd_tools --cov-report=xml --junitxml=junit-unit.xml -n auto
+      # HTML/XML reports are requested explicitly here; default local
+      # addopts omit --cov-report=html.
+      - run: pytest tests/unit/ -m unit --cov=gd_tools --cov-report=xml --cov-report=html --junitxml=junit-unit.xml -n auto
       - uses: codecov/codecov-action@v4
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage.xml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-reports
+          path: |
+            coverage.xml
+            htmlcov/
 
-  # Cross-platform matrix (Ubuntu + Windows, Python 3.10/3.11/3.12)
+  # Cross-platform matrix: 3 OSes x 3 Python versions minus the duplicate
+  # ubuntu-latest + Python 3.12 cell (already covered by Stage 1) = 8 cells
   matrix-unit:
     needs: lint-format-unit
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ['3.10', '3.11', '3.12']
+        exclude:
+          - os: ubuntu-latest
+            python-version: '3.12'
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -1326,48 +1350,66 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - run: pip install -e ".[dev]"
-      - run: pytest tests/unit/ -m unit --no-cov -n auto
+      - uses: astral-sh/setup-uv@v6
+      - run: uv pip install --system -e ".[dev]"
+      - run: pytest tests/unit/ -m unit --no-cov --junitxml=junit-matrix.xml -n auto
 
-  # Stage 2: Integration tests (requires Godot)
+  # Stage 2: Integration tests (requires Godot) — runs concurrently with e2e
   integration:
     needs: lint-format-unit
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      GODOT_BIN: /usr/local/bin/godot
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        godot-version: ['4.5.2', '4.6.1', '4.7.1']
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           cache: pip
-      - run: pip install -e ".[dev]"
+      - uses: astral-sh/setup-uv@v6
+      - run: uv pip install --system -e ".[dev]"
       - name: Install Godot
-        run: |
-          wget -q https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip
-          unzip -q Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip
-          chmod +x Godot_v${GODOT_VERSION}-stable_linux.x86_64
-          sudo mv Godot_v${GODOT_VERSION}-stable_linux.x86_64 /usr/local/bin/godot
-      - run: pytest tests/integration/ -m integration --no-cov --junitxml=junit-integration.xml
+        uses: ./.github/actions/install-godot
+        with:
+          version: ${{ matrix.godot-version }}
+      # Linux runs under xvfb-run -a for windowed playtest-coverage tests;
+      # both OSes run pytest with -n auto.
+      - run: pytest tests/integration/ -m integration --no-cov --durations=20 --junitxml=junit-integration.xml -n auto
 
-  # Stage 3: E2E tests (requires Godot + sample project)
+  # Stage 3: PR E2E smoke tests (requires Godot + sample project) —
+  # depends only on Stage 1, so it runs concurrently with integration
   e2e:
-    needs: integration
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      GODOT_BIN: /usr/local/bin/godot
+    needs: lint-format-unit
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        godot-version: ['4.5.2', '4.6.1', '4.7.1']
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           cache: pip
-      - run: pip install -e ".[dev]"
-      # Install Godot (same steps as integration job)
-      - run: pytest tests/e2e/ -m e2e --no-cov --junitxml=junit-e2e.xml
+      - uses: astral-sh/setup-uv@v6
+      - run: uv pip install --system -e ".[dev]"
+      - name: Install Godot
+        uses: ./.github/actions/install-godot
+        with:
+          version: ${{ matrix.godot-version }}
+      - run: pytest tests/e2e/ -m "e2e and e2e_smoke" --no-cov --durations=20 --junitxml=junit-e2e.xml -n 2
 ```
+
+A separate nightly workflow (`.github/workflows/e2e-nightly.yml`) runs the full
+E2E suite (`-m e2e`) across the Godot 4.5.2/4.6.1/4.7.1 matrix on
+`ubuntu-latest` and `windows-latest`, using the same `uv` install and cached
+`install-godot` action and `-n 2`.
 
 A separate release workflow (`.github/workflows/release.yml`) triggers on
 tag push (`v*`), builds the package with `python -m build`, verifies with
@@ -1378,17 +1420,22 @@ tag push (`v*`), builds the package with `python -m build`, verifies with
 ### Test Stage Gating
 
 ```
-Unit Tests (fast, no Godot)
+Stage 1: Lint, Format & Unit Tests (fast, no Godot)
     │
-    ├── PASS → Integration Tests (real Godot)
-    │           │
-    │           ├── PASS → E2E Tests (full workflow)
-    │           │           │
-    │           │           └── PASS → Deploy / Release
-    │           │
-    │           └── FAIL → Block
+    ├── PASS → matrix-unit: 3 OSes × 3 Python versions minus the duplicate
+    │          ubuntu-latest + Python 3.12 cell (8 cells, -n auto)
+    │
+    ├── PASS → integration: 3 OSes × 3 Godot versions (9 cells,
+    │          cached install-godot, -n auto)
+    │
+    ├── PASS → e2e: 3 OSes × 3 Godot versions (9 smoke cells,
+    │          cached install-godot, -n 2)
+    │          (matrix-unit, integration, and e2e run concurrently)
     │
     └── FAIL → Block (fast feedback, no point running slow tests)
+
+Both integration and e2e failing block the merge; Deploy / Release runs
+only after all required jobs pass.
 ```
 
 ### Local Development Setup
