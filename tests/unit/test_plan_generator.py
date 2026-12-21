@@ -20,6 +20,7 @@ from gd_tools.coverage.plan_generator import (
     PLAN_VERSION,
     generate_plan,
     generate_plan_cached,
+    find_excluded_lines,
     parse_gdscript,
     read_plan_json,
     write_plan_json,
@@ -1286,6 +1287,142 @@ def _bump_mtime(path):
     """Advance a file's mtime without changing its content."""
     stat = path.stat()
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000))
+
+
+def test_cold_rebuild_reads_each_source_once(tmp_path, monkeypatch):
+    """A cold rebuild reads and hashes every source file exactly once."""
+    (tmp_path / "a.gd").write_text(_SIMPLE_SRC, encoding="utf-8")
+    (tmp_path / "b.gd").write_text(_OTHER_SRC, encoding="utf-8")
+    reads: list[Path] = []
+    real_read_text = Path.read_text
+
+    def counting_read_text(self, *args, **kwargs):
+        reads.append(Path(self).resolve())
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counting_read_text)
+
+    plan, status = generate_plan_cached(
+        str(tmp_path),
+        cache_path=str(tmp_path / "plan.json"),
+        use_cache=False,
+    )
+
+    assert status.hit is False
+    assert len(plan.files) == 2
+    assert reads.count((tmp_path / "a.gd").resolve()) == 1
+    assert reads.count((tmp_path / "b.gd").resolve()) == 1
+
+
+def test_warm_cache_hit_reads_and_parses_plan_once(tmp_path, monkeypatch):
+    """A warm hit reads plan.json once and parses its payload once."""
+    from gd_tools.coverage import plan_generator as pg
+
+    cache_path, plan = _prime_cache(tmp_path, {"a.gd": _SIMPLE_SRC})
+    reads: list[Path] = []
+    real_read_text = Path.read_text
+
+    def counting_read_text(self, *args, **kwargs):
+        reads.append(Path(self).resolve())
+        return real_read_text(self, *args, **kwargs)
+
+    parse_calls: list[object] = []
+    real_parse_payload = pg.parse_plan_payload
+
+    def counting_parse_payload(data):
+        parse_calls.append(data)
+        return real_parse_payload(data)
+
+    monkeypatch.setattr(Path, "read_text", counting_read_text)
+    monkeypatch.setattr(pg, "parse_plan_payload", counting_parse_payload)
+
+    fresh, status = generate_plan_cached(
+        str(tmp_path), cache_path=str(cache_path)
+    )
+
+    assert status.hit is True
+    assert fresh == plan
+    assert reads.count(cache_path.resolve()) == 1
+    assert len(parse_calls) == 1
+
+
+def test_cold_rebuild_skipped_and_syntax_entries_match_generate_plan(
+    tmp_path,
+):
+    """Cold rebuild plan and skipped/syntax statuses match generate_plan."""
+    syntax_bad = "extends Node\nfunc _ready(:\n    print(1)\n"
+    (tmp_path / "code.gd").write_text(_SIMPLE_SRC, encoding="utf-8")
+    (tmp_path / "broken.gd").write_text(syntax_bad, encoding="utf-8")
+    (tmp_path / "data.gd").write_text(_DATA_ONLY_SRC, encoding="utf-8")
+
+    direct = generate_plan(str(tmp_path))
+    cached_plan, status = generate_plan_cached(
+        str(tmp_path),
+        cache_path=str(tmp_path / "plan.json"),
+        use_cache=False,
+    )
+
+    assert status.hit is False
+    assert cached_plan == direct
+    meta = _load_meta(tmp_path)
+    assert meta["files"]["res://code.gd"]["status"] == "tracked"
+    assert meta["files"]["res://broken.gd"]["status"] == "skipped"
+    assert meta["files"]["res://data.gd"]["status"] == "skipped"
+
+
+def test_write_plan_json_is_compact_and_readable(tmp_path):
+    """write_plan_json emits compact separators readable by read_plan_json."""
+    plan = CoveragePlan(
+        version=PLAN_VERSION,
+        generated_by="gd-tools",
+        files=[
+            FilePlan(
+                file_id=0,
+                path="res://player.gd",
+                source_hash="sha256:abc",
+                lines=[LinePlan(line=5, id=0, type="statement")],
+            )
+        ],
+    )
+    output = tmp_path / "plan.json"
+    write_plan_json(plan, str(output))
+
+    raw = output.read_text(encoding="utf-8")
+    assert raw == json.dumps(json.loads(raw), separators=(",", ":"))
+    assert "\n" not in raw
+    assert read_plan_json(str(output)) == plan
+
+
+def test_annotation_fast_path_matches_full_scan(monkeypatch):
+    """The no-token fast path returns the same result without scanning."""
+    from gd_tools.coverage import plan_generator as pg
+
+    calls: list[str] = []
+    real_scan = pg._scan_annotations
+
+    def spy_scan(source):
+        calls.append(source)
+        return real_scan(source)
+
+    monkeypatch.setattr(pg, "_scan_annotations", spy_scan)
+
+    plain = "extends Node\nfunc _ready():\n    print(1)\n"
+    assert find_excluded_lines(plain) == ([], [])
+    assert calls == []
+
+    annotated = (
+        "extends Node\n"
+        "func _ready():\n"
+        "    print(1)  # gd-tools: no cover\n"
+    )
+    assert find_excluded_lines(annotated) == ([3], [])
+    assert len(calls) == 1
+
+    token_in_string = (
+        'extends Node\nvar label := "gd-tools: no cover"\n'
+        "func _ready():\n    print(1)\n"
+    )
+    assert find_excluded_lines(token_in_string) == ([], [])
 
 
 def test_meta_sidecar_schema_and_file_state(tmp_path):

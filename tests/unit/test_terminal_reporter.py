@@ -131,3 +131,45 @@ def test_terminal_report_color_coding_red():
     result = generate_terminal_report(plan, data)
     # ANSI red: \x1b[31m
     assert "\x1b[31m" in result
+
+
+def test_terminal_report_computes_each_file_summary_once(monkeypatch):
+    """Each file summary is computed once for the table and totals."""
+    from gd_tools.coverage import reporter
+
+    plan = read_plan_json(_PLAN_FIXTURE)
+    data = read_coverage_json(_PARTIAL_COV)
+    calls: list[int] = []
+    real_compute = reporter.compute_file_summary
+
+    def counting_compute(file_plan, file_data):
+        calls.append(file_plan.file_id)
+        return real_compute(file_plan, file_data)
+
+    monkeypatch.setattr(reporter, "compute_file_summary", counting_compute)
+
+    generate_terminal_report(plan, data, color=False)
+
+    assert calls == [file_plan.file_id for file_plan in plan.files]
+
+
+def test_terminal_precomputed_summaries_match_default():
+    """Passing precomputed summaries produces identical terminal text."""
+    from gd_tools.coverage import reporter
+
+    plan = read_plan_json(_PLAN_FIXTURE)
+    data = read_coverage_json(_PARTIAL_COV)
+    default_text = generate_terminal_report(plan, data, color=False)
+    file_summaries = reporter.compute_file_summaries(plan, data)
+    summary = reporter.compute_summary(
+        plan, data, file_summaries=file_summaries
+    )
+    cached_text = generate_terminal_report(
+        plan,
+        data,
+        color=False,
+        file_summaries=file_summaries,
+        summary=summary,
+    )
+
+    assert cached_text == default_text

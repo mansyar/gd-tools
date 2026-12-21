@@ -9,6 +9,7 @@ import threading
 import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from gd_tools import output
 from gd_tools.atomic_io import atomic_write_bytes
@@ -64,6 +65,9 @@ from gd_tools.watch.mapping import (
     map_changed_file,
     select_for_changes,
 )
+
+if TYPE_CHECKING:
+    from gd_tools.coverage.plan_generator import CoveragePlan
 
 
 def run_native_test_command(
@@ -362,11 +366,13 @@ def _run_native_test_command(
             )
         )
     try:
+        coverage_plan_cache: dict[str, CoveragePlan] = {}
         coverage_settings, _ = _prepare_coverage(
             config,
             project_root,
             coverage=coverage,
             no_cache=no_cache,
+            plan_cache=coverage_plan_cache,
         )
         native_result = run_native_tests(
             project_root,
@@ -429,6 +435,7 @@ def _run_native_test_command(
             min_branch_percent=min_branch_percent,
             show_uncovered=show_uncovered,
             no_cache=no_cache,
+            plan=coverage_plan_cache.get("plan"),
         )
     except CoverageThresholdError as error:
         coverage_error = error
@@ -693,6 +700,7 @@ def _prepare_coverage(
     *,
     coverage: bool,
     no_cache: bool,
+    plan_cache: dict[str, CoveragePlan] | None = None,
 ) -> tuple[NativeCoverage | None, Path | None]:
     if not coverage:
         return None, None
@@ -705,6 +713,8 @@ def _prepare_coverage(
         cache_path=str(output_dir / "plan.json"),
         use_cache=not no_cache,
     )
+    if plan_cache is not None:
+        plan_cache["plan"] = plan
     if not cache_status.hit:
         plan_generator.write_plan_json(plan, str(output_dir / "plan.json"))
     output.print_verbose(
@@ -748,11 +758,13 @@ def _generate_native_report(
     min_branch_percent: int | None = None,
     show_uncovered: bool,
     no_cache: bool,
+    plan: CoveragePlan | None = None,
 ) -> None:
     if not coverage or result.coverage_data_path is None:
         return
     output_dir = project_root / config.coverage.output_dir
-    plan = plan_generator.read_plan_json(str(output_dir / "plan.json"))
+    if plan is None:
+        plan = plan_generator.read_plan_json(str(output_dir / "plan.json"))
     data = reporter.read_coverage_json(result.coverage_data_path)
     try:
         report = reporter.generate_report(

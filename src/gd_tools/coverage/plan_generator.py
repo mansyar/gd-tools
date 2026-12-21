@@ -209,7 +209,7 @@ def write_plan_json(plan: CoveragePlan, output_path: str) -> None:
         "generated_by": plan.generated_by,
         "files": files,
     }
-    atomic_write_text(output_path, json.dumps(data, indent=2))
+    atomic_write_text(output_path, json.dumps(data, separators=(",", ":")))
 
 
 def read_plan_json(path: str) -> CoveragePlan:
@@ -234,6 +234,25 @@ def read_plan_json(path: str) -> CoveragePlan:
     except json.JSONDecodeError as exc:
         raise CoveragePlanError(f"Invalid JSON in plan file: {exc}") from exc
 
+    return parse_plan_payload(data)
+
+
+def parse_plan_payload(data: object) -> CoveragePlan:
+    """Validate an already-parsed plan payload and build a plan.
+
+    Lets callers that already hold a decoded JSON value (the baseline
+    loader, the warm cache path) validate it without a file round-trip
+    or a second parse.
+
+    Args:
+        data: The decoded plan JSON value.
+
+    Returns:
+        The validated :class:`CoveragePlan`.
+
+    Raises:
+        CoveragePlanError: If the payload does not match the plan schema.
+    """
     if not isinstance(data, dict):
         raise CoveragePlanError("Plan JSON must be a JSON object")
 
@@ -433,6 +452,9 @@ def find_excluded_lines(source: str) -> tuple[list[int], list[str]]:
         A tuple of (sorted 1-based excluded line numbers, warning
         messages without file context).
     """
+    if "gd-tools:" not in source:
+        return [], []
+
     lines = source.splitlines()
     annotations = _scan_annotations(source)
 
@@ -769,6 +791,9 @@ class CoverageVisitor(Visitor):
         self._source = source
         self._expression_anchors: dict[int, int] = {}
         self._illegal_lines: set[int] = set()
+        self._operand_spans_by_start: dict[
+            int, list[tuple[int, int, int, int]]
+        ] = {}
 
     def visit(self, tree: Tree) -> Tree:
         """Resolve expression anchors and illegal lines, then walk bottom-up.
@@ -823,6 +848,10 @@ class CoverageVisitor(Visitor):
                 operand_span=operand_span,
             )
         )
+        if operand_span is not None:
+            self._operand_spans_by_start.setdefault(operand_span[0], []).append(
+                operand_span
+            )
         self._next_id += 1
 
     # --- Statement methods ---
@@ -862,11 +891,13 @@ class CoverageVisitor(Visitor):
         """
         self._add_point(tree, "statement")
         statement_span = _node_span(tree)
-        if any(
-            point.operand_span is not None
-            and _span_contains(statement_span, point.operand_span)
-            for point in self.points
-        ):
+        start_line, end_line = statement_span[0], statement_span[2]
+        has_wrapped_operand = any(
+            _span_contains(statement_span, span)
+            for line_no in range(start_line, end_line + 1)
+            for span in self._operand_spans_by_start.get(line_no, ())
+        )
+        if has_wrapped_operand:
             self.warning_ignores.append(
                 {
                     "line": tree.meta.line,
@@ -1174,25 +1205,6 @@ class _FileMetaEntry:
         return cls(mtime_ns, size, sha256, status)
 
 
-def _cached_plan_version(path: str) -> int | None:
-    """Peek at a cached plan file's schema version.
-
-    Args:
-        path: Path to the cached ``plan.json``.
-
-    Returns:
-        The schema version, or ``None`` when the file cannot be read,
-        is not valid JSON, or has no integer ``version`` field.
-    """
-    try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    if isinstance(data, dict) and isinstance(data.get("version"), int):
-        return data["version"]
-    return None
-
-
 @lru_cache(maxsize=1)
 def _tool_versions() -> tuple[str, str]:
     """Return the ``gd-tools`` and ``gdtoolkit`` versions for invalidation.
@@ -1219,8 +1231,19 @@ def _discover_files(
     exclude_dirs: list[str],
     test_dirs: list[str],
 ) -> list[str]:
-    """Discover candidate ``.gd`` files, dropping test-directory files."""
-    gd_files = discover_gd_files(project_root, excludes=exclude_dirs)
+    """Discover candidate ``.gd`` files, pruning test directories in-walk.
+
+    Bare test-directory names are passed to discovery as excludes so
+    ``os.walk`` prunes those subtrees instead of descending and
+    filtering afterwards. The post-filter still runs to preserve the
+    existing component-match semantics for every entry.
+    """
+    bare_test_dirs = [
+        td for td in test_dirs if "/" not in td and "\\" not in td
+    ]
+    gd_files = discover_gd_files(
+        project_root, excludes=[*exclude_dirs, *bare_test_dirs]
+    )
     return [
         f
         for f in gd_files
@@ -1547,24 +1570,39 @@ def generate_plan_cached(
     meta_path = _meta_path_for(cache_path) if cache_path is not None else None
 
     def rebuild(reason: str) -> tuple[CoveragePlan, CacheStatus]:
-        """Regenerate the plan fully and repopulate the sidecar."""
-        plan = generate_plan(project_root, exclude_dirs, test_dirs, jobs=jobs)
-        tracked_paths = {fp.path for fp in plan.files}
+        """Regenerate the plan fully and repopulate the sidecar.
+
+        Parses and hashes each discovered source exactly once: the
+        per-file parse results already carry the hash, stat data, and
+        tracked/skipped status the rebuild needs for the sidecar.
+        """
+        parsed_files = _parse_files_in_order(gd_files, project_root, jobs)
+        console = Console()
+        stderr_console = Console(file=sys.stderr, soft_wrap=True)
+        file_plans: list[FilePlan] = []
         entries: dict[str, dict[str, object]] = {}
-        for gd_file in gd_files:
+        for file_id, (gd_file, parsed) in enumerate(
+            zip(gd_files, parsed_files)
+        ):
+            _emit_plan_warnings(parsed, console, stderr_console)
             res_path = _res_path(gd_file, project_root)
-            state = _file_state(gd_file)
-            mtime_ns, size = state if state is not None else (0, 0)
-            try:
-                sha256 = _source_hash(Path(gd_file).read_text(encoding="utf-8"))
-            except OSError:
-                sha256 = ""
             status = (
-                _FILE_TRACKED if res_path in tracked_paths else _FILE_SKIPPED
+                _FILE_TRACKED if parsed.file_plan is not None else _FILE_SKIPPED
             )
             entries[res_path] = _FileMetaEntry(
-                mtime_ns, size, sha256, status
+                parsed.mtime_ns,
+                parsed.size,
+                parsed.source_hash,
+                status,
             ).to_json()
+            if parsed.file_plan is not None:
+                parsed.file_plan.file_id = file_id
+                file_plans.append(parsed.file_plan)
+        plan = CoveragePlan(
+            version=PLAN_VERSION,
+            generated_by="gd-tools",
+            files=file_plans,
+        )
         _write_meta(meta_path, _build_meta(exclude_dirs, test_dirs, entries))
         return plan, CacheStatus(hit=False, reason=reason)
 
@@ -1575,15 +1613,24 @@ def generate_plan_cached(
     if not Path(cache_path).exists():
         return rebuild("cache file missing")
 
-    cached_version = _cached_plan_version(cache_path)
-    if cached_version is not None and cached_version != PLAN_VERSION:
-        return rebuild(
-            "cache plan version outdated "
-            f"(found {cached_version}, expected {PLAN_VERSION})"
+    try:
+        cached_payload = json.loads(
+            Path(cache_path).read_text(encoding="utf-8")
         )
+    except (OSError, json.JSONDecodeError):
+        return rebuild("cache file corrupt or invalid")
+    if isinstance(cached_payload, dict) and isinstance(
+        cached_payload.get("version"), int
+    ):
+        cached_version = cached_payload["version"]
+        if cached_version != PLAN_VERSION:
+            return rebuild(
+                "cache plan version outdated "
+                f"(found {cached_version}, expected {PLAN_VERSION})"
+            )
 
     try:
-        cached_plan = read_plan_json(cache_path)
+        cached_plan = parse_plan_payload(cached_payload)
     except CoveragePlanError:
         return rebuild("cache file corrupt or invalid")
 
