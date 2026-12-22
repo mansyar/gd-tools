@@ -112,17 +112,20 @@
 - **Covers:** FR-5, FR-10, NFR-4, AC-10
 - **Touches:** `src/gd_tools/addons/gd-tools-test/gd_tools_test_runner.gd`, `tests/unit/test_native_protocol.py`, `tests/unit/test_native_runner_events.py` (new), `tests/e2e/test_native_runtime.py`, `tests/e2e/test_native_integration.py`, `tests/e2e/test_native_integration_cli.py`, `tests/performance/test_runner_stall_benchmark.py` (new), `conductor/tracks/20261222-batched-native-test-workers/verification/`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_native_protocol.py tests/unit/test_native_runner_events.py tests/e2e/test_native_runtime.py tests/e2e/test_native_integration.py tests/e2e/test_native_integration_cli.py --no-cov -q`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 84bdb9a8
+- **Evidence:** conductor/tracks/20261222-batched-native-test-workers/verification/phase-5.md
 
-- [ ] **P5.T1: Keep one open NDJSON handle for runner events** - covers: FR-10
-  - [ ] **P5.T1.1:** Open the NDJSON event file once per run, truncate/write/flush/close correctly on success, failure, crash, and interrupt, and preserve event schema/order and Windows path/newline behavior.
-  - [ ] **P5.T1.2:** Add unit tests proving no per-event reopen/seek/close and correct event stream on failure/interrupt teardown.
-- [ ] **P5.T2: Skip unconditional process frame awaits when no scene is active** - covers: FR-10
-  - [ ] **P5.T2.1:** Replace unconditional `await process_frame` stalls at the identified runner sites with conditional waits only when an integration scene/deferred queue/timers require frame progression; preserve integration/windowed execution.
-  - [ ] **P5.T2.2:** Add tests for unit lifecycle/teardown/timers and verify integration/windowed e2e behavior is unchanged.
-- [ ] **P5.T3: Verify event parity and benchmark runner stall reduction** - covers: FR-10, NFR-1
-  - [ ] **P5.T3.1:** Run protocol, runtime, and integration parity checks; add `tests/performance/test_runner_stall_benchmark.py` measuring runner event/stall overhead.
-  - [ ] **P5.T3.2:** Record evidence in `verification/phase-5.md`.
+- [x] **P5.T1: Keep one open NDJSON handle for runner events** - covers: FR-10
+  - [x] **P5.T1.1:** Open the NDJSON event file once per run, truncate/write/flush/close correctly on success, failure, crash, and interrupt, and preserve event schema/order and Windows path/newline behavior.
+  - [x] **P5.T1.2:** Add unit tests proving no per-event reopen/seek/close and correct event stream on failure/interrupt teardown.
+- [x] **P5.T2: Skip unconditional process frame awaits when no scene is active** - covers: FR-10
+  - [x] **P5.T2.1:** Replace unconditional `await process_frame` stalls at the identified runner sites with conditional waits only when an integration scene/deferred queue/timers require frame progression; preserve integration/windowed execution.
+  - [x] **P5.T2.2:** Add tests for unit lifecycle/teardown/timers and verify integration/windowed e2e behavior is unchanged.
+- [x] **P5.T3: Verify event parity and benchmark runner stall reduction** - covers: FR-10, NFR-1
+  - [x] **P5.T3.1:** Run protocol, runtime, and integration parity checks; add `tests/performance/test_runner_stall_benchmark.py` measuring runner event/stall overhead.
+  - [x] **P5.T3.2:** Record evidence in `verification/phase-5.md`.
 
 ## Phase 6: Deterministic benchmark evidence, living docs sync, and integrated verification
 
