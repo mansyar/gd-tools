@@ -40,27 +40,24 @@
 - **Covers:** FR-2, AC-2, AC-6, NFR-1, NFR-2, NFR-3, NFR-4
 - **Touches:** `conductor/archive/20261221-ci-godot-cache-xdist/verification/phase-3.md`
 - **Verification:** `gh run view`/job-log extraction recorded in the phase evidence; content assertions: run IDs/URLs/SHAs, per-job wall times, cache hit/miss facts, runner-minute total+methodology, actual-vs-baseline comparison, and pending-watch wording removed in archived `phase-3.md`; `ruff check src/ tests/ && black --check src/ tests/`; `git diff --name-only` limited to planned files
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P2.T1: Select existing green post-RM-30 CI run(s) and capture timing data** - covers: FR-2, AC-2, NFR-2
-  - [ ] **P2.T1.1: Query completed green CI runs after RM-30 (candidates `50968579280`, `50961490950`, `50905484037`) and record run ID(s), URL(s), commit SHA(s), and date(s)**
-  - [ ] **P2.T1.2: Extract per-job wall times and compute runner-minute total using a stated sum-of-completed-job-durations methodology**
-- [ ] **P2.T2: Capture Godot cache hit/miss log evidence** - covers: FR-2, AC-2, NFR-2
-  - [ ] **P2.T2.1: Inspect `Install Godot` step logs per OS/Godot version in the selected run(s) and record observed hit/miss facts without inference**
-  - [ ] **P2.T2.2: Note any missing/ambiguous cells and include additional existing green repeat-run evidence where available**
-- [ ] **P2.T3: Update archived `phase-3.md` evidence and AC/NFR statuses** - covers: FR-2, AC-2, NFR-2
-  - [ ] **P2.T3.1: Append measured live-CI section with baseline/estimate vs actual comparison, per-job table, cache table, methodology, and run links**
-  - [ ] **P2.T3.2: Update AC-2, AC-9, NFR-1, and FR-3 rows/notes to remove pending-watch wording while recording honest shortfalls and evidence paths**
-- [ ] **P2.T4: Verify Phase 2 evidence and diff scope** - covers: AC-2, AC-6, NFR-1, NFR-2, NFR-3, NFR-4
-  - [ ] **P2.T4.1: Run grep/content assertions for required run metadata, timings, cache facts, and removed pending text in archived `phase-3.md`**
-  - [ ] **P2.T4.2: Run static checks and confirm `git diff --name-only` contains only Phase 2 Touches path plus allowed conductor track state**
+- [x] **P2.T1: Select existing green post-RM-30 CI run(s) and capture timing data** - covers: FR-2, AC-2, NFR-2
+  - [x] **P2.T1.1: Query completed green CI runs after RM-30 (candidates `50968579280`, `50961490950`, `50905484037`) and record run ID(s), URL(s), commit SHA(s), and date(s)**
+  - [x] **P2.T1.2: Extract per-job wall times and compute runner-minute total using a stated sum-of-completed-job-durations methodology**
+- [x] **P2.T2: Capture Godot cache hit/miss log evidence** - covers: FR-2, AC-2, NFR-2
+  - [x] **P2.T2.1: Inspect `Install Godot` step logs per OS/Godot version in the selected run(s) and record observed hit/miss facts without inference**
+  - [x] **P2.T2.2: Note any missing/ambiguous cells and include additional existing green repeat-run evidence where available**
+- [x] **P2.T3: Update archived `phase-3.md` evidence and AC/NFR statuses** - covers: FR-2, AC-2, NFR-2
+  - [x] **P2.T3.1: Append measured live-CI section with baseline/estimate vs actual comparison, per-job table, cache table, methodology, and run links**
+  - [x] **P2.T3.2: Update AC-2, AC-9, NFR-1, and FR-3 rows/notes to remove pending-watch wording while recording honest shortfalls and evidence paths**
+- [x] **P2.T4: Verify Phase 2 evidence and diff scope** - covers: AC-2, AC-6, NFR-1, NFR-2, NFR-3, NFR-4
+  - [x] **P2.T4.1: Run grep/content assertions for required run metadata, timings, cache facts, and removed pending text in archived `phase-3.md`**
+  - [x] **P2.T4.2: Run static checks and confirm `git diff --name-only` contains only Phase 2 Touches path plus allowed conductor track state**
 
-<!--
-The primary appends after acceptance:
 **Result:** verified
-**Checkpoint:** <short-sha>
+**Checkpoint:** e17f5ec
 **Evidence:** conductor/tracks/20261222-debt-docs-cleanup/verification/phase-2.md
--->
 
 <!--
 Review fixes are appended by `conductor-review` as:
