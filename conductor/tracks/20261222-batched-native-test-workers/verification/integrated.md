@@ -3,7 +3,7 @@
 - **Track:** `20261222-batched-native-test-workers`
 - **Branch:** `feat/20261222-batched-native-test-workers`
 - **Date:** 2026-12-22
-- **Verified code tree:** `8f4c7423` (Phase 6 squashed checkpoint); subsequent state commit `a3f00fbb` changes only `conductor/` files (`git diff --name-only 8f4c7423..a3f00fbb -- . ':!conductor'` is empty)
+- **Verified code tree:** `bbc8be34` (Phase R1 squashed checkpoint); original Phase 6 tree was `8f4c7423`; subsequent state commit `eff31564` changes only `conductor/` files (`git diff --name-only bbc8be34..eff31564 -- . ':!conductor'` is empty)
 - **Result:** PASS
 
 ## Reuse decision
@@ -35,6 +35,21 @@ $env:CI='true'; ruff check src/ tests/ && black --check src/ tests/ && pytest -q
 ```
 
 Result: exit 0, `3083 passed, 26 skipped, 11 warnings in 736.34s (0:12:16)`.
+
+## Post-review verification (Phase R1)
+
+After review round 1 findings F1-F8 were fixed in Phase R1 checkpoint `bbc8be34`,
+primary verification reran the full workflow command on that tree:
+
+```powershell
+$env:CI='true'; ruff check src/ tests/ && black --check src/ tests/ && pytest -q
+```
+
+Result: exit 0, ruff clean, `black --check` unchanged (243 files), `3090 passed,
+26 skipped, 11 warnings in 752.54s`, coverage `93.55%` line (80% gate reached;
+branch gate passed). Only conductor state commit `eff31564` followed, so the
+full static/unit/integration/e2e layers remain valid for the final track tree.
+Delta re-review round 2 (`bbc8be34`) returned PASS with no new findings.
 
 ## Requirements traceability
 

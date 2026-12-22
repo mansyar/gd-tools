@@ -1230,8 +1230,9 @@ workers at `min(cpu_count, N, suites)` (bare `--parallel` means 4), and
 `--parallel 1` still lets one worker batch compatible suites. Each worker runs
 one batch in one Godot process with a bounded timeout, then reads every
 suite's result file. If a batch reports a retryable failure, timeout, or crash,
-every suite in that batch is retried once in its own isolated process (a
-single isolated suite is likewise retried once). Dispatch follows the
+every suite in that batch is retried once in its own isolated process. A work
+item that is already isolated (from `--isolate=suite`, `ISOLATED = true`, or
+integration metadata) is never retried by the orchestrator. Dispatch follows the
 deterministic batch plan; results are aggregated in discovery order regardless
 of completion order.
 
