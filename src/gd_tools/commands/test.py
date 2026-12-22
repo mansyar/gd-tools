@@ -192,8 +192,10 @@ def _validate_shard(
     flag_value="4",
     default=None,
     callback=_validate_parallel,
-    help="Run suites with up to N concurrent workers (1-32). Bare "
-    "--parallel defaults to 4 workers. Omit for sequential execution.",
+    help="Cap concurrent Godot worker processes at N (1-32). Compatible "
+    "headless unit suites are batched by default; default workers are "
+    "min(cpu_count, ceil(suites / batch_size)). Bare --parallel defaults to "
+    "4 workers; --parallel 1 runs one worker that may still batch suites.",
 )
 @click.option(
     "--durations",
@@ -287,8 +289,8 @@ def _validate_shard(
     "-x",
     is_flag=True,
     default=False,
-    help="Stop dispatching new suites after the first failing suite "
-    "result. In-flight suites finish; unstarted suites are skipped.",
+    help="Stop dispatching new batches after the first failing suite "
+    "result. In-flight batches finish; unstarted suites are skipped.",
 )
 @click.option(
     "--shard",
@@ -320,6 +322,13 @@ def _validate_shard(
     help="Fail tests that leak orphan nodes instead of warning. Off "
     "unless [test] strict_orphans enables it; --no-strict-orphans "
     "restores warning-only mode for one run.",
+)
+@click.option(
+    "--isolate",
+    type=click.Choice(["suite"]),
+    default=None,
+    help="Run every suite in its own Godot worker process (--isolate=suite), "
+    "disabling default batching of compatible headless unit suites.",
 )
 @click.option(
     "--compact",
@@ -354,6 +363,7 @@ def test(
     random_order,
     seed,
     strict_orphans,
+    isolate,
     compact,
 ):
     """Run GDScript tests with the native runtime.
@@ -463,6 +473,7 @@ def test(
                     random_order=effective_random_order,
                     seed=effective_seed,
                     strict_orphans=effective_strict_orphans,
+                    isolate=isolate,
                 )
             )
         if selected_runtime == "native":
@@ -492,6 +503,7 @@ def test(
                 random_order=effective_random_order,
                 seed=effective_seed,
                 strict_orphans=effective_strict_orphans,
+                isolate=isolate,
             )
             set_data_payload(_result_payload(test_result))
     except TestFailureError as e:

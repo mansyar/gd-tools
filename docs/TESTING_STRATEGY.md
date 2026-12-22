@@ -1,8 +1,8 @@
 # Testing Strategy: gd-tools
 
-**Version:** 0.1.0 (draft)
-**Date:** 2026-09-26
-**Status:** Describes the pre-native test suite — the native runtime's strategy is not yet documented here
+**Version:** 0.2.0 (draft)
+**Date:** 2026-12-22
+**Status:** Describes the pytest suite; native runtime execution, caching, coverage behavior, and opt-in benchmarks are documented in §5 and §6.1
 
 ---
 
@@ -36,7 +36,7 @@ guard against regressions.
             │  (Godot)  │   (gd-tools test --coverage on sample project)
             └─────┬─────┘
             ┌─────┴─────┐
-            │ Integration│   Moderate — Python + real Godot/GUT
+            │ Integration│   Moderate — Python + real Godot native runtime
             │  (Godot)   │   (test_runner, coverage e2e, init)
             └─────┬─────┘
         ┌─────────┴─────────┐
@@ -754,6 +754,45 @@ per case (~45-50s total). Isolation is chosen over speed deliberately — sharin
 project would reuse one fixture filename across cases, which is exactly the reuse
 pattern that produced the false passes described above.
 
+### Native Runtime Execution, Caching, and Coverage
+
+Integration and unit tests around the native runtime pin the behaviors that
+users rely on:
+
+- **Batched execution by default.** Compatible headless unit suites are
+  planned into deterministic discovery-order batches of up to 12 suites per
+  Godot worker process (`DEFAULT_BATCH_SIZE = 12`). With `--parallel` omitted
+  the worker count is `min(cpu_count, ceil(suites / 12))` (floor 1);
+  `--parallel N` / `[test].parallel` (1–32) caps workers at
+  `min(cpu_count, N, suites)`, bare `--parallel` means 4, and `--parallel 1`
+  still permits batching. `--isolate=suite` forces one process per suite;
+  suites declaring any non-`false` `ISOLATED` value and integration-declared
+  suites are always isolated. A batch failure, timeout, or crash retries every
+  suite in that batch once in its own process. Aggregated results, JUnit XML,
+  and merged coverage must match an isolated sequential run; `--exitfirst`
+  stops new batches while draining in-flight work; interrupts kill process
+  trees, mark the artifact index `incomplete`, and exit `130`.
+- **Test-stage caches fail open.** Import freshness uses
+  `.gd-tools/native/import-cache/state.json` plus a `stat-index.json`
+  fast-stat `(mtime_ns, size)` index with SHA-256 fallback; `.gd` scripts are
+  digested through their declaration projection (`class_name`, `extends`,
+  `@icon`, `tool`/`@tool`), so body/comment edits hit and declaration edits
+  miss. Integration preflight uses `.gd-tools/native/preflight-cache/`.
+  Coverage caches `plan.json` + `plan.meta.json` and the instrumented-source
+  sidecar `plan.instrumented.json` (validated by cache/plan versions, addon
+  and Godot versions, tracker symbol, plan digest, and per-file source
+  hash/raw SHA-256/`mtime_ns`/size). Hit/miss reasons log under `--verbose`;
+  corrupt or partial entries fall back to the uncached path. Tests assert
+  deterministic hit/miss flags and digest-call counts — not wall-clock
+  direction. `--no-cache` bypasses all four test-stage caches.
+- **Coverage hot paths.** Collectors store hits in flat
+  `Array[PackedInt64Array]` tables indexed by file and line, and build
+  instrumented source in one linear pass with precomputed line offsets.
+  Coverage JSON schema version `1` and the native collector's omission
+  reporting are unchanged. Failure-path tests verify process trees and
+  temporary artifacts are cleaned up (no leaked Godot processes or temp
+  files) and that batch retries preserve failure attribution.
+
 ### 5.1 Test Environment
 
 ```python
@@ -923,30 +962,60 @@ class TestFullWorkflow:
 
 ---
 
-## 6.1 Native Runtime Performance Benchmark
+## 6.1 Opt-In Native Performance Benchmarks
 
-The native-versus-legacy benchmark is opt-in so ordinary CI runs do not inherit
-startup noise from shared workers:
+Timing benchmarks are opt-in so ordinary CI runs do not inherit startup noise
+from shared workers, and they carry **no wall-clock failure gates**: timing is
+printed as evidence under `-s`, while deterministic invariants (output parity,
+cache-hit counts/flags, digest-call counts, NDJSON event sequence, result
+status) are the only assertions. Headline numbers and before/after comparisons
+are recorded in
+`conductor/tracks/20261222-batched-native-test-workers/verification/benchmarks.md`.
 
-```bash
-GD_TOOLS_RUN_BENCHMARK=1 pytest tests/performance/test_native_vs_gut_benchmark.py -q -s
+All benchmark modules are marked `slow` and run with the full suite's default
+configuration, or individually without coverage:
+
+| Benchmark | File | Fixture size and methodology |
+| --- | --- | --- |
+| Multi-suite batching | `tests/performance/test_native_batching_benchmark.py` | 100 generated native suites copied from `tests/fixtures/projects/native_test_project` and `init --non-interactive`; one cold run (populates caches) and one warm run; polls distinct Godot PIDs every 0.03s |
+| Import cache and edit-test import stage | `tests/performance/test_native_import_cache_benchmark.py` | 6-suite fixture for CLI cold/warm; synthetic project with `project.godot`, `src/player.gd`, and 64 × 2 MiB PNG assets (66 files, 134,217,728 bytes); fast-stat index with 3 cold and 6 warm samples; edit-test pipeline stages cold, warm, body edit (hit), declaration edit (miss), settled, and `--no-cache` (bypass); 3 warm iterations |
+| Coverage hot paths | `tests/performance/test_coverage_hot_paths_benchmark.py` | Real Godot probe comparing legacy algorithms against shared `coverage_core.gd`; 758-line synthetic source with 36 functions and 936 plan points; 100,000 hits across 1,000 lines (median of 5 rounds) and instrumentation (median of 3 rounds); parity asserted, speedups reported |
+| Runner stall | `tests/performance/test_runner_stall_benchmark.py` | One suite with 200 synchronous tests; direct runner invocation with `GD_TOOLS_NATIVE_MANIFEST/_RESULT/_EVENTS`; asserts exact 402-event NDJSON sequence, `passed` status, and 200 test results |
+| Coverage instrumentation cache | `tests/unit/test_native_coverage_cache.py::test_benchmark_instrumentation_cache_hit_vs_rebuild`, `tests/integration/test_coverage_instrumentation_parses.py::test_benchmark_native_activation_cached_vs_live`, `::test_benchmark_edit_test_coverage_stage` | 40-file Python instrumentation cache; real Godot activation cached vs live; 14-suite edit-test coverage stage cold/warm/edit/settled/`--no-cache`; cache-hit flags asserted, timings reported |
+
+Reproduce on Windows (PowerShell) with:
+
+```powershell
+# Multi-suite batching (100 suites, cold + warm)
+$env:GD_TOOLS_RUN_BENCHMARK='1'; $env:GD_TOOLS_BENCHMARK_SUITES='100'; pytest tests/performance/test_native_batching_benchmark.py -s -q --no-cov
+
+# Import cache + fast-stat index + edit-test import stage
+$env:GD_TOOLS_RUN_BENCHMARK='1'; pytest tests/performance/test_native_import_cache_benchmark.py -s -q --no-cov
+
+# Coverage hot paths (slow marker; no env gate required)
+pytest tests/performance/test_coverage_hot_paths_benchmark.py -s -q --no-cov
+
+# Runner stall
+$env:GD_TOOLS_RUN_BENCHMARK='1'; $env:CI='true'; pytest tests/performance/test_runner_stall_benchmark.py --no-cov -q -s
+
+# Coverage instrumentation cache / edit-test coverage stage
+$env:GD_TOOLS_RUN_BENCHMARK='1'; pytest tests/unit/test_native_coverage_cache.py::test_benchmark_instrumentation_cache_hit_vs_rebuild tests/integration/test_coverage_instrumentation_parses.py::test_benchmark_native_activation_cached_vs_live tests/integration/test_coverage_instrumentation_parses.py::test_benchmark_edit_test_coverage_stage --no-cov -q -s
 ```
 
-It compares one small native suite against the existing small GUT suite on the
-same Godot binary, in headless mode, with update checks disabled. The test
-records time-to-first-output (startup) and total wall time for each runtime and
-uses the median of two runs by default. Set
-`GD_TOOLS_BENCHMARK_ITERATIONS` to change the sample count.
+On POSIX shells set `GD_TOOLS_RUN_BENCHMARK=1 GD_TOOLS_BENCHMARK_SUITES=100
+CI=true` inline instead. The `100` batching suites and `200` stall tests are
+the defaults; `GD_TOOLS_BENCHMARK_SUITES` and
+`GD_TOOLS_BENCHMARK_STALL_TESTS` lower them for a quick run.
 
-The acceptance budget is a maximum 2x total-time regression:
-
-```text
-native_total / legacy_total <= 2.0
-```
-
-Results vary with CPU frequency, filesystem caching, Godot version, and other
-processes on the machine; use the median and compare runs on the same host.
-The benchmark is a guardrail, not a guarantee for large projects.
+Methodology: run cold and warm samples on the same host and Godot binary
+(Godot 4.8 in the recorded lane), compare medians rather than single runs, and
+treat results as evidence rather than a CI guarantee. Results vary with CPU
+frequency, filesystem caching, Godot version, and other processes. Targets from
+the track's NFR-1 are ≥20× multi-suite native startup versus the sequential
+baseline, ≥10×–50× coverage startup / edit-test import-stage, and ≥5×–15×
+instrumented tight loops; measured gaps (for example the Phase 4 hit-loop
+speedup below 5×) are reported honestly in `benchmarks.md` rather than
+enforced by flaky timing assertions.
 
 ## 7. Test Fixtures
 

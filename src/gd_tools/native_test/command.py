@@ -97,6 +97,7 @@ def run_native_test_command(
     random_order: bool = False,
     seed: int | None = None,
     strict_orphans: bool = False,
+    isolate: str | None = None,
 ) -> TestResult:
     """Run native tests and return the existing CLI-facing result model.
 
@@ -137,6 +138,7 @@ def run_native_test_command(
             random_order=random_order,
             seed=seed,
             strict_orphans=strict_orphans,
+            isolate=isolate,
         )
     finally:
         if previous_sigterm is not None:
@@ -175,6 +177,7 @@ def _run_native_test_command(
     random_order: bool = False,
     seed: int | None = None,
     strict_orphans: bool = False,
+    isolate: str | None = None,
 ) -> TestResult:
     """Run native tests and return the existing CLI-facing result model.
 
@@ -345,7 +348,23 @@ def _run_native_test_command(
         # run as incomplete so it is never mistaken for a finished one.
         _report_interrupted_run(artifact_layout)
         raise
-    suites = preflight_result.suites
+    discovered_metadata = {
+        suite.path: (suite.isolated, suite.integration_declared)
+        for suite in suites
+    }
+    suites = []
+    for resolved_suite in preflight_result.suites:
+        metadata = discovered_metadata.get(resolved_suite.path)
+        if metadata is not None:
+            isolated, integration_declared = metadata
+            updates: dict[str, bool] = {}
+            if isolated and not resolved_suite.isolated:
+                updates["isolated"] = True
+            if integration_declared and not resolved_suite.integration_declared:
+                updates["integration_declared"] = True
+            if updates:
+                resolved_suite = resolved_suite.model_copy(update=updates)
+        suites.append(resolved_suite)
 
     # Ordering is applied after the preflight, so the manifest the runner
     # dispatches carries shuffled method order while preflight itself still
@@ -373,6 +392,7 @@ def _run_native_test_command(
             coverage=coverage,
             no_cache=no_cache,
             plan_cache=coverage_plan_cache,
+            godot_version=godot_info.version,
         )
         native_result = run_native_tests(
             project_root,
@@ -388,6 +408,7 @@ def _run_native_test_command(
             snapshot_check=snapshot_check,
             exitfirst=exitfirst,
             strict_orphans=strict_orphans,
+            isolate=isolate,
             random_seed=(
                 random_order_result.seed
                 if random_order_result is not None
@@ -701,25 +722,47 @@ def _prepare_coverage(
     coverage: bool,
     no_cache: bool,
     plan_cache: dict[str, CoveragePlan] | None = None,
+    godot_version: str = "",
 ) -> tuple[NativeCoverage | None, Path | None]:
     if not coverage:
         return None, None
     output_dir = project_root / config.coverage.output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
+    plan_path = output_dir / "plan.json"
     plan, cache_status = plan_generator.generate_plan_cached(
         str(project_root),
         config.coverage.exclude,
         config.coverage.test_dirs,
-        cache_path=str(output_dir / "plan.json"),
+        cache_path=str(plan_path),
         use_cache=not no_cache,
     )
     if plan_cache is not None:
         plan_cache["plan"] = plan
     if not cache_status.hit:
-        plan_generator.write_plan_json(plan, str(output_dir / "plan.json"))
+        plan_generator.write_plan_json(plan, str(plan_path))
     output.print_verbose(
         f"Coverage plan cache {'hit' if cache_status.hit else 'miss'}: "
         f"{cache_status.reason}"
+    )
+    try:
+        addon_version = plan_generator.coverage_addon_version(project_root)
+        instrument_status = plan_generator.prepare_instrumented_cache(
+            plan,
+            project_root,
+            plan_path,
+            addon_version=addon_version,
+            godot_version=godot_version,
+            tracker_name=plan_generator.NATIVE_TRACKER_NAME,
+            use_cache=not no_cache,
+        )
+        reason = instrument_status.reason
+        hit = instrument_status.hit
+    except Exception as exc:  # noqa: BLE001 - cache failures fail open
+        hit = False
+        reason = f"instrumentation cache failed open: {exc}"
+    output.print_verbose(
+        f"Coverage instrumentation cache {'hit' if hit else 'miss'}: "
+        f"{reason}"
     )
     return (
         NativeCoverage(

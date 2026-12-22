@@ -35,13 +35,28 @@ diverge from the real collector.
 """
 
 import json
+import os
 import re
+import shutil
 import subprocess
+import sys
+import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from gd_tools.coverage.plan_generator import generate_plan
+import gd_tools
+from gd_tools.coverage.plan_generator import (
+    NATIVE_TRACKER_NAME,
+    PLAYTEST_TRACKER_NAME,
+    generate_plan,
+    instrument_source,
+    instrumented_cache_path,
+    prepare_instrumented_cache,
+    write_plan_json,
+)
+from gd_tools.godot import get_godot_version
 
 pytestmark = pytest.mark.integration
 
@@ -753,12 +768,14 @@ def batch(tmp_path_factory, godot_bin):
     plan = generate_plan(str(project))
     lines_by_case: dict[str, list] = {}
     ignores_by_case: dict[str, list] = {}
+    files_by_case: dict[str, object] = {}
     instrumented: dict[str, str] = {}
     for case, (source, _, _) in CASES.items():
         entry = next(f for f in plan.files if Path(f.path).name == f"{case}.gd")
         lines_by_case[case] = entry.lines
         ignores_by_case[case] = entry.warning_ignores
-        instrumented[case] = _inject(source, entry.lines, entry.warning_ignores)
+        files_by_case[case] = entry
+        instrumented[case] = instrument_source(source, entry)
         (project / f"{case}.gd").write_text(
             instrumented[case], encoding="utf-8"
         )
@@ -768,6 +785,7 @@ def batch(tmp_path_factory, godot_bin):
         "results": _parse_results(output),
         "lines_by_case": lines_by_case,
         "ignores_by_case": ignores_by_case,
+        "files_by_case": files_by_case,
         "instrumented": instrumented,
         "output": output,
     }
@@ -1328,3 +1346,884 @@ def test_instrumented_source_parses(case, batch):
         f"Instrumented '{case}' does not parse:\n"
         f"{instrumented}\n---\n{batch['output']}"
     )
+
+
+@pytest.mark.parametrize("case", sorted(CASES))
+def test_python_instrumentation_matches_reference_port(case, batch):
+    """The precomputed Python instrumentation equals the reference port."""
+    source, _, _ = CASES[case]
+    entry = batch["files_by_case"][case]
+    reference = _inject(source, entry.lines, entry.warning_ignores)
+
+    assert instrument_source(source, replace(entry, file_id=0)) == reference
+
+
+def test_precompute_port_tracks_the_collector():
+    """The package port used for cache entries mirrors the collector too."""
+    from gd_tools.coverage import plan_generator
+
+    source = _CORE_COLLECTOR.read_text(encoding="utf-8")
+    port_text = Path(plan_generator.__file__).read_text(encoding="utf-8")
+    assert "def _gd_find_header_end(" in port_text
+    assert "def _gd_detect_body_indent(" in port_text
+    assert "def _gd_compute_line_offsets(" in port_text
+    assert "def _gd_offset_from_offsets(" in port_text
+    assert "def _gd_append_wrapped_spans(" in port_text
+    assert "parts.append(" in port_text
+    assert "insertions[insert_index].append(" in port_text
+    assert "source_lines.insert(" not in port_text
+    assert 'endswith("_short")' in port_text
+    assert "@warning_ignore(" in port_text
+    assert "_AFTER_LINE_BRANCH_TYPES" in port_text
+    shift_list = re.search(r"branch_type in \[(.*?)\]", source, re.DOTALL)
+    assert shift_list
+    collector_types = set(re.findall(r'"([a-z_]+)"', shift_list.group(1)))
+    assert collector_types == set(plan_generator._AFTER_LINE_BRANCH_TYPES)
+
+
+#: Environment variable names shared with the probe scripts below.
+_PLAN_ENV = "GD_TOOLS_PROBE_PLAN"
+_OUTPUT_ENV = "GD_TOOLS_PROBE_OUTPUT"
+_PLAYTEST_PLAN_ENV = "GD_TOOLS_COVERAGE_PLAN"
+
+_ADDON_SOURCE = (
+    Path(__file__).resolve().parents[2] / "src" / "gd_tools" / "addons"
+)
+_ADDON_VERSION = "0.9.0"
+
+_CACHE_SUBJECT = (
+    "extends RefCounted\n\n\n"
+    "func classify(a: int, cond: bool) -> int:\n"
+    "\tif a > 0:\n"
+    "\t\treturn 10 if cond else 20\n"
+    "\treturn 0\n"
+)
+
+_CACHE_HELPER = (
+    "extends RefCounted\n\n\n"
+    "func double_value(value: int) -> int:\n"
+    "\tif value > 0:\n"
+    "\t\treturn value * 2\n"
+    "\treturn 0\n"
+)
+
+_NATIVE_PROBE = (
+    "extends SceneTree\n"
+    "\n"
+    "\n"
+    "func _initialize() -> void:\n"
+    '\tvar plan_path := OS.get_environment("' + _PLAN_ENV + '")\n'
+    '\tvar output_path := OS.get_environment("' + _OUTPUT_ENV + '")\n'
+    "\tvar started := Time.get_ticks_usec()\n"
+    "\tvar activated := GdToolsNativeCoverage.activate("
+    "plan_path, output_path)\n"
+    "\tvar activate_usec := Time.get_ticks_usec() - started\n"
+    '\tvar subject = load("res://scripts/subject.gd").new()\n'
+    "\tvar result: int = subject.classify(1, true)\n"
+    "\tsubject.classify(0, false)\n"
+    '\tvar helper = load("res://scripts/helper.gd").new()\n'
+    "\tvar doubled: int = helper.double_value(3)\n"
+    "\thelper.double_value(0)\n"
+    "\tGdToolsNativeCoverage.write()\n"
+    "\tvar stats: Dictionary = "
+    "GdToolsNativeCoverage.get_instrumentation_stats()\n"
+    "\tvar payload := {\n"
+    '\t\t"activated": activated,\n'
+    '\t\t"result": result,\n'
+    '\t\t"doubled": doubled,\n'
+    '\t\t"stats": stats,\n'
+    '\t\t"activate_usec": activate_usec,\n'
+    "\t}\n"
+    '\tprint("NATIVE_PROBE_JSON:" + JSON.stringify(payload))\n'
+    "\tquit(0)\n"
+)
+
+_PLAYTEST_PROBE = (
+    "extends SceneTree\n"
+    "\n"
+    "\n"
+    "func _initialize() -> void:\n"
+    "\tvar coverage = load("
+    '"res://addons/gd-tools-coverage/coverage.gd").new()\n'
+    "\tcoverage._ready()\n"
+    "\tcoverage.set_active(true)\n"
+    '\tvar subject = load("res://scripts/subject.gd").new()\n'
+    "\tvar result: int = subject.classify(1, true)\n"
+    "\tsubject.classify(0, false)\n"
+    '\tvar helper = load("res://scripts/helper.gd").new()\n'
+    "\tvar doubled: int = helper.double_value(3)\n"
+    "\thelper.double_value(0)\n"
+    "\tvar flat_hits: Array = coverage.get_hits()\n"
+    "\tvar hits: Dictionary = {}\n"
+    "\tfor file_id in range(flat_hits.size()):\n"
+    "\t\tvar packed: PackedInt64Array = flat_hits[file_id]\n"
+    "\t\tif packed.is_empty():\n"
+    "\t\t\tcontinue\n"
+    "\t\tvar file_hits: Dictionary = {}\n"
+    "\t\tfor line_id in range(packed.size()):\n"
+    "\t\t\tif packed[line_id] > 0:\n"
+    "\t\t\t\tfile_hits[str(line_id)] = packed[line_id]\n"
+    "\t\thits[str(file_id)] = file_hits\n"
+    "\tvar stats: Dictionary = "
+    "coverage.get_instrumentation_stats()\n"
+    "\tcoverage.set_active(false)\n"
+    "\tcoverage.free()\n"
+    "\tvar payload := {\n"
+    '\t\t"result": result,\n'
+    '\t\t"doubled": doubled,\n'
+    '\t\t"hits": hits,\n'
+    '\t\t"stats": stats,\n'
+    "\t}\n"
+    '\tprint("PLAYTEST_PROBE_JSON:" + JSON.stringify(payload))\n'
+    "\tquit(0)\n"
+)
+
+
+def _copy_addon(project: Path) -> None:
+    """Copy the real coverage addons into a probe project."""
+    coverage_dir = project / "addons" / "gd-tools-coverage"
+    coverage_dir.mkdir(parents=True)
+    shutil.copy2(
+        _ADDON_SOURCE / "gd-tools-coverage" / "coverage_core.gd",
+        coverage_dir / "coverage_core.gd",
+    )
+    shutil.copy2(
+        _ADDON_SOURCE / "gd-tools-coverage" / "coverage.gd",
+        coverage_dir / "coverage.gd",
+    )
+    (coverage_dir / "_version.txt").write_text(
+        _ADDON_VERSION + "\n", encoding="utf-8"
+    )
+    test_dir = project / "addons" / "gd-tools-test"
+    test_dir.mkdir(parents=True)
+    shutil.copy2(
+        _ADDON_SOURCE / "gd-tools-test" / "gd_tools_native_coverage.gd",
+        test_dir / "gd_tools_native_coverage.gd",
+    )
+
+
+def _write_cache_probes(project: Path) -> None:
+    """Write both probe scripts under the excluded test directory."""
+    test_dir = project / "test"
+    test_dir.mkdir(parents=True)
+    (test_dir / "probe_native.gd").write_text(_NATIVE_PROBE, encoding="utf-8")
+    (test_dir / "probe_playtest.gd").write_text(
+        _PLAYTEST_PROBE, encoding="utf-8"
+    )
+
+
+@pytest.fixture(scope="module")
+def cache_project(tmp_path_factory, godot_bin):
+    """Project with the real addons, two subjects and both probes."""
+    project = tmp_path_factory.mktemp("cache-probe") / "project"
+    (project / "scripts").mkdir(parents=True)
+    (project / "project.godot").write_text(PROJECT_FILE, encoding="utf-8")
+    (project / "scripts" / "subject.gd").write_text(
+        _CACHE_SUBJECT, encoding="utf-8"
+    )
+    (project / "scripts" / "helper.gd").write_text(
+        _CACHE_HELPER, encoding="utf-8"
+    )
+    _copy_addon(project)
+    _write_cache_probes(project)
+    _run(godot_bin, project, "--import")
+    return {
+        "project": project,
+        "godot_version": get_godot_version(godot_bin),
+        "godot_bin": godot_bin,
+    }
+
+
+def _prepare_cache(
+    cache_project: dict,
+    *,
+    use_cache: bool = True,
+    tracker_name: str = NATIVE_TRACKER_NAME,
+) -> tuple[object, Path, Path]:
+    """Generate the plan and its instrumentation cache for the probe."""
+    project = cache_project["project"]
+    plan_dir = project / ".gd-tools" / "coverage"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    plan_path = plan_dir / "plan.json"
+    cache_path = instrumented_cache_path(plan_path)
+    if cache_path.exists():
+        cache_path.unlink()
+    plan = generate_plan(str(project))
+    write_plan_json(plan, str(plan_path))
+    status = prepare_instrumented_cache(
+        plan,
+        project,
+        plan_path,
+        addon_version=_ADDON_VERSION,
+        godot_version=cache_project["godot_version"],
+        tracker_name=tracker_name,
+        use_cache=use_cache,
+    )
+    assert status.hit is False
+    return plan, plan_path, cache_path
+
+
+def _run_probe(
+    cache_project: dict,
+    script: str,
+    env_overrides: dict[str, str],
+) -> tuple[dict, str]:
+    """Run one probe script in a fresh Godot process."""
+    env = os.environ.copy()
+    env.update(env_overrides)
+    result = subprocess.run(
+        [
+            cache_project["godot_bin"],
+            "--headless",
+            "--path",
+            str(cache_project["project"]),
+            "--script",
+            script,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+        env=env,
+    )
+    output = result.stdout + result.stderr
+    marker = (
+        "PLAYTEST_PROBE_JSON:" if "playtest" in script else "NATIVE_PROBE_JSON:"
+    )
+    for line in reversed(output.splitlines()):
+        if line.startswith(marker):
+            return json.loads(line[len(marker) :]), output
+    raise AssertionError(f"probe emitted no payload:\n{output}")
+
+
+def _native_probe(
+    cache_project: dict, output_path: Path
+) -> tuple[dict, str, dict]:
+    """Run the native probe and return its payload and coverage output."""
+    payload, output = _run_probe(
+        cache_project,
+        "res://test/probe_native.gd",
+        {
+            _PLAN_ENV: str(
+                cache_project["project"]
+                / ".gd-tools"
+                / "coverage"
+                / "plan.json"
+            ),
+            _OUTPUT_ENV: str(output_path),
+        },
+    )
+    coverage = json.loads(output_path.read_text(encoding="utf-8"))
+    return payload, output, coverage
+
+
+def _comparable_coverage(data: dict) -> dict:
+    """Drop the nondeterministic timestamp before comparing coverage."""
+    return {key: value for key, value in data.items() if key != "generated_at"}
+
+
+def _playtest_probe(
+    cache_project: dict,
+    plan_path: Path,
+) -> tuple[dict, str]:
+    """Run the playtest collector probe in a fresh Godot process."""
+    return _run_probe(
+        cache_project,
+        "res://test/probe_playtest.gd",
+        {_PLAYTEST_PLAN_ENV: str(plan_path)},
+    )
+
+
+def test_native_collector_reuses_cache_across_worker_processes(
+    cache_project, tmp_path
+):
+    """Two worker processes instrument once, then reuse the cache."""
+    plan, _, cache_path = _prepare_cache(cache_project)
+    assert len(plan.files) == 2
+    cache_bytes = cache_path.read_bytes()
+    cache_mtime = cache_path.stat().st_mtime_ns
+
+    first, _, first_coverage = _native_probe(
+        cache_project, tmp_path / "first.json"
+    )
+    second, _, second_coverage = _native_probe(
+        cache_project, tmp_path / "second.json"
+    )
+
+    for payload in (first, second):
+        assert payload["activated"] is True
+        assert payload["result"] == 10
+        assert payload["doubled"] == 6
+        assert payload["stats"] == {"cache_hits": 2, "live": 0}
+    assert _comparable_coverage(first_coverage) == _comparable_coverage(
+        second_coverage
+    )
+    assert any(entry.get("hits") for entry in first_coverage.get("files", []))
+    assert cache_path.read_bytes() == cache_bytes
+    assert cache_path.stat().st_mtime_ns == cache_mtime
+
+
+def test_native_collector_falls_back_when_cache_missing_or_partial(
+    cache_project, tmp_path
+):
+    """Missing, partial and corrupt caches fall back to live injection."""
+    plan, plan_path, cache_path = _prepare_cache(cache_project)
+    baseline_payload, _, baseline = _native_probe(
+        cache_project, tmp_path / "baseline.json"
+    )
+    assert baseline_payload["stats"] == {"cache_hits": 2, "live": 0}
+    baseline_data = _comparable_coverage(baseline)
+
+    cache_path.unlink()
+    missing_payload, _, missing = _native_probe(
+        cache_project, tmp_path / "missing.json"
+    )
+    assert missing_payload["stats"] == {"cache_hits": 0, "live": 2}
+    assert _comparable_coverage(missing) == baseline_data
+
+    _prepare_cache(cache_project)
+    cache_data = json.loads(cache_path.read_text(encoding="utf-8"))
+    cache_data["files"] = cache_data["files"][:1]
+    cache_path.write_text(json.dumps(cache_data), encoding="utf-8")
+    partial_payload, _, partial = _native_probe(
+        cache_project, tmp_path / "partial.json"
+    )
+    assert partial_payload["stats"] == {"cache_hits": 1, "live": 1}
+    assert _comparable_coverage(partial) == baseline_data
+
+    cache_path.write_text('{"cache_version": 1', encoding="utf-8")
+    corrupt_payload, _, corrupt = _native_probe(
+        cache_project, tmp_path / "corrupt.json"
+    )
+    assert corrupt_payload["stats"] == {"cache_hits": 0, "live": 2}
+    assert _comparable_coverage(corrupt) == baseline_data
+    assert plan_path.exists()
+
+
+def test_native_cached_and_uncached_coverage_outputs_match(
+    cache_project, tmp_path
+):
+    """Cached and live instrumentation produce identical coverage data."""
+    _prepare_cache(cache_project)
+    cached_payload, _, cached = _native_probe(
+        cache_project, tmp_path / "cached.json"
+    )
+    cache_path = (
+        cache_project["project"]
+        / ".gd-tools"
+        / "coverage"
+        / "plan.instrumented.json"
+    )
+    cache_path.unlink()
+    uncached_payload, _, uncached = _native_probe(
+        cache_project, tmp_path / "uncached.json"
+    )
+
+    assert cached_payload["stats"] == {"cache_hits": 2, "live": 0}
+    assert uncached_payload["stats"] == {"cache_hits": 0, "live": 2}
+    assert cached_payload["result"] == uncached_payload["result"] == 10
+    assert cached_payload["doubled"] == uncached_payload["doubled"] == 6
+    assert _comparable_coverage(cached) == _comparable_coverage(uncached)
+    assert any(
+        entry.get("hits") for entry in cached.get("files", [])
+    ), "expected recorded hits so parity is non-vacuous"
+
+
+def test_playtest_collector_falls_back_unchanged_when_native_cache_present(
+    cache_project,
+):
+    """Playtest ignores a native-tracker cache and records identical hits."""
+    _, plan_path, _ = _prepare_cache(
+        cache_project, tracker_name=NATIVE_TRACKER_NAME
+    )
+    cached_present, _ = _playtest_probe(cache_project, plan_path)
+    assert cached_present["stats"] == {"cache_hits": 0, "live": 2}
+
+    cache_path = instrumented_cache_path(plan_path)
+    cache_path.unlink()
+    no_cache, _ = _playtest_probe(cache_project, plan_path)
+    assert no_cache["stats"] == {"cache_hits": 0, "live": 2}
+
+    assert cached_present["result"] == no_cache["result"] == 10
+    assert cached_present["doubled"] == no_cache["doubled"] == 6
+    assert cached_present["hits"] == no_cache["hits"]
+    assert cached_present["hits"]
+
+
+def test_playtest_collector_consumes_cache_for_its_tracker(cache_project):
+    """A playtest-tracker cache is reused, with hits matching live."""
+    _, plan_path, _ = _prepare_cache(
+        cache_project, tracker_name=PLAYTEST_TRACKER_NAME
+    )
+    cached, _ = _playtest_probe(cache_project, plan_path)
+    assert cached["stats"] == {"cache_hits": 2, "live": 0}
+
+    cache_path = instrumented_cache_path(plan_path)
+    cache_path.unlink()
+    live, _ = _playtest_probe(cache_project, plan_path)
+    assert live["stats"] == {"cache_hits": 0, "live": 2}
+
+    assert cached["result"] == live["result"] == 10
+    assert cached["doubled"] == live["doubled"] == 6
+    assert cached["hits"] == live["hits"]
+
+
+_CORE_PARITY_RUNNER = (
+    "extends SceneTree\n"
+    "\n"
+    "\n"
+    "func _initialize() -> void:\n"
+    '\tvar core = load("res://coverage_core.gd")\n'
+    "\tvar input: Dictionary = JSON.parse_string(\n"
+    '\t\tFileAccess.get_file_as_string("res://parity_cases.json")\n'
+    "\t)\n"
+    "\tvar results := {}\n"
+    "\tfor case in input:\n"
+    "\t\tvar item: Dictionary = input[case]\n"
+    "\t\tresults[case] = core._inject_trackers(\n"
+    '\t\t\tstr(item["source"]), 0, item["lines"], '
+    '\t\t\titem["warning_ignores"], "GdToolsNativeCoverage"\n'
+    "\t\t)\n"
+    '\tprint("CORE_PARITY_JSON:" + JSON.stringify(results))\n'
+    "\tquit(0)\n"
+)
+
+
+def _line_dict(line) -> dict:
+    return {
+        "line": line.line,
+        "id": line.id,
+        "type": line.type,
+        "branch_type": line.branch_type,
+        "operand_span": list(line.operand_span) if line.operand_span else None,
+    }
+
+
+def test_core_injection_matches_python_reference_and_exclusions(
+    tmp_path, godot_bin
+):
+    """The real GDScript core matches instrument_source across fixtures."""
+    sources = {case: source for case, (source, _, _) in CASES.items()}
+    sources["boolop_assert"] = (
+        "extends Node\n\n\nfunc check(a: bool, b: bool) -> void:\n"
+        "\tassert(a and b)\n\tif a or b:\n\t\tprint(a)\n"
+    )
+    sources["exclusion_marker"] = (
+        "extends Node\n\n\nfunc f(a: int) -> void:\n"
+        "\tvar x = 1  # gd-tools: no cover\n\tif a > 0:\n\t\tprint(x)\n"
+    )
+    for case, source in sources.items():
+        (tmp_path / f"{case}.gd").write_text(source, encoding="utf-8")
+    plan = generate_plan(str(tmp_path))
+    by_name = {Path(f.path).name: f for f in plan.files}
+
+    cases_payload = {}
+    expected = {}
+    for case, source in sources.items():
+        entry = by_name[f"{case}.gd"]
+        cases_payload[case] = {
+            "source": source,
+            "lines": [_line_dict(line) for line in entry.lines],
+            "warning_ignores": entry.warning_ignores,
+        }
+        expected[case] = instrument_source(source, replace(entry, file_id=0))
+    assert by_name["exclusion_marker.gd"].excluded_lines == [5]
+
+    (tmp_path / "project.godot").write_text(PROJECT_FILE, encoding="utf-8")
+    (tmp_path / "coverage_core.gd").write_text(
+        _CORE_COLLECTOR.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    (tmp_path / "parity_cases.json").write_text(
+        json.dumps(cases_payload), encoding="utf-8"
+    )
+    (tmp_path / "runner.gd").write_text(_CORE_PARITY_RUNNER, encoding="utf-8")
+
+    output = _run(godot_bin, tmp_path, "--script", "res://runner.gd")
+    results = None
+    for line in reversed(output.splitlines()):
+        if line.startswith("CORE_PARITY_JSON:"):
+            results = json.loads(line[len("CORE_PARITY_JSON:") :])
+            break
+    assert results is not None, f"core runner emitted no result:\n{output}"
+    for case, expected_output in expected.items():
+        assert results[case] == expected_output, (
+            f"GDScript core diverged from instrument_source for '{case}':\n"
+            f"--- core ---\n{results[case]}\n--- python ---\n{expected_output}"
+        )
+    assert "hit(" not in results["exclusion_marker"].split("\n")[4]
+
+
+_HIT_PARITY_PROBE = (
+    "extends SceneTree\n"
+    "\n\n"
+    'const CORE = preload("res://addons/gd-tools-coverage/coverage_core.gd")\n'
+    "\n\n"
+    "func _snapshot(hits: Array) -> Array:\n"
+    "\tvar out: Array = []\n"
+    "\tfor packed in hits:\n"
+    "\t\tvar values: Array = []\n"
+    "\t\tfor value in packed:\n"
+    "\t\t\tvalues.append(int(value))\n"
+    "\t\tout.append(values)\n"
+    "\treturn out\n"
+    "\n\n"
+    "func _initialize() -> void:\n"
+    "\tvar sequence: Array = [\n"
+    "\t\t[-1, 0], [0, -1], [2, 4], [2, 4], [2, 1],\n"
+    "\t\t[0, 0], [0, 0], [1, 0],\n"
+    "\t]\n"
+    "\tvar core_hits: Array[PackedInt64Array] = []\n"
+    "\tfor pair in sequence:\n"
+    "\t\tCORE.record_hit(core_hits, int(pair[0]), int(pair[1]))\n"
+    "\tvar expected_files: Array = CORE.build_coverage_json(\n"
+    "\t\tcore_hits, [], {}\n"
+    '\t)["files"]\n'
+    "\n"
+    "\t# Native collector: inactive hits are ignored; active hits match core.\n"
+    "\tGdToolsNativeCoverage.hit(9, 9)\n"
+    "\tvar plan_path := ProjectSettings.globalize_path(\n"
+    '\t\t"res://hit_plan.json"\n'
+    "\t)\n"
+    "\tvar output_path := ProjectSettings.globalize_path(\n"
+    '\t\t"res://hit_parity_native.json"\n'
+    "\t)\n"
+    "\tvar activated := GdToolsNativeCoverage.activate(plan_path, output_path)\n"
+    "\tfor pair in sequence:\n"
+    "\t\tGdToolsNativeCoverage.hit(int(pair[0]), int(pair[1]))\n"
+    "\tvar wrote := GdToolsNativeCoverage.write()\n"
+    "\tvar native_payload: Dictionary = JSON.parse_string(\n"
+    "\t\tFileAccess.get_file_as_string(output_path)\n"
+    "\t)\n"
+    "\n"
+    "\t# Playtest collector: inactive hits ignored; active hits match core.\n"
+    "\tvar coverage = load(\n"
+    '\t\t"res://addons/gd-tools-coverage/coverage.gd"\n'
+    "\t).new()\n"
+    "\tcoverage.reset()\n"
+    "\tcoverage.set_active(false)\n"
+    "\tGdToolsCoverage.hit(9, 9)\n"
+    "\tcoverage.set_active(true)\n"
+    "\tfor pair in sequence:\n"
+    "\t\tGdToolsCoverage.hit(int(pair[0]), int(pair[1]))\n"
+    "\tvar playtest_hits: Array = coverage.get_hits()\n"
+    "\tvar playtest_files: Array = CORE.build_coverage_json(\n"
+    "\t\tplaytest_hits, [], {}\n"
+    '\t)["files"]\n'
+    "\tcoverage.set_active(false)\n"
+    "\tcoverage.free()\n"
+    "\n"
+    "\tvar payload := {\n"
+    '\t\t"activated": activated,\n'
+    '\t\t"wrote": wrote,\n'
+    '\t\t"expected_snapshot": _snapshot(core_hits),\n'
+    '\t\t"expected_files": expected_files,\n'
+    '\t\t"native_files": native_payload.get("files", []),\n'
+    '\t\t"playtest_snapshot": _snapshot(playtest_hits),\n'
+    '\t\t"playtest_files": playtest_files,\n'
+    "\t}\n"
+    '\tprint("HIT_PARITY_JSON:" + JSON.stringify(payload))\n'
+    "\tquit(0)\n"
+)
+
+
+def test_collector_hit_matches_core_record_hit(tmp_path, godot_bin):
+    """Both collectors' inline hit() behaves like CORE.record_hit()."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "project.godot").write_text(PROJECT_FILE, encoding="utf-8")
+    _copy_addon(project)
+    (project / "hit_plan.json").write_text(
+        json.dumps({"version": 1, "files": []}), encoding="utf-8"
+    )
+    (project / "hit_probe.gd").write_text(_HIT_PARITY_PROBE, encoding="utf-8")
+    _run(godot_bin, project, "--import")
+
+    output = _run(godot_bin, project, "--script", "res://hit_probe.gd")
+    payload = None
+    for line in reversed(output.splitlines()):
+        if line.startswith("HIT_PARITY_JSON:"):
+            payload = json.loads(line[len("HIT_PARITY_JSON:") :])
+            break
+    assert payload is not None, f"hit parity probe emitted nothing:\n{output}"
+    assert payload["activated"] is True
+    assert payload["wrote"] is True
+    assert payload["native_files"] == payload["expected_files"]
+    assert payload["playtest_files"] == payload["expected_files"]
+    assert payload["playtest_snapshot"] == payload["expected_snapshot"]
+    assert payload["expected_snapshot"][2][4] == 2
+    assert 9 not in {item["file_id"] for item in payload["native_files"]}
+
+
+def test_native_and_playtest_coverage_outputs_match(cache_project, tmp_path):
+    """Native and playtest collectors report identical coverage JSON."""
+    _prepare_cache(cache_project, tracker_name=NATIVE_TRACKER_NAME)
+    _, _, native = _native_probe(cache_project, tmp_path / "native.json")
+    _prepare_cache(cache_project, tracker_name=PLAYTEST_TRACKER_NAME)
+    playtest, _ = _playtest_probe(
+        cache_project,
+        cache_project["project"] / ".gd-tools" / "coverage" / "plan.json",
+    )
+    native_hits = {
+        str(entry["file_id"]): entry["hits"] for entry in native["files"]
+    }
+    assert native_hits == playtest["hits"]
+    assert any(native_hits.values()), "parity must be non-vacuous"
+
+
+@pytest.mark.skipif(
+    os.environ.get("GD_TOOLS_RUN_BENCHMARK") != "1",
+    reason="set GD_TOOLS_RUN_BENCHMARK=1 to run startup benchmarks",
+)
+def test_benchmark_native_activation_cached_vs_live(
+    tmp_path_factory, godot_bin
+):
+    """Measure collector activation time cached vs live on 40 scripts."""
+    project = tmp_path_factory.mktemp("cache-bench") / "project"
+    (project / "scripts").mkdir(parents=True)
+    (project / "project.godot").write_text(PROJECT_FILE, encoding="utf-8")
+    block = [
+        "extends RefCounted",
+        "",
+        "",
+    ]
+    for func_index in range(30):
+        block += [
+            f"func classify_{func_index}(a: int, cond: bool) -> int:",
+            "\tif a > 0:",
+            "\t\treturn 10 if cond else 20",
+            "\treturn 0",
+            "",
+            "",
+        ]
+    subject = "\n".join(block)
+    for index in range(40):
+        (project / "scripts" / f"subject_{index:02d}.gd").write_text(
+            subject, encoding="utf-8"
+        )
+    (project / "test").mkdir()
+    (project / "test" / "bench_probe.gd").write_text(
+        "extends SceneTree\n"
+        "\n"
+        "\n"
+        "func _initialize() -> void:\n"
+        '\tvar plan_path := OS.get_environment("' + _PLAN_ENV + '")\n'
+        '\tvar output_path := OS.get_environment("' + _OUTPUT_ENV + '")\n'
+        "\tvar started := Time.get_ticks_usec()\n"
+        "\tvar activated := GdToolsNativeCoverage.activate("
+        "plan_path, output_path)\n"
+        "\tvar elapsed := Time.get_ticks_usec() - started\n"
+        "\tvar stats: Dictionary = "
+        "GdToolsNativeCoverage.get_instrumentation_stats()\n"
+        '\tprint("BENCH_PROBE_JSON:" + JSON.stringify('
+        '{"activated": activated, "usec": elapsed, "stats": stats}))\n'
+        "\tquit(0)\n",
+        encoding="utf-8",
+    )
+    _copy_addon(project)
+    _run(godot_bin, project, "--import")
+    benchmark = {
+        "project": project,
+        "godot_version": get_godot_version(godot_bin),
+        "godot_bin": godot_bin,
+    }
+    _prepare_cache(benchmark)
+    plan_path = project / ".gd-tools" / "coverage" / "plan.json"
+    cache_path = instrumented_cache_path(plan_path)
+    cache_bytes = cache_path.read_bytes()
+    env_base = os.environ.copy()
+    env_base[_PLAN_ENV] = str(plan_path)
+    output_dir = tmp_path_factory.mktemp("bench-out")
+
+    def _measure(label: str, run_index: int) -> dict:
+        output_path = output_dir / f"{label}_{run_index}.json"
+        env = env_base.copy()
+        env[_OUTPUT_ENV] = str(output_path)
+        start = time.perf_counter()
+        result = subprocess.run(
+            [
+                godot_bin,
+                "--headless",
+                "--path",
+                str(project),
+                "--script",
+                "res://test/bench_probe.gd",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+            env=env,
+        )
+        wall = time.perf_counter() - start
+        output = result.stdout + result.stderr
+        payload = None
+        for line in reversed(output.splitlines()):
+            if line.startswith("BENCH_PROBE_JSON:"):
+                payload = json.loads(line[len("BENCH_PROBE_JSON:") :])
+                break
+        assert payload is not None, output
+        payload["wall_seconds"] = round(wall, 4)
+        return payload
+
+    # Warm the OS caches and the Godot process start before measuring.
+    _measure("warmup", 0)
+    runs: dict[str, list[dict]] = {"cached": [], "live": []}
+    for run_index in range(3):
+        order = ("live", "cached") if run_index % 2 == 0 else ("cached", "live")
+        for label in order:
+            if label == "live":
+                cache_path.unlink(missing_ok=True)
+            else:
+                cache_path.write_bytes(cache_bytes)
+            runs[label].append(_measure(label, run_index))
+
+    def _median(values: list[float]) -> float:
+        ordered = sorted(values)
+        return ordered[len(ordered) // 2]
+
+    summary: dict[str, object] = {}
+    for label in ("cached", "live"):
+        entries = runs[label]
+        expected = (
+            {"cache_hits": 40, "live": 0}
+            if label == "cached"
+            else {"cache_hits": 0, "live": 40}
+        )
+        for entry in entries:
+            assert entry["activated"] is True
+            assert entry["stats"] == expected
+        summary[label] = {
+            "median_usec": _median([e["usec"] for e in entries]),
+            "median_wall_seconds": round(
+                _median([e["wall_seconds"] for e in entries]), 4
+            ),
+            "runs": entries,
+        }
+    summary["files"] = 40
+    print("NATIVE_ACTIVATION_BENCHMARK " + json.dumps(summary))
+    # Cache-hit stats above are the deterministic gate; the median timing
+    # comparison is evidence only and must not gate CI on wall-clock noise.
+
+
+@pytest.mark.skipif(
+    os.environ.get("GD_TOOLS_RUN_BENCHMARK") != "1",
+    reason="set GD_TOOLS_RUN_BENCHMARK=1 to run startup benchmarks",
+)
+def test_benchmark_edit_test_coverage_stage(tmp_path_factory, godot_bin):
+    """Measure the CLI edit-test coverage stage with and without cache."""
+    fixture = (
+        Path(__file__).resolve().parents[1]
+        / "fixtures"
+        / "projects"
+        / "native_test_project"
+    )
+    project = tmp_path_factory.mktemp("coverage-cli-bench") / "project"
+    shutil.copytree(fixture, project)
+    shutil.copytree(
+        _ADDON_SOURCE / "gd-tools-test",
+        project / "addons" / "gd-tools-test",
+    )
+    shutil.copytree(
+        _ADDON_SOURCE / "gd-tools-coverage",
+        project / "addons" / "gd-tools-coverage",
+    )
+    for addon in ("gd-tools-test", "gd-tools-coverage"):
+        (project / "addons" / addon / "_version.txt").write_text(
+            f"{gd_tools.__version__}\n", encoding="utf-8"
+        )
+    shutil.rmtree(project / "test")
+    (project / "test").mkdir()
+    suite_source = (
+        "extends GdToolsTest\n\n\n"
+        "func test_passes() -> void:\n"
+        "    assert_true(true)\n"
+    )
+    for index in range(14):
+        (project / "test" / f"bench_{index:02d}_suite.gd").write_text(
+            suite_source, encoding="utf-8"
+        )
+
+    src_dir = _ADDON_SOURCE.parents[1]
+    env = os.environ.copy()
+    env.update(
+        {
+            "GODOT_BIN": godot_bin,
+            "GD_TOOLS_NO_UPDATE_CHECK": "1",
+            "PYTHONIOENCODING": "utf-8",
+        }
+    )
+    inherited_pythonpath = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = (
+        f"{src_dir}{os.pathsep}{inherited_pythonpath}"
+        if inherited_pythonpath
+        else str(src_dir)
+    )
+
+    def _run(*extra_args: str) -> tuple[float, str]:
+        started = time.perf_counter()
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "gd_tools",
+                "--verbose",
+                "test",
+                "--no-exit-code",
+                "--coverage",
+                *extra_args,
+            ],
+            cwd=project,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=300,
+        )
+        elapsed = time.perf_counter() - started
+        output = result.stdout + result.stderr
+        assert result.returncode == 0, output
+        assert "test(s) passed" in output, output
+        return elapsed, output
+
+    cold_seconds, cold_output = _run()
+    warm_seconds, warm_output = _run()
+    subject = project / "scripts" / "coverage_subject.gd"
+    subject.write_text(
+        subject.read_text(encoding="utf-8")
+        + "\n\nfunc _benchmark_probe() -> int:\n\treturn 1\n",
+        encoding="utf-8",
+    )
+    edit_seconds, edit_output = _run()
+    settled_seconds, settled_output = _run()
+    bypass_seconds, bypass_output = _run("--no-cache")
+
+    cache_path = project / ".gd-tools" / "coverage" / "plan.instrumented.json"
+    payload = {
+        "suites": 14,
+        "cold_seconds": round(cold_seconds, 4),
+        "warm_seconds": round(warm_seconds, 4),
+        "edit_seconds": round(edit_seconds, 4),
+        "settled_seconds": round(settled_seconds, 4),
+        "bypass_seconds": round(bypass_seconds, 4),
+        "cold_cache_hit": "Coverage instrumentation cache hit" in cold_output,
+        "warm_cache_hit": "Coverage instrumentation cache hit" in warm_output,
+        "edit_cache_hit": "Coverage instrumentation cache hit" in edit_output,
+        "settled_cache_hit": "Coverage instrumentation cache hit"
+        in settled_output,
+        "bypass_cache_hit": "Coverage instrumentation cache hit"
+        in bypass_output,
+        "bypass_cache_miss": "Coverage instrumentation cache miss"
+        in bypass_output,
+        "cache_present": cache_path.is_file(),
+        "warm_speedup_vs_bypass": round(
+            bypass_seconds / max(warm_seconds, 1e-9), 2
+        ),
+    }
+    print("COVERAGE_EDIT_BENCHMARK " + json.dumps(payload))
+    assert payload["cold_cache_hit"] is False
+    assert payload["warm_cache_hit"] is True
+    assert payload["settled_cache_hit"] is True
+    assert payload["bypass_cache_hit"] is False
+    assert payload["bypass_cache_miss"] is True
+    assert payload["cache_present"] is True

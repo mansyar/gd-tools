@@ -1,3 +1,63 @@
+## Unreleased
+
+### Added
+
+- **test**: Native `gd-tools test` now batches compatible headless unit
+  suites by default into deterministic discovery-order batches of up to 12
+  suites per Godot worker process. With `--parallel` omitted the worker count
+  is `min(cpu_count, ceil(suites / 12))` (floor 1); `--parallel N` /
+  `[test].parallel` (1–32; bare `--parallel` means 4) caps concurrent workers
+  at `min(cpu_count, N, suites)`, and `--parallel 1` runs one worker that may
+  still batch compatible suites. Results, JUnit XML, and merged coverage
+  match an isolated sequential run.
+- **test**: Isolation escape hatches for batching: `--isolate=suite` runs
+  every suite in its own Godot process, and a suite declaring
+  `const ISOLATED = true` (or any non-`false` `ISOLATED` value) is always
+  isolated; only suites with no declaration or `ISOLATED = false` are
+  batch-eligible. Integration suites are always isolated. A failure, timeout,
+  or crash in a batch retries each suite in that batch once in its own
+  process; `--exitfirst` stops new batches while draining in-flight work.
+- **test**: Coverage instrumentation cache sidecar
+  (`plan.instrumented.json` beside `plan.json`) caches precomputed
+  instrumented source keyed by cache/plan versions, addon and Godot versions,
+  tracker symbol, plan digest, and per-file source hash/raw SHA-256/
+  `mtime_ns`/size. Entries rebuild atomically on any mismatch and fail open
+  to live instrumentation.
+
+### Changed
+
+- **test/cache**: The import cache (`IMPORT_CACHE_SCHEMA_VERSION` 2) adds a
+  `stat-index.json` fast-stat `(mtime_ns, size)` index with SHA-256 fallback
+  and digests `.gd` scripts through their declaration projection
+  (`class_name`, `extends`, `@icon`, `tool`/`@tool`), so script body/comment
+  edits hit while declaration edits miss. Native protocol version is `4`,
+  adding optional `first_failure_message` to result payloads.
+- **test**: `--no-cache` now bypasses all test-stage caches: it ignores the
+  import and integration preflight caches, regenerates the coverage plan, and
+  rebuilds cached instrumented source instead of serving it.
+- **test**: The native runner writes progress NDJSON through one open
+  event-file handle flushed per line and yields `await process_frame` only
+  when an integration test, scene/windowed mode, queued deletion, or
+  frames/timers actually require it, reducing per-test stall overhead.
+
+### Performance
+
+- **coverage**: Flat `Array[PackedInt64Array]` hit tables indexed by file and
+  line replace nested hit dictionaries, and the shared coverage core builds
+  instrumented source in one linear pass using precomputed line offsets;
+  coverage JSON schema version `1` is unchanged.
+- **benchmarks**: Registered opt-in, deterministic benchmarks (no wall-clock
+  CI failure gates) for multi-suite batching, import-cache/fast-stat/edit-test
+  stages, coverage hot paths, and runner stall; measured before/after numbers
+  are recorded in
+  `conductor/tracks/20261222-batched-native-test-workers/verification/benchmarks.md`.
+  In the recorded lane, 100-suite cold/warm runs took 10.58s / 2.74s with 9
+  Godot PIDs (vs 115.41s / 100 PIDs sequential baseline), the fast-stat index
+  sped up key computation by 48.4x, instrumentation injection sped up 5.94x,
+  and the runner handled 200 tests in ~1.13s (~177 tests/s). The coverage
+  hit-loop speedup was 1.37x, below the ≥5x stretch target, and is reported
+  as a known gap.
+
 ## v1.0.0 (2026-12-19)
 
 First Production/Stable release. Summarizes the 16 tracks merged since

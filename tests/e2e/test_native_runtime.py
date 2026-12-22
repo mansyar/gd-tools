@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from textwrap import dedent
 from xml.etree import ElementTree as ET
@@ -1075,6 +1076,255 @@ def test_native_runner_events_carry_env_suite_identity(
     assert events, "expected at least one NDJSON event"
     assert all(event["suite"] == "EnvNamedSuite" for event in events)
     assert all(event["worker_slot"] == 3 for event in events)
+
+
+def _parse_event_bytes(raw: bytes) -> list[dict]:
+    """Parse a completed NDJSON stream and assert line-friendly bytes."""
+    assert raw.endswith(b"\n")
+    lines = raw.decode("utf-8").splitlines()
+    assert lines and all(line.strip() for line in lines)
+    return [json.loads(line) for line in lines]
+
+
+def test_native_runner_event_stream_truncates_and_handles_unicode_path(
+    godot_bin, tmp_path, native_project_template
+):
+    """One-open event stream truncates stale bytes and supports Unicode."""
+    project = _prepare_project(native_project_template, tmp_path)
+    events_path = tmp_path / "événements-测试" / "native events.ndjson"
+    events_path.parent.mkdir(parents=True)
+    events_path.write_text("stale line\nstale line\n", encoding="utf-8")
+    result_path = tmp_path / "unicode-result.json"
+    manifest = _manifest(
+        project,
+        "res://test/native_suite.gd",
+        ["test_pass"],
+        "NativeFixtureSuite",
+    )
+
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        manifest,
+        result_path,
+        events_path=events_path,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    events = _parse_event_bytes(events_path.read_bytes())
+    assert [event["event"] for event in events] == [
+        "run_started",
+        "test_started",
+        "test_finished",
+        "run_finished",
+    ]
+    assert all(event["suite"] == "NativeFixtureSuite" for event in events)
+
+
+def test_native_runner_event_stream_closes_on_protocol_error(
+    godot_bin, tmp_path, native_project_template
+):
+    """The early error finisher flushes and closes run_finished."""
+    project = _prepare_project(native_project_template, tmp_path)
+    events_path = tmp_path / "protocol-error-events.ndjson"
+    result_path = tmp_path / "protocol-error-result.json"
+    manifest = _manifest(
+        project,
+        "res://test/native_suite.gd",
+        ["test_pass"],
+        "NativeFixtureSuite",
+    )
+    manifest["protocol_version"] = 999
+
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        manifest,
+        result_path,
+        events_path=events_path,
+    )
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    events = _parse_event_bytes(events_path.read_bytes())
+    assert [event["event"] for event in events] == ["run_finished"]
+    assert events[0]["status"] == "error"
+    assert json.loads(result_path.read_text(encoding="utf-8"))["status"] == (
+        "error"
+    )
+
+
+def test_native_runner_event_stream_records_failed_run(
+    godot_bin, tmp_path, native_project_template
+):
+    """A failing test still produces the full ordered event sequence."""
+    project = _prepare_project(native_project_template, tmp_path)
+    events_path = tmp_path / "failed-run-events.ndjson"
+    result_path = tmp_path / "failed-run-result.json"
+    manifest = _manifest(
+        project,
+        "res://test/assertion_failures_suite.gd",
+        ["test_gt_fails_when_not_greater"],
+        "AssertionFailuresSuite",
+    )
+
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        manifest,
+        result_path,
+        events_path=events_path,
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    events = _parse_event_bytes(events_path.read_bytes())
+    assert [event["event"] for event in events] == [
+        "run_started",
+        "test_started",
+        "test_finished",
+        "run_finished",
+    ]
+    assert events[1]["name"] == "test_gt_fails_when_not_greater"
+    assert events[2]["status"] == "failed"
+    assert events[3]["status"] == "failed"
+    assert json.loads(result_path.read_text(encoding="utf-8"))["status"] == (
+        "failed"
+    )
+
+
+def test_native_runner_event_stream_flushes_before_forced_termination(
+    godot_bin, tmp_path, native_project_template
+):
+    """A killed runner leaves complete flushed NDJSON lines, not a partial."""
+    project = _prepare_project(native_project_template, tmp_path)
+    suite_file = project / "test" / "long_running_suite.gd"
+    marker_path = tmp_path / "test_started.marker"
+    marker_literal = json.dumps(marker_path.as_posix())
+    suite_file.write_text(
+        "extends GdToolsTest\n\n\n"
+        "func test_sleeps() -> void:\n"
+        f"\tvar marker = FileAccess.open({marker_literal}, FileAccess.WRITE)\n"
+        "\tif marker != null:\n"
+        '\t\tmarker.store_line("started")\n'
+        "\t\tmarker.close()\n"
+        "\tawait wait_seconds(30.0)\n",
+        encoding="utf-8",
+    )
+    events_path = tmp_path / "forced-stop-events.ndjson"
+    result_path = tmp_path / "forced-stop-result.json"
+    manifest_path = result_path.with_suffix(".manifest.json")
+    manifest = {
+        "protocol_version": 4,
+        "project_root": str(project),
+        "runtime": "native",
+        "suites": [
+            {
+                "name": "LongRunningSuite",
+                "path": "res://test/long_running_suite.gd",
+                "tests": [{"name": "test_sleeps", "timeout_seconds": 30.0}],
+            }
+        ],
+        "coverage": {"enabled": False},
+    }
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    env = os.environ.copy()
+    env["GD_TOOLS_NATIVE_MANIFEST"] = str(manifest_path)
+    env["GD_TOOLS_NATIVE_RESULT"] = str(result_path)
+    env["GD_TOOLS_NATIVE_EVENTS"] = str(events_path)
+    process = subprocess.Popen(
+        [
+            godot_bin,
+            "--headless",
+            "--path",
+            str(project),
+            "--script",
+            "res://addons/gd-tools-test/gd_tools_test_runner.gd",
+        ],
+        # DEVNULL: a fresh project copy can emit a burst of startup logs, and
+        # an unread pipe would block Godot before it reaches the runner.
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=env,
+    )
+    try:
+        deadline = time.monotonic() + 20
+        # Windows locks an open FileAccess handle against readers, so wait on
+        # a closed marker file the suite writes once its body starts.
+        while time.monotonic() < deadline and process.poll() is None:
+            if marker_path.is_file():
+                break
+            time.sleep(0.01)
+        assert marker_path.is_file(), "runner never reached the test body"
+        assert process.poll() is None, "runner exited before forced stop"
+        process.kill()
+        process.wait(timeout=10)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=10)
+
+    events = _parse_event_bytes(events_path.read_bytes())
+    assert [event["event"] for event in events] == [
+        "run_started",
+        "test_started",
+    ]
+
+
+def test_native_runner_keeps_hooks_timers_and_queue_cleanup_working(
+    godot_bin, tmp_path, native_project_template
+):
+    """Sync hooks, timer awaits, and deferred cleanup still progress."""
+    project = _prepare_project(native_project_template, tmp_path)
+    suite_file = project / "test" / "mixed_runtime_suite.gd"
+    suite_file.write_text(
+        "extends GdToolsTest\n\n\n"
+        "func before_each() -> void:\n"
+        "\tassert_true(true)\n\n\n"
+        "func after_each() -> void:\n"
+        "\tvar node := Node.new()\n"
+        "\tadd_child(node)\n"
+        "\tnode.queue_free()\n\n\n"
+        "func test_sync() -> void:\n"
+        "\tassert_eq(1 + 1, 2)\n\n\n"
+        "func test_timer() -> void:\n"
+        "\tawait wait_seconds(0.01)\n"
+        "\tassert_true(true)\n",
+        encoding="utf-8",
+    )
+    events_path = tmp_path / "mixed-events.ndjson"
+    result_path = tmp_path / "mixed-result.json"
+    manifest = _manifest(
+        project,
+        "res://test/mixed_runtime_suite.gd",
+        ["test_sync", "test_timer"],
+        "MixedRuntimeSuite",
+    )
+
+    result = _run_native_manifest(
+        project,
+        godot_bin,
+        manifest,
+        result_path,
+        events_path=events_path,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    events = _parse_event_bytes(events_path.read_bytes())
+    assert [event["event"] for event in events] == [
+        "run_started",
+        "test_started",
+        "test_finished",
+        "test_started",
+        "test_finished",
+        "run_finished",
+    ]
+    assert [event["name"] for event in events if "name" in event] == [
+        "test_sync",
+        "test_sync",
+        "test_timer",
+        "test_timer",
+    ]
+    finished = [event for event in events if event["event"] == "test_finished"]
+    assert [event["status"] for event in finished] == ["passed", "passed"]
 
 
 def test_native_runner_marks_timed_out_tests(

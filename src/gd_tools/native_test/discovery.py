@@ -31,6 +31,12 @@ _TEST_FUNC_RE = re.compile(
     re.MULTILINE,
 )
 _TAG_RE = re.compile(r"^\s*const\s+TAGS\b[^=\n]*=\s*\[([^\]]*)\]", re.MULTILINE)
+_ISOLATED_DECL_RE = re.compile(
+    r"^\s*(?:(?:const|var)\s+)?ISOLATED\b([^\n]*)$", re.MULTILINE
+)
+_INTEGRATION_DECL_RE = re.compile(
+    r"^\s*(?:(?:const|var)\s+)?INTEGRATION\b", re.MULTILINE
+)
 _STRING_RE = re.compile(r"[\"']([^\"']+)[\"']")
 
 
@@ -40,6 +46,33 @@ def _parse_tags(source: str) -> list[str]:
     if match is None:
         return []
     return _STRING_RE.findall(match.group(1))
+
+
+def _parse_isolated(source: str) -> bool:
+    """Parse a suite's ``ISOLATED`` declaration conservatively.
+
+    Only an explicit ``const ISOLATED = false`` opts a suite into batching.
+    An absent declaration also leaves batching available; any other value
+    (including ``true``, non-boolean expressions, or a malformed declaration)
+    marks the suite isolated so an uncommon marker never risks sharing a
+    worker process.
+    """
+    declarations = _ISOLATED_DECL_RE.findall(source)
+    if not declarations:
+        return False
+    for tail in declarations:
+        code = tail.split("#", 1)[0].strip()
+        if "=" not in code:
+            return True
+        value = code.split("=", 1)[1].strip()
+        if value != "false":
+            return True
+    return False
+
+
+def _declares_integration(source: str) -> bool:
+    """Return whether the suite declares integration metadata."""
+    return _INTEGRATION_DECL_RE.search(source) is not None
 
 
 def _class_name(source: str, fallback: str) -> str:
@@ -171,6 +204,8 @@ def discover_native_suites(
                 path=_resource_path(path, project_root),
                 tags=suite_tags,
                 runtime=runtime,
+                isolated=_parse_isolated(source),
+                integration_declared=_declares_integration(source),
                 tests=[
                     NativeTest(
                         name=name,

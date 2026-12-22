@@ -84,6 +84,7 @@ def run_watch_mode(
     random_order: bool = False,
     seed: int | None = None,
     strict_orphans: bool = False,
+    isolate: str | None = None,
     event_source: WatchdogEventSource | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
@@ -131,6 +132,8 @@ def run_watch_mode(
             whole session to a single reproducible order.
         strict_orphans: Fail tests that leak orphan nodes instead of
             warning, on every watch re-run.
+        isolate: Optional suite isolation mode (``"suite"``) forwarded to
+            every watch re-run; None keeps default batching.
         event_source: Injectable event source (defaults to watchdog).
         clock: Injectable clock for debounce timing.
         sleep: Injectable sleep used between poll ticks.
@@ -218,30 +221,32 @@ def run_watch_mode(
                 suite_paths = [selected.path for selected in suites]
         click.clear()
         output(banner)
+        native_kwargs = {
+            "coverage": coverage,
+            "min_percent": min_percent,
+            "min_branch_percent": min_branch_percent,
+            "suite": suite_filter,
+            "suite_paths": suite_paths,
+            "test_name": test_name,
+            "junit_xml": junit_xml,
+            "timeout": timeout,
+            "tags": selected_tags,
+            "test_timeout": test_timeout,
+            "show_uncovered": show_uncovered,
+            "no_cache": no_cache,
+            "parallel": parallel,
+            "durations": durations,
+            "snapshot_update": snapshot_update,
+            "snapshot_check": snapshot_check,
+            "exitfirst": exitfirst,
+            "random_order": random_order,
+            "seed": session_seed,
+            "strict_orphans": strict_orphans,
+        }
+        if isolate is not None:
+            native_kwargs["isolate"] = isolate
         try:
-            result = run_native_test_command(
-                config,
-                coverage=coverage,
-                min_percent=min_percent,
-                min_branch_percent=min_branch_percent,
-                suite=suite_filter,
-                suite_paths=suite_paths,
-                test_name=test_name,
-                junit_xml=junit_xml,
-                timeout=timeout,
-                tags=selected_tags,
-                test_timeout=test_timeout,
-                show_uncovered=show_uncovered,
-                no_cache=no_cache,
-                parallel=parallel,
-                durations=durations,
-                snapshot_update=snapshot_update,
-                snapshot_check=snapshot_check,
-                exitfirst=exitfirst,
-                random_order=random_order,
-                seed=session_seed,
-                strict_orphans=strict_orphans,
-            )
+            result = run_native_test_command(config, **native_kwargs)
         except TestFailureError as exc:
             return _watch_result(getattr(exc, "result", None), "failed")
         except GdToolsError as exc:

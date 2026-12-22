@@ -117,7 +117,7 @@ func test_health_starts_at_full() -> void:
 | `gd-tools init` | Bootstrap a Godot project -- deploy the native test and coverage addons, generate configs, and scaffold agent onboarding (`AGENTS.md` managed block + bundled skill; `--no-agent-setup` skips it, `--skill-dir` overrides the skill destination). |
 | `gd-tools doctor` | Diagnose the development environment -- Godot, native test addon, coverage addon, tooling; reports legacy GUT artifacts as migration advice. `--fix` repairs tool-owned items in place (managed addons, `gd-tools.toml`, `gdlintrc`/`gdformatrc`, `.gd-tools/`), never overwriting existing files and never touching Godot or your scripts, then re-checks and exits by the post-fix result. |
 | `gd-tools addons` | Managed addon lifecycle -- `status` reports each managed addon (coverage/test/editor plugin) as current, missing, outdated, unparseable, or newer (`--check` exits 1 when an update is needed); `update` refreshes managed addons to the CLI-bundled versions (`--dry-run` previews without writing, newer deployed addons are never downgraded). Must run inside a Godot project (exit 2 otherwise). |
-| `gd-tools test` | Run tests with optional coverage, thresholds, and JUnit XML output. Suites must extend `GdToolsTest`; `GutTest` suites are rejected with exit 2 and migration guidance. Accepts optional path arguments to override configured test directories. `--parallel N` runs suites through a bounded worker pool. `--changed` runs the suites transitively selected by a static GDScript/scene/resource dependency graph from git-changed files (global config runs all, non-runtime changes ignored). `--watch` watches `.gd`, `.tscn`, `.tres`, and `project.godot` (including atomic-save moves) with interactive TTY hotkeys. `--durations N` reports the N slowest tests after the run. `--exitfirst` (`-x`) stops dispatching new suites after the first failing suite; `--shard K/N` runs one round-robin shard for CI matrix splitting; `--random-order` (with `--no-random-order` to turn a configured shuffle off) shuffles suite and test-method execution order, and `--seed N` pins the shuffle so a run can be replayed. Every run publishes a machine-readable artifact index under `.gd-tools/artifacts/<run_id>/`. |
+| `gd-tools test` | Run tests with optional coverage, thresholds, and JUnit XML output. Suites must extend `GdToolsTest`; `GutTest` suites are rejected with exit 2 and migration guidance. Accepts optional path arguments to override configured test directories. Compatible headless suites are batched by default through a bounded worker pool: `--parallel N` caps workers, and `--isolate=suite` forces one process per suite. `--changed` runs the suites transitively selected by a static GDScript/scene/resource dependency graph from git-changed files (global config runs all, non-runtime changes ignored). `--watch` watches `.gd`, `.tscn`, `.tres`, and `project.godot` (including atomic-save moves) with interactive TTY hotkeys. `--durations N` reports the N slowest tests after the run. `--exitfirst` (`-x`) stops dispatching new suites after the first failing suite; `--shard K/N` runs one round-robin shard for CI matrix splitting; `--random-order` (with `--no-random-order` to turn a configured shuffle off) shuffles suite and test-method execution order, and `--seed N` pins the shuffle so a run can be replayed. Every run publishes a machine-readable artifact index under `.gd-tools/artifacts/<run_id>/`. |
 | `gd-tools migrate` | Guided GUT-to-native migration. Default: read-only report with unsupported-construct inventory and proposed base-class rewrites. `--apply` renames clean suites to `GdToolsTest` and translates `.gutconfig.json` into `gd-tools.toml` (merge, never clobber). `--config-only` translates config only. |
 | `gd-tools lint` | Lint GDScript files using gdlint with text, JSON, GitHub Actions annotation, or SARIF output (`--report-format sarif`). Accepts one or more file or directory paths. |
 | `gd-tools format` | Format GDScript files using gdformat with check and diff modes. Accepts one or more file or directory paths. |
@@ -154,7 +154,8 @@ gd-tools test --suite PlayerTests          # one suite, by class name
 gd-tools test --test test_takes_damage     # one test method
 gd-tools test --tag smoke                  # suites with that class-level tag
 gd-tools test --test-timeout 30            # per-test timeout, in seconds
-gd-tools test --parallel 4                 # run suites with 4 concurrent workers
+gd-tools test --parallel 4                 # cap concurrent workers at 4 (batched by default)
+gd-tools test --isolate=suite              # force one Godot process per suite
 gd-tools test --durations 10               # report the 10 slowest tests
 gd-tools test --changed                    # only suites mapped from git-changed files
 gd-tools test --changed --base main        # PR/CI mode: diff from merge-base with main
@@ -166,10 +167,18 @@ gd-tools test --no-random-order            # discovery order for one run, config
 ```
 
 `--tag` is repeatable, and `--test-timeout` (per test) is separate from
-`--timeout` (per suite process). `--parallel` dispatches suites to a bounded
-worker pool (1-32 workers; bare `--parallel` means 4) while keeping results,
-JUnit XML, and merged coverage identical to a sequential run. Persist the
-choice with `parallel = 4` under `[test]` in `gd-tools.toml`.
+`--timeout` (per suite process). Compatible headless suites are batched by
+default into deterministic discovery-order batches of up to 12 suites per
+Godot worker process; with no `--parallel` the worker count is
+`min(cpu_count, ceil(suites / 12))` (at least 1). `--parallel N` (1-32; bare
+`--parallel` means 4) caps concurrent Godot workers at
+`min(cpu_count, N, suites)`, while `--parallel 1` still lets one worker batch
+compatible suites. `--isolate=suite` runs every suite in its own process, and
+a suite declaring `const ISOLATED = true` is always isolated; integration
+suites are always isolated, and a failure, timeout, or crash in a batch
+retries each affected suite once in its own process. Results, JUnit XML, and
+merged coverage are identical to a sequential run. Persist the worker cap
+with `parallel = 4` under `[test]` in `gd-tools.toml`.
 
 `--durations N` prints a "Slowest Tests" table after the run, sorted
 slowest-first, covering pass, fail, and skip outcomes. Bare `--durations`
@@ -238,15 +247,22 @@ and the seed is recorded in `artifacts.json`. A seed reproduces an order for
 the same Python version, not across versions: `random.Random` is what draws
 the order and CPython may change its shuffle algorithm between releases.
 
-Repeat runs are faster: the `godot --headless --import` step is cached under
-`.gd-tools/native/import-cache/` and skipped when `project.godot`, any
-project source/resource file (scripts, scenes, import sidecars, addons), or
-the Godot version is unchanged. The integration preflight is likewise cached
-under `.gd-tools/native/preflight-cache/` and skipped when the suites, test
-files, `project.godot`, Godot version, and bundled addons are unchanged. Cache
-hit/miss reasons are reported under `--verbose`; `--no-cache` bypasses the
-import, preflight, and coverage plan caches, and `gd-tools clean --cache`
-removes the cache directory.
+Repeat runs are faster. The `godot --headless --import` step is cached under
+`.gd-tools/native/import-cache/` (`state.json` plus a `stat-index.json`
+fast-stat index of `(mtime_ns, size)` with SHA-256 fallback); a hit skips the
+import when file stats are unchanged, and `.gd` files are hashed through their
+declaration projection (`class_name`, `extends`, `@icon`, `tool`/`@tool`) so
+body or comment edits do not invalidate the import. The integration preflight
+is likewise cached under `.gd-tools/native/preflight-cache/` and skipped when
+the suites, test files, `project.godot`, Godot version, and bundled addons are
+unchanged. With `--coverage`, the plan cache (`plan.json` + `plan.meta.json`)
+and the instrumented-source cache (`plan.instrumented.json`) skip AST planning
+and re-instrumentation while the plan inputs, addon, and Godot version are
+unchanged. Cache entries fail open, and hit/miss reasons are reported under
+`--verbose`; `--no-cache` bypasses the import, preflight, coverage plan, and
+coverage instrumentation caches. `gd-tools clean --cache` removes the native cache/scratch directory
+(`.gd-tools/native/`) and the tool cache directory (`.gd-tools/cache/`), and
+`gd-tools clean --coverage` removes the coverage output and plan cache.
 
 Each run writes a machine-readable artifact index under
 `.gd-tools/artifacts/<run_id>/`, listing the manifest, result, event stream,
@@ -297,9 +313,12 @@ rejected by `gd-tools test` with exit 2 and migration guidance, and
 [migration guide](./docs/gut-migration.md) to move legacy suites onto the
 native runtime.
 
-**Known limitations.** Parallel execution is opt-in and off by default
-(`--parallel N` / `[test].parallel`); suites run sequentially without it. See
-the [User Guide](./docs/USER_GUIDE.md#34-test) for the full flag reference and
+**Known limitations.** Batching, import/preflight/coverage caches, and native
+coverage hot paths are tuned for headless unit suites; scene/windowed
+integration suites stay isolated, `--isolate=suite` restores one process per
+suite when isolation matters more than speed, and cache benefits depend on a
+warm `.godot/` project cache. See the
+[User Guide](./docs/USER_GUIDE.md#34-test) for the full flag reference and
 [Roadmap](./docs/ROADMAP.md#native-runtime-transition-completed-foundation)
 for what is planned.
 
@@ -455,7 +474,7 @@ suffix = ".gd"
 runtime = "native"        # native (default); "gut" is no longer a runnable runtime
 timeout_seconds = 5.0     # default per-test timeout for async native tests
 retries = 0               # opt-in retries per native test; retried passes are flagged as flaky
-# parallel = 4            # opt-in parallel suite execution (1-32; unset runs sequentially)
+# parallel = 4            # cap concurrent workers (1-32); batched by default when unset
 # random_order = true     # opt-in shuffled suite and test-method order
 # seed = 42               # pin the shuffle seed so a shuffled run is replayable
 tags = []                 # native suite tag filters

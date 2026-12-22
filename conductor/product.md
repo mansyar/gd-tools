@@ -180,14 +180,29 @@ permanent migration path.
   around each test-body invocation and captures the first script error.
 - The default per-test timeout is configurable independently from the Godot
   process/import timeout.
-- Suites run in isolated Godot processes by default.
+- Headless native suites are batched by default into a bounded worker pool:
+  compatible suites are assigned deterministically, in discovery order, to
+  batches of up to 12 per headless Godot worker process. With `--parallel`
+  omitted the worker count is `min(cpu_count, ceil(suites / 12))` (floor 1);
+  `--parallel N` / `[test].parallel` (1–32; bare `--parallel` means 4) caps
+  concurrent workers at `min(cpu_count, N, suites)`. `--parallel 1` still
+  lets one worker batch compatible suites.
+- Isolation escape hatches: `--isolate=suite` runs every suite in its own
+  Godot process, and a suite declaring `const ISOLATED = true` (or any
+  non-`false` declaration) is always isolated. Integration suites
+  (`INTEGRATION`) are always isolated; suites with no declaration (or only
+  `ISOLATED = false`) are batch-eligible. A failure, timeout, or crash in a
+  batch retries each affected suite once in its own process. Results, JUnit
+  XML, and merged coverage remain identical to sequential execution;
+  deterministic discovery order controls both assignment and output, and
+  interrupt/`--exitfirst` semantics drain in-flight batches.
 - Affected-suite selection (`--changed` / `--base <ref>`) runs only the suites
   mapped from git-changed files, reusing the watch-mode file→suite mapping:
   unmapped changes fall back to the full suite with a notice, an empty change
   set exits 0, and repository/ref errors exit 2.
-- Tests run sequentially by default; opt-in parallel execution (`--parallel N`
-  / `[test].parallel`, 1–32 workers) runs suites concurrently while preserving
-  discovery-order output, coverage parity, and interrupt safety.
+- Tests run through that worker pool by default while preserving
+  discovery-order output, coverage parity, and interrupt safety; per-suite
+  isolation remains available through `--isolate=suite` and `ISOLATED = true`.
 - Opt-in durations reporting (`--durations N` / `[test].durations`) prints a
   "Slowest Tests" table after the run, sorted slowest-first; bare `--durations`
   defaults to 10 and `N=0` lists every executed test (pytest parity). Built on
@@ -221,7 +236,21 @@ permanent migration path.
 - Native results use a versioned JSON protocol and JUnit XML output.
 - Results include timestamps, lifecycle assertion diagnostics, and captured
   Godot engine errors/warnings; engine errors map to infrastructure exit `2`.
-- Godot progress events use structured NDJSON when enabled.
+- Godot progress events use structured NDJSON written through one open
+  event-file handle (flushed per line); event-loop frame waits are yielded
+  only when an integration test or the runner actually needs frames/timers.
+- The import step is cached under `.gd-tools/native/import-cache/` with a
+  fast-stat `(mtime_ns, size)` index, SHA-256 fallback, and declaration-only
+  `.gd` projection so script-body edits do not force an import. Coverage plan
+  generation caches instrumented source in a `plan.instrumented.json` sidecar.
+- `--no-cache` bypasses the import, integration preflight, coverage plan, and
+  coverage instrumentation caches; cached runs report hit/miss reasons under
+  `--verbose` and fail open on corrupt or stale entries.
+- Native coverage preserves line and branch metrics, storing hits in flat
+  `PackedInt64Array` tables indexed by file and line and building instrumented
+  source in a single linear pass with precomputed line offsets; coverage JSON
+  schema version `1` is unchanged.
+- Existing coverage plan schema (v4) is reused where possible.
 - Existing exit-code semantics remain:
   - `0`: pass
   - `1`: test or coverage failure

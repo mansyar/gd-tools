@@ -59,10 +59,18 @@ func test_fail() -> void:
 """
 
 
+SRC_DIR = Path(__file__).resolve().parents[2] / "src"
+
+
 def _gd_tools_command() -> list[str]:
-    exe = Path(sys.executable).parent / "gd-tools.exe"
-    if exe.is_file():
-        return [str(exe)]
+    """Run this checkout's package, falling back to an installed CLI."""
+    if (SRC_DIR / "gd_tools").is_dir():
+        return [sys.executable, "-m", "gd_tools"]
+    bin_dir = Path(sys.executable).parent
+    for name in ("gd-tools.exe", "gd-tools"):
+        candidate = bin_dir / name
+        if candidate.exists():
+            return [str(candidate)]
     return [sys.executable, "-m", "gd_tools"]
 
 
@@ -73,6 +81,12 @@ def _base_env(godot_bin: str) -> dict[str, str]:
     env["GODOT_BIN"] = godot_bin
     env["GD_TOOLS_NO_UPDATE_CHECK"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
+    inherited_pythonpath = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = (
+        f"{SRC_DIR}{os.pathsep}{inherited_pythonpath}"
+        if inherited_pythonpath
+        else str(SRC_DIR)
+    )
     return env
 
 
@@ -149,7 +163,15 @@ def test_exitfirst_stops_early_and_publishes_coherent_artifacts(
     project = _prepare_project(tmp_path, godot_bin, _suite_files())
 
     result = _run_cli(
-        ["test", "--exitfirst", "--parallel", "1", "--junit-xml", "ff.xml"],
+        [
+            "test",
+            "--exitfirst",
+            "--isolate=suite",
+            "--parallel",
+            "1",
+            "--junit-xml",
+            "ff.xml",
+        ],
         project,
         godot_bin,
     )
