@@ -769,7 +769,10 @@ def test_instrumented_cache_miss_reason_rejects_malformed_cache_shapes(
     assert "incomplete" in reason_for(data)
 
     data = json.loads(json.dumps(original))
-    data["files"][0]["path"] = "res://scripts/other.gd"
+    app_entry = next(
+        entry for entry in data["files"] if entry["path"].endswith("app.gd")
+    )
+    app_entry["path"] = "res://scripts/other.gd"
     assert "stale for source" in reason_for(data)
 
     data = json.loads(json.dumps(original))
