@@ -40,6 +40,16 @@ var _coverage_omissions: Array = []
 var _log_path := ""
 var _current_windowed := false
 var _screenshot_path := ""
+# One NDJSON handle for the whole run. Opened once with WRITE in `_run` so
+# stale bytes from an interrupted predecessor are truncated; each event is
+# flushed immediately so a crash or forced interrupt still leaves complete
+# lines, and both finish paths close the handle explicitly.
+var _events_file: FileAccess = null
+# Frame progression is conditional: plain sync unit tests never need a frame
+# boundary, while integration scenes, windowed captures, deferred deletes,
+# hooks, and tests that yielded to frames/timers do.
+var _suite_used_frame_progression := false
+var _attempt_used_frame_progression := false
 # Logger trap armed around each test body so script runtime errors that
 # abort the body are attributed to the exact test that triggered them.
 var _script_error_trap: _GdToolsScriptErrorTrap = null
@@ -54,6 +64,7 @@ func _run() -> void:
 	_run_started_at = _timestamp()
 	_suite_name = OS.get_environment("GD_TOOLS_SUITE_NAME")
 	_worker_slot = int(OS.get_environment("GD_TOOLS_WORKER_SLOT"))
+	_open_event_stream()
 	var manifest := _load_manifest()
 	if manifest.is_empty():
 		return
@@ -109,6 +120,7 @@ func _load_manifest() -> Dictionary:
 
 
 func _run_suite(suite_data: Dictionary) -> void:
+	_suite_used_frame_progression = false
 	var suite_name := str(suite_data.get("name", ""))
 	if _suite_count == 1 and not _suite_name.is_empty():
 		suite_name = _suite_name
@@ -199,7 +211,8 @@ func _run_suite(suite_data: Dictionary) -> void:
 		)
 
 	suite_context.queue_free()
-	await process_frame
+	if _suite_used_frame_progression:
+		await process_frame
 
 
 func _expand_test_cases(script: GDScript, test_data: Dictionary) -> Array:
@@ -375,14 +388,18 @@ func _run_test_attempt(
 		}
 
 	get_root().add_child(test_context)
+	_attempt_used_frame_progression = false
+	if _current_windowed:
+		_mark_frame_progression()
 	var started_ticks := Time.get_ticks_msec()
 	var started_at := _timestamp()
 	var integration_result := _prepare_integration(test_context, test_data.get("integration", {}))
 	if not bool(integration_result.get("ok", false)):
 		var setup_message := str(integration_result.get("message", "Unable to prepare integration"))
-		await _teardown_integration(test_context)
+		var setup_deferred_pending := _has_queued_deletion(get_root())
+		var setup_removed_scene: bool = await _teardown_integration(test_context)
 		test_context.queue_free()
-		await process_frame
+		await _await_test_frame_if_needed(setup_removed_scene, setup_deferred_pending)
 		return {
 			"status": "error",
 			"duration_seconds": float(Time.get_ticks_msec() - started_ticks) / 1000.0,
@@ -391,6 +408,8 @@ func _run_test_attempt(
 			"started_at": started_at,
 			"finished_at": _timestamp(),
 		}
+	if _integration_scene_present(test_context):
+		_mark_frame_progression()
 	var timeout_seconds := max(float(test_data.get("timeout_seconds", 5.0)), 0.001)
 	_begin_test_timeout(timeout_seconds)
 	var timed_out := false
@@ -433,9 +452,10 @@ func _run_test_attempt(
 				"finished_at": _timestamp(),
 			}
 			test_context._gd_tools_cleanup_auto_free()
-			await _teardown_integration(test_context)
+			var missing_deferred_pending := _has_queued_deletion(get_root())
+			var missing_removed_scene: bool = await _teardown_integration(test_context)
 			test_context.queue_free()
-			await process_frame
+			await _await_test_frame_if_needed(missing_removed_scene, missing_deferred_pending)
 			return missing_result
 
 	var cleanup_failure_start: int = test_context.get_failures().size()
@@ -537,12 +557,15 @@ func _run_test_attempt(
 	var duration := float(Time.get_ticks_msec() - started_ticks) / 1000.0
 	var finished_at := _timestamp()
 	_cancel_timeout()
-	await _teardown_integration(test_context)
+	var final_deferred_pending := _has_queued_deletion(get_root())
+	var final_removed_scene: bool = await _teardown_integration(test_context)
 	test_context.queue_free()
-	await process_frame
+	await _await_test_frame_if_needed(final_removed_scene, final_deferred_pending)
 	# Re-measure only now (FR-3): after `after_each`, `auto_free` cleanup,
 	# integration teardown, and the test node's own deletion, so anything
 	# still counted is a genuine leak rather than a pending teardown node.
+	# Sync unit tests skip the frame boundary; their queued teardown is still
+	# processed on the next frame the runner actually awaits or on exit.
 	var orphan_delta := maxi(_orphan_node_count() - orphan_baseline, 0)
 	if orphan_delta > 0:
 		diagnostics["orphan_nodes_leaked"] = orphan_delta
@@ -662,8 +685,9 @@ func _capture_failure_screenshot(test_context: GdToolsTest, test_name: String) -
 	return context.capture_screenshot(path)
 
 
-func _teardown_integration(test_context: GdToolsTest) -> void:
+func _teardown_integration(test_context: GdToolsTest) -> bool:
 	var context = test_context.get_test_context()
+	var removed_scene := false
 	if context != null:
 		var scene_root = context.get_scene_root() as Node
 		if scene_root != null and is_instance_valid(scene_root):
@@ -671,7 +695,47 @@ func _teardown_integration(test_context: GdToolsTest) -> void:
 			if parent != null:
 				parent.remove_child(scene_root)
 			scene_root.queue_free()
+			removed_scene = true
 	test_context._gd_tools_clear_test_context()
+	if removed_scene:
+		await process_frame
+	return removed_scene
+
+
+func _integration_scene_present(test_context: GdToolsTest) -> bool:
+	var context = test_context.get_test_context()
+	if context == null:
+		return false
+	var scene_root = context.get_scene_root()
+	return scene_root != null and is_instance_valid(scene_root)
+
+
+func _has_queued_deletion(root: Node) -> bool:
+	if root == null or not is_instance_valid(root):
+		return false
+	if root.is_queued_for_deletion():
+		return true
+	for child in root.get_children():
+		if _has_queued_deletion(child):
+			return true
+	return false
+
+
+func _mark_frame_progression() -> void:
+	_attempt_used_frame_progression = true
+	_suite_used_frame_progression = true
+
+
+func _await_test_frame_if_needed(removed_scene: bool, deferred_pending: bool) -> void:
+	var needs_frame := (
+		removed_scene
+		or deferred_pending
+		or _current_windowed
+		or _attempt_used_frame_progression
+	)
+	if not needs_frame:
+		return
+	_mark_frame_progression()
 	await process_frame
 
 
@@ -702,7 +766,10 @@ func _run_optional_call(
 	_begin_test_timeout(timeout_seconds)
 	_test_completed = false
 	_invoke_test(context, method_name, _active_test_token)
-	await test_call_completed
+	# A synchronous hook completes before `_invoke_test` returns; only wait
+	# for the completion signal when the hook actually suspended.
+	if not _test_completed:
+		await test_call_completed
 	return {"timed_out": _test_timeout_reached}
 
 
@@ -774,19 +841,24 @@ func _await_test_call(context: GdToolsTest, method_name: String, arguments: Arra
 	# Arming happens once per attempt, in _begin_test_timeout.
 	_test_completed = false
 	_invoke_test(context, method_name, _active_test_token, arguments)
-	await test_call_completed
+	# A synchronous body/hook finishes inside `_invoke_test` and emits before
+	# this line; awaiting the signal blindly would hang until the timeout.
+	if not _test_completed:
+		await test_call_completed
 
 
 func _invoke_test(
 	context: GdToolsTest, method_name: String, token: int, arguments: Array = []
 ) -> void:
-	await process_frame
 	if token != _active_test_token:
 		return
+	var frames_before := Engine.get_process_frames()
 	if arguments.is_empty():
 		await context.call(method_name)
 	else:
 		await context.callv(method_name, arguments)
+	if Engine.get_process_frames() != frames_before:
+		_mark_frame_progression()
 	if token != _active_test_token or _test_timeout_reached:
 		return
 	_test_completed = true
@@ -982,6 +1054,7 @@ func _finish_with_error(message: String) -> void:
 			"status": _run_status,
 		}
 	)
+	_close_event_stream()
 	_write_result()
 	quit(2)
 
@@ -1053,6 +1126,7 @@ func _finish_with_status() -> void:
 			"status": _run_status,
 		}
 	)
+	_close_event_stream()
 	_write_result()
 	if _run_status == "error":
 		quit(2)
@@ -1060,23 +1134,32 @@ func _finish_with_status() -> void:
 		quit(0 if _run_status == "passed" else 1)
 
 
-func _emit_event(event: Dictionary) -> void:
+func _open_event_stream() -> void:
 	var events_path := OS.get_environment("GD_TOOLS_NATIVE_EVENTS")
 	if events_path.is_empty():
 		return
-
 	var directory := events_path.get_base_dir()
 	if not directory.is_empty() and not DirAccess.dir_exists_absolute(directory):
 		DirAccess.make_dir_recursive_absolute(directory)
-	var file := FileAccess.open(events_path, FileAccess.READ_WRITE)
-	if file == null:
-		file = FileAccess.open(events_path, FileAccess.WRITE)
-	if file == null:
+	# WRITE both creates and truncates; one handle serves every event.
+	_events_file = FileAccess.open(events_path, FileAccess.WRITE)
+	if _events_file == null:
 		push_error("Unable to write native event stream: %s" % events_path)
+
+
+func _close_event_stream() -> void:
+	if _events_file == null:
 		return
-	file.seek_end()
-	file.store_line(JSON.stringify(event))
-	file.close()
+	_events_file.flush()
+	_events_file.close()
+	_events_file = null
+
+
+func _emit_event(event: Dictionary) -> void:
+	if _events_file == null:
+		return
+	_events_file.store_line(JSON.stringify(event))
+	_events_file.flush()
 
 
 func _write_result() -> void:
