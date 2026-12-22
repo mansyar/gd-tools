@@ -6,7 +6,7 @@
   "priority": "medium",
   "depends_on": [],
   "created_at": "2026-12-22T05:28:45Z",
-  "updated_at": "2026-12-22T05:30:13Z",
+  "updated_at": "2026-12-22T05:32:57Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "chore/20261222-debt-docs-cleanup",
@@ -14,11 +14,11 @@
   "base_sha": "0a2841cd5734d831e94e4a26b3810ea2b3bdd1b7",
   "progress": {
     "phases_total": 2,
-    "phases_verified": 0,
+    "phases_verified": 1,
     "tasks_total": 24,
-    "tasks_done": 0
+    "tasks_done": 12
   },
-  "last_checkpoint": null,
+  "last_checkpoint": "22c819f",
   "review_verdict": null,
   "review_rounds": 0,
   "doc_sync": "pending",

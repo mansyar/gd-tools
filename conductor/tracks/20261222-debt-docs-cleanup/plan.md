@@ -14,27 +14,24 @@
 - **Covers:** FR-1, FR-3, FR-4, FR-5, AC-1, AC-3, AC-4, AC-5, AC-6, NFR-1, NFR-3, NFR-4
 - **Touches:** `conductor/roadmap.md`, `docs/TESTING_STRATEGY.md`, `docs/ARCHITECTURE.md`, `docs/PERFORMANCE_ROADMAP.md`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/`; content assertions: `conductor/roadmap.md` has no `| RM-26 |` row and keeps `<!-- next-rm-id: 34 -->`; `docs/TESTING_STRATEGY.md` has no `(draft)` marker and has current non-draft version/status; `docs/ARCHITECTURE.md` has no `No editor integration` and accurately mentions `gd-tools-editor`; `docs/PERFORMANCE_ROADMAP.md` maps RM-26 F9/NFR-1 gaps to RM-31/RM-32/RM-33; `git diff --name-only` limited to planned files
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P1.T1: Remove completed RM-26 row from roadmap** - covers: FR-1, AC-1
-  - [ ] **P1.T1.1: Delete only the RM-26 row from the Next bucket in `conductor/roadmap.md`** - preserve headers, adjacent rows, and `<!-- next-rm-id: 34 -->`
-  - [ ] **P1.T1.2: Verify no `| RM-26 |` row remains and roadmap table structure is intact**
-- [ ] **P1.T2: Promote TESTING_STRATEGY out of draft** - covers: FR-3, AC-3
-  - [ ] **P1.T2.1: Update version/date/status in `docs/TESTING_STRATEGY.md` to a current non-draft v1.0.0-aligned header and remove draft wording**
-- [ ] **P1.T3: Correct ARCHITECTURE editor-integration limitation** - covers: FR-4, AC-4
-  - [ ] **P1.T3.1: Replace "No editor integration" in `docs/ARCHITECTURE.md` with accurate optional `gd-tools-editor` addon/dock/heatmap wording verified against `docs/USER_GUIDE.md` Section 7 and the bundled addon**
-- [ ] **P1.T4: Cross-reference RM-26 accepted debt in performance roadmap** - covers: FR-5, AC-5
-  - [ ] **P1.T4.1: Add explicit follow-up mapping in `docs/PERFORMANCE_ROADMAP.md` from RM-26 F9 per-worker integrity-hash cost and remaining NFR-1 gaps to RM-31/RM-32/RM-33 and archived review/benchmark evidence; do not create an issue**
-- [ ] **P1.T5: Verify Phase 1 static checks and diff scope** - covers: AC-1, AC-3, AC-4, AC-5, AC-6, NFR-1, NFR-3, NFR-4
-  - [ ] **P1.T5.1: Run `ruff check src/ tests/` and `black --check src/ tests/`**
-  - [ ] **P1.T5.2: Run content/grep assertions and confirm `git diff --name-only` contains only Phase 1 Touches paths plus allowed conductor track state**
+- [x] **P1.T1: Remove completed RM-26 row from roadmap** - covers: FR-1, AC-1
+  - [x] **P1.T1.1: Delete only the RM-26 row from the Next bucket in `conductor/roadmap.md`** - preserve headers, adjacent rows, and `<!-- next-rm-id: 34 -->`
+  - [x] **P1.T1.2: Verify no `| RM-26 |` row remains and roadmap table structure is intact**
+- [x] **P1.T2: Promote TESTING_STRATEGY out of draft** - covers: FR-3, AC-3
+  - [x] **P1.T2.1: Update version/date/status in `docs/TESTING_STRATEGY.md` to a current non-draft v1.0.0-aligned header and remove draft wording**
+- [x] **P1.T3: Correct ARCHITECTURE editor-integration limitation** - covers: FR-4, AC-4
+  - [x] **P1.T3.1: Replace "No editor integration" in `docs/ARCHITECTURE.md` with accurate optional `gd-tools-editor` addon/dock/heatmap wording verified against `docs/USER_GUIDE.md` Section 7 and the bundled addon**
+- [x] **P1.T4: Cross-reference RM-26 accepted debt in performance roadmap** - covers: FR-5, AC-5
+  - [x] **P1.T4.1: Add explicit follow-up mapping in `docs/PERFORMANCE_ROADMAP.md` from RM-26 F9 per-worker integrity-hash cost and remaining NFR-1 gaps to RM-31/RM-32/RM-33 and archived review/benchmark evidence; do not create an issue**
+- [x] **P1.T5: Verify Phase 1 static checks and diff scope** - covers: AC-1, AC-3, AC-4, AC-5, AC-6, NFR-1, NFR-3, NFR-4
+  - [x] **P1.T5.1: Run `ruff check src/ tests/` and `black --check src/ tests/`**
+  - [x] **P1.T5.2: Run content/grep assertions and confirm `git diff --name-only` contains only Phase 1 Touches paths plus allowed conductor track state**
 
-<!--
-The primary appends after acceptance:
 **Result:** verified
-**Checkpoint:** <short-sha>
+**Checkpoint:** 22c819f
 **Evidence:** conductor/tracks/20261222-debt-docs-cleanup/verification/phase-1.md
--->
 
 ## Phase 2: RM-30 live CI evidence closure
 
