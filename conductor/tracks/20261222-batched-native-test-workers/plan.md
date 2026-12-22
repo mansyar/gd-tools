@@ -90,17 +90,20 @@
 - **Covers:** FR-8, FR-9, NFR-1, NFR-3, AC-8, AC-9
 - **Touches:** `src/gd_tools/addons/gd-tools-coverage/coverage_core.gd`, `src/gd_tools/addons/gd-tools-test/gd_tools_native_coverage.gd`, `src/gd_tools/addons/gd-tools-coverage/coverage.gd`, `tests/unit/test_native_coverage.py`, `tests/unit/test_coverage_playtest.py`, `tests/unit/test_match_coverage.py`, `tests/integration/test_coverage_instrumentation_parses.py`, `tests/integration/test_coverage_playtest.py`, `tests/e2e/test_boolop_coverage_e2e.py`, `tests/e2e/test_ternary_coverage_e2e.py`, `tests/performance/test_coverage_hot_paths_benchmark.py` (new), `conductor/tracks/20261222-batched-native-test-workers/verification/`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_native_coverage.py tests/unit/test_coverage_playtest.py tests/unit/test_match_coverage.py tests/integration/test_coverage_instrumentation_parses.py tests/integration/test_coverage_playtest.py tests/e2e/test_boolop_coverage_e2e.py tests/e2e/test_ternary_coverage_e2e.py tests/performance/test_coverage_hot_paths_benchmark.py --no-cov -q`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** eb7abbdf
+- **Evidence:** conductor/tracks/20261222-batched-native-test-workers/verification/phase-4.md
 
-- [ ] **P4.T1: Replace nested hit dictionaries with flat packed arrays** - covers: FR-8
-  - [ ] **P4.T1.1:** Implement `Array[PackedInt64Array]` file/line hit tracking in `coverage_core.gd` and native coverage call sites, removing per-line nested dictionary lookups while preserving exclusions and coverage JSON schema.
-  - [ ] **P4.T1.2:** Add native/playtest/report parity tests and a tight-loop hit microbenchmark.
-- [ ] **P4.T2: Precompute line offsets and build instrumented source linearly** - covers: FR-9
-  - [ ] **P4.T2.1:** Precompute `line_offsets` and replace `PackedStringArray.insert()`, full-source `_offset_of` splits, and loop `result += ...` with a linear builder in `coverage_core.gd`, preserving output for native and playtest/fallback modes.
-  - [ ] **P4.T2.2:** Add parity/snapshot tests for nested, multiline, ternary, `and`/`or`, `assert`, exclusion markers, and playtest fallback cases.
-- [ ] **P4.T3: Benchmark coverage hot paths and verify end-to-end coverage parity** - covers: FR-8, FR-9, NFR-1
-  - [ ] **P4.T3.1:** Add `tests/performance/test_coverage_hot_paths_benchmark.py` measuring hit-loop and instrumentation-stage improvements against the recorded baseline; verify >=5x target or document actual.
-  - [ ] **P4.T3.2:** Run coverage report/format parity checks and record evidence in `verification/phase-4.md`.
+- [x] **P4.T1: Replace nested hit dictionaries with flat packed arrays** - covers: FR-8
+  - [x] **P4.T1.1:** Implement `Array[PackedInt64Array]` file/line hit tracking in `coverage_core.gd` and native coverage call sites, removing per-line nested dictionary lookups while preserving exclusions and coverage JSON schema.
+  - [x] **P4.T1.2:** Add native/playtest/report parity tests and a tight-loop hit microbenchmark.
+- [x] **P4.T2: Precompute line offsets and build instrumented source linearly** - covers: FR-9
+  - [x] **P4.T2.1:** Precompute `line_offsets` and replace `PackedStringArray.insert()`, full-source `_offset_of` splits, and loop `result += ...` with a linear builder in `coverage_core.gd`, preserving output for native and playtest/fallback modes.
+  - [x] **P4.T2.2:** Add parity/snapshot tests for nested, multiline, ternary, `and`/`or`, `assert`, exclusion markers, and playtest fallback cases.
+- [x] **P4.T3: Benchmark coverage hot paths and verify end-to-end coverage parity** - covers: FR-8, FR-9, NFR-1
+  - [x] **P4.T3.1:** Add `tests/performance/test_coverage_hot_paths_benchmark.py` measuring hit-loop and instrumentation-stage improvements against the recorded baseline; verify >=5x target or document actual.
+  - [x] **P4.T3.2:** Run coverage report/format parity checks and record evidence in `verification/phase-4.md`.
 
 ## Phase 5: Runner single-handle NDJSON events and conditional frame waits
 
