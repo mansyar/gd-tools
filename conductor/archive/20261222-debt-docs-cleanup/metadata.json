@@ -2,11 +2,11 @@
   "id": "20261222-debt-docs-cleanup",
   "title": "Resolve debt and docs drift: RM-26 roadmap, RM-30 CI evidence, and stale docs",
   "type": "chore",
-  "status": "in_progress",
+  "status": "complete",
   "priority": "medium",
   "depends_on": [],
   "created_at": "2026-12-22T05:28:45Z",
-  "updated_at": "2026-12-22T05:44:00Z",
+  "updated_at": "2026-12-22T05:47:00Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "chore/20261222-debt-docs-cleanup",
@@ -22,10 +22,10 @@
   "review_verdict": "PASS",
   "review_rounds": 2,
   "doc_sync": "none",
-  "pr_url": null,
+  "pr_url": "https://github.com/mansyar/gd-tools/pull/78",
   "reverted_at": null,
   "revert_commit": null,
   "revert_pr_url": null,
-  "archived_at": null,
-  "archive_path": null
+  "archived_at": "2026-12-22T05:47:00Z",
+  "archive_path": "conductor/archive/20261222-debt-docs-cleanup"
 }
