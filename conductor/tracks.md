@@ -417,3 +417,4 @@ _Archived tracks live in `./archive/`._
 
 - [x] **Track: Fix lint/format/coverage cache hot paths and add ProcessPoolExecutor + parallel check stages** - [20261222-lint-format-coverage-hot-paths](./archive/20261222-lint-format-coverage-hot-paths/index.md) - refactor - high
 - [x] **Track: Batched multi-suite native test workers, smart import cache, and flat-array coverage collector** - [20261222-batched-native-test-workers](./archive/20261222-batched-native-test-workers/index.md) - feature - high
+- [x] **Track: Resolve debt and docs drift: RM-26 roadmap, RM-30 CI evidence, and stale docs** - [20261222-debt-docs-cleanup](./archive/20261222-debt-docs-cleanup/index.md) - chore - medium

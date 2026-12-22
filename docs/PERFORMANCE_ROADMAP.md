@@ -48,6 +48,9 @@
   - Precompute `line_offsets` and use linear builder in `coverage_core.gd` for playtest/fallback mode.
   - Keep a single open `FileAccess` handle for NDJSON events and skip unnecessary `await process_frame` stalls when no scene/deferred queue is active.
 - **Touches:** `src/gd_tools/native_test/orchestrator.py`, `command.py`, `discovery.py`, `import_cache.py`, `src/gd_tools/coverage/plan_generator.py`, `src/gd_tools/addons/gd-tools-test/gd_tools_test_runner.gd`, `gd_tools_native_coverage.gd`, `src/gd_tools/addons/gd-tools-coverage/coverage_core.gd`, `coverage.gd`
+- **Accepted debt & follow-up mapping (2026-12-22):** RM-26 shipped with accepted follow-up debt recorded in its archive:
+  - **F9 per-worker integrity-hash cost** (`gd_tools_native_coverage.gd:194`, `coverage.gd:362`): each worker re-hashes every source file with `FileAccess.get_sha256` to validate `raw_sha256`; retained fail-closed for unvalidated callers and deferred to downstream performance work in `RM-31`/`RM-32` (a Python-validated metadata trust contract belongs with the preflight fast-path and warm-daemon work) as noted in `conductor/archive/20261222-batched-native-test-workers/review.md` (Low F9).
+  - **Remaining NFR-1 performance gaps** (`conductor/archive/20261222-batched-native-test-workers/verification/benchmarks.md`): cold batching 10.91x vs >=20x, end-to-end import-stage 3.0–5.3x vs 10x–50x, coverage startup/edit 3.42x (native activation 1.02x), and coverage hit loop 1.37x vs >=5x. These gaps map to `RM-31` (cold preflight/discovery overhead for standard unit suites), `RM-32` (persistent warm daemon and startup/import latency), and `RM-33` (native GDScript core for instrumentation and startup hot paths). No new GitHub issue is opened; this cross-reference is the tracking record.
 
 ---
 

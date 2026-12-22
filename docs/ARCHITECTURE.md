@@ -1609,7 +1609,11 @@ suite isolation, and batch failures retry their suites once in isolation. See
 
 Stated so they are not discovered by surprise:
 
-- **No editor integration.** The runtime is headless and script-driven only.
+- **Editor integration is optional.** The CLI and native runtime stay headless
+  and script-driven, while the optional bundled `gd-tools-editor` addon
+  (deployed by `gd-tools init` and enabled in Godot's Project Settings →
+  Plugins) provides an editor dock panel and a script-editor coverage heatmap
+  (see [User Guide Section 7](./USER_GUIDE.md#7-editor-plugin)).
 
 The GUT compatibility bridge shipped in v0.5.0 and was removed in v0.6.0:
 `extends GutTest` no longer resolves, and `gd-tools test` rejects such
