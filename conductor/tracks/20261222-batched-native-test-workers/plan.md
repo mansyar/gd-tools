@@ -68,17 +68,20 @@
 - **Covers:** FR-7, NFR-3, NFR-4, AC-7
 - **Touches:** `src/gd_tools/coverage/plan_generator.py`, `src/gd_tools/native_test/command.py`, `src/gd_tools/addons/gd-tools-test/gd_tools_native_coverage.gd`, `src/gd_tools/addons/gd-tools-coverage/coverage.gd`, `tests/unit/test_native_coverage_cache.py` (new), `tests/unit/test_coverage_addon_gate.py`, `tests/unit/test_native_coverage.py`, `tests/integration/test_coverage_instrumentation_parses.py`, `conductor/tracks/20261222-batched-native-test-workers/verification/`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_native_coverage_cache.py tests/unit/test_coverage_addon_gate.py tests/unit/test_native_coverage.py tests/integration/test_coverage_instrumentation_parses.py --no-cov -q`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** e379d421
+- **Evidence:** `conductor/tracks/20261222-batched-native-test-workers/verification/phase-3.md`
 
-- [ ] **P3.T1: Precompute and cache instrumented source in Python** - covers: FR-7, NFR-4
-  - [ ] **P3.T1.1:** Extend coverage plan generation/command to precompute instrumented sources and write cache artifacts alongside `plan.json` with invalidation keys covering plan schema, addon version, Godot version, and source metadata; write atomically and fail open on errors.
-  - [ ] **P3.T1.2:** Add unit tests for cache creation, reuse, invalidation on each key, corrupt/partial cache rebuild, and `--no-cache` bypass.
-- [ ] **P3.T2: Reuse cached instrumentation in the native coverage addon** - covers: FR-7
-  - [ ] **P3.T2.1:** Update `gd_tools_native_coverage.gd`/`coverage.gd` to consume cached instrumented source when valid and fall back to live instrumentation otherwise; ensure batched suites/workers do not reload/transform every project file per suite.
-  - [ ] **P3.T2.2:** Add tests for multi-suite/worker reuse counts, fallback on missing/partial cache, shard parity, and unchanged playtest fallback.
-- [ ] **P3.T3: Prove coverage output parity and record startup benchmark** - covers: FR-7, NFR-1
-  - [ ] **P3.T3.1:** Add cached-vs-`--no-cache` coverage parity tests across native and playtest paths; benchmark edit-test instrumentation/import stage and record target evidence.
-  - [ ] **P3.T3.2:** Record results and methodology in `verification/phase-3.md`.
+- [x] **P3.T1: Precompute and cache instrumented source in Python** - covers: FR-7, NFR-4
+  - [x] **P3.T1.1:** Extend coverage plan generation/command to precompute instrumented sources and write cache artifacts alongside `plan.json` with invalidation keys covering plan schema, addon version, Godot version, and source metadata; write atomically and fail open on errors.
+  - [x] **P3.T1.2:** Add unit tests for cache creation, reuse, invalidation on each key, corrupt/partial cache rebuild, and `--no-cache` bypass.
+- [x] **P3.T2: Reuse cached instrumentation in the native coverage addon** - covers: FR-7
+  - [x] **P3.T2.1:** Update `gd_tools_native_coverage.gd`/`coverage.gd` to consume cached instrumented source when valid and fall back to live instrumentation otherwise; ensure batched suites/workers do not reload/transform every project file per suite.
+  - [x] **P3.T2.2:** Add tests for multi-suite/worker reuse counts, fallback on missing/partial cache, shard parity, and unchanged playtest fallback.
+- [x] **P3.T3: Prove coverage output parity and record startup benchmark** - covers: FR-7, NFR-1
+  - [x] **P3.T3.1:** Add cached-vs-`--no-cache` coverage parity tests across native and playtest paths; benchmark edit-test instrumentation/import stage and record target evidence.
+  - [x] **P3.T3.2:** Record results and methodology in `verification/phase-3.md`.
 
 ## Phase 4: Flat-array coverage hits and linear coverage source builder
 
