@@ -22,7 +22,7 @@ const INSTRUMENTED_CACHE_FILE := "plan.instrumented.json"
 const INSTRUMENTED_CACHE_VERSION := 1
 const TRACKER_NAME := "GdToolsNativeCoverage"
 
-static var _hits: Dictionary = {}
+static var _hits: Array[PackedInt64Array] = []
 static var _active := false
 static var _output_path := ""
 static var _omitted: Array = []
@@ -101,7 +101,17 @@ static func hit(file_id: int, line_id: int) -> void:
 	## Record one instrumented hit when coverage is active.
 	if not _active:
 		return
-	CORE.record_hit(_hits, file_id, line_id)
+	# Hot path: flat packed-array increment inlined to avoid a second static
+	# call per executed line. Mirrors CORE.record_hit.
+	if file_id < 0 or line_id < 0:
+		return
+	if file_id >= _hits.size():
+		_hits.resize(file_id + 1)
+	var file_hits: PackedInt64Array = _hits[file_id]
+	if line_id >= file_hits.size():
+		file_hits.resize(line_id + 1)
+		_hits[file_id] = file_hits
+	_hits[file_id][line_id] = _hits[file_id][line_id] + 1
 
 
 static func hit_ret(file_id: int, line_id: int, value: Variant) -> Variant:
@@ -244,8 +254,7 @@ static func _instrument_file(file_data: Dictionary) -> bool:
 	# instrument at all. Phase 1 verified an empty hits object scores
 	# identically to an absent entry in every renderer, so this reports no
 	# change to any percentage.
-	if not _hits.has(file_id):
-		_hits[file_id] = {}
+	CORE.seed_file(_hits, file_id)
 	_derive_short_arms(file_id, lines)
 	return true
 

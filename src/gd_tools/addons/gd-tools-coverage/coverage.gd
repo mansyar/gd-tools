@@ -44,8 +44,8 @@ const DEFAULT_PLAYTEST_INTERVAL: float = 5.0
 ## ``static func`` bodies, where the autoload node is unreachable —
 ## record into exactly the storage the ``_GDTCoverage`` instance
 ## reads via ``get_hits()``. Instance methods below access the same
-## static dictionaries.
-static var _hits: Dictionary = {}
+## static storage.
+static var _hits: Array[PackedInt64Array] = []
 static var _derived: Dictionary = {}
 
 static var _active: bool = false
@@ -107,7 +107,17 @@ static func hit(file_id: int, line_id: int) -> void:
 	# without) any autoload instance being reachable.
 	if not _active:
 		return
-	CORE.record_hit(_hits, file_id, line_id)
+	# Hot path: flat packed-array increment inlined to avoid a second static
+	# call per executed line. Mirrors CORE.record_hit.
+	if file_id < 0 or line_id < 0:
+		return
+	if file_id >= _hits.size():
+		_hits.resize(file_id + 1)
+	var file_hits: PackedInt64Array = _hits[file_id]
+	if line_id >= file_hits.size():
+		file_hits.resize(line_id + 1)
+		_hits[file_id] = file_hits
+	_hits[file_id][line_id] = _hits[file_id][line_id] + 1
 
 
 static func hit_ret(file_id: int, line_id: int, value: Variant) -> Variant:
@@ -131,7 +141,8 @@ static func hit_bool(file_id: int, true_id: int, false_id: int, value: Variant) 
 	return value
 
 
-func get_hits() -> Dictionary:
+func get_hits() -> Array:
+	## Flat hit table indexed by file id, then point id (PackedInt64Array).
 	return _hits
 
 
@@ -238,7 +249,9 @@ func _write_playtest_snapshot(final: bool = false) -> void:
 		_log_summary(_hits, _playtest_output_path)
 
 
-func _build_coverage_json(hits: Dictionary, omitted: Array = []) -> Dictionary:
+func _build_coverage_json(
+		hits: Array[PackedInt64Array], omitted: Array = []
+) -> Dictionary:
 	# Matches the post-run hook output contract exactly so every
 	# reporter consumes playtest sessions unchanged. Payload assembly
 	# and short-circuit derivation live in the shared core.
@@ -270,11 +283,17 @@ func _write_json(path: String, data: Dictionary) -> bool:
 	return true
 
 
-func _log_summary(hits: Dictionary, output_path: String) -> String:
-	var total_files: int = hits.size()
+func _log_summary(hits: Array[PackedInt64Array], output_path: String) -> String:
+	var total_files: int = 0
 	var total_lines: int = 0
-	for file_id in hits:
-		total_lines += hits[file_id].size()
+	for file_id in range(hits.size()):
+		var file_hits: PackedInt64Array = hits[file_id]
+		if file_hits.is_empty():
+			continue
+		total_files += 1
+		for count in file_hits:
+			if count > 0:
+				total_lines += 1
 	var summary := (
 		"[gd-tools] Coverage summary: %d files, %d lines tracked, output: %s"
 		% [total_files, total_lines, output_path]
@@ -384,8 +403,7 @@ func _instrument_file(file_entry: Dictionary) -> bool:
 	# instrument at all. Phase 1 verified an empty hits object scores
 	# identically to an absent entry in every renderer, so this reports no
 	# change to any percentage.
-	if not _hits.has(file_id):
-		_hits[file_id] = {}
+	CORE.seed_file(_hits, file_id)
 	_derive_short_arms(file_id, lines)
 	return true
 
@@ -400,7 +418,7 @@ func _derive_short_arms(file_id: int, lines: Array) -> void:
 		_derived[file_id] = pairs
 
 
-func _derive_short_hits(hits: Dictionary) -> void:
+func _derive_short_hits(hits: Array[PackedInt64Array]) -> void:
 	## Fold derived short-circuit arm hits into the recorded hit counts.
 	CORE._derive_short_hits(hits, _derived)
 

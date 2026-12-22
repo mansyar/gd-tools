@@ -1447,7 +1447,17 @@ _PLAYTEST_PROBE = (
     '\tvar helper = load("res://scripts/helper.gd").new()\n'
     "\tvar doubled: int = helper.double_value(3)\n"
     "\thelper.double_value(0)\n"
-    "\tvar hits: Dictionary = coverage.get_hits()\n"
+    "\tvar flat_hits: Array = coverage.get_hits()\n"
+    "\tvar hits: Dictionary = {}\n"
+    "\tfor file_id in range(flat_hits.size()):\n"
+    "\t\tvar packed: PackedInt64Array = flat_hits[file_id]\n"
+    "\t\tif packed.is_empty():\n"
+    "\t\t\tcontinue\n"
+    "\t\tvar file_hits: Dictionary = {}\n"
+    "\t\tfor line_id in range(packed.size()):\n"
+    "\t\t\tif packed[line_id] > 0:\n"
+    "\t\t\t\tfile_hits[str(line_id)] = packed[line_id]\n"
+    "\t\thits[str(file_id)] = file_hits\n"
     "\tvar stats: Dictionary = "
     "coverage.get_instrumentation_stats()\n"
     "\tcoverage.set_active(false)\n"
@@ -1750,6 +1760,107 @@ def test_playtest_collector_consumes_cache_for_its_tracker(cache_project):
     assert cached["result"] == live["result"] == 10
     assert cached["doubled"] == live["doubled"] == 6
     assert cached["hits"] == live["hits"]
+
+
+_CORE_PARITY_RUNNER = (
+    "extends SceneTree\n"
+    "\n"
+    "\n"
+    "func _initialize() -> void:\n"
+    '\tvar core = load("res://coverage_core.gd")\n'
+    "\tvar input: Dictionary = JSON.parse_string(\n"
+    '\t\tFileAccess.get_file_as_string("res://parity_cases.json")\n'
+    "\t)\n"
+    "\tvar results := {}\n"
+    "\tfor case in input:\n"
+    "\t\tvar item: Dictionary = input[case]\n"
+    "\t\tresults[case] = core._inject_trackers(\n"
+    '\t\t\tstr(item["source"]), 0, item["lines"], '
+    '\t\t\titem["warning_ignores"], "GdToolsNativeCoverage"\n'
+    "\t\t)\n"
+    '\tprint("CORE_PARITY_JSON:" + JSON.stringify(results))\n'
+    "\tquit(0)\n"
+)
+
+
+def _line_dict(line) -> dict:
+    return {
+        "line": line.line,
+        "id": line.id,
+        "type": line.type,
+        "branch_type": line.branch_type,
+        "operand_span": list(line.operand_span) if line.operand_span else None,
+    }
+
+
+def test_core_injection_matches_python_reference_and_exclusions(
+    tmp_path, godot_bin
+):
+    """The real GDScript core matches instrument_source across fixtures."""
+    sources = {case: source for case, (source, _, _) in CASES.items()}
+    sources["boolop_assert"] = (
+        "extends Node\n\n\nfunc check(a: bool, b: bool) -> void:\n"
+        "\tassert(a and b)\n\tif a or b:\n\t\tprint(a)\n"
+    )
+    sources["exclusion_marker"] = (
+        "extends Node\n\n\nfunc f(a: int) -> void:\n"
+        "\tvar x = 1  # gd-tools: no cover\n\tif a > 0:\n\t\tprint(x)\n"
+    )
+    for case, source in sources.items():
+        (tmp_path / f"{case}.gd").write_text(source, encoding="utf-8")
+    plan = generate_plan(str(tmp_path))
+    by_name = {Path(f.path).name: f for f in plan.files}
+
+    cases_payload = {}
+    expected = {}
+    for case, source in sources.items():
+        entry = by_name[f"{case}.gd"]
+        cases_payload[case] = {
+            "source": source,
+            "lines": [_line_dict(line) for line in entry.lines],
+            "warning_ignores": entry.warning_ignores,
+        }
+        expected[case] = instrument_source(source, replace(entry, file_id=0))
+    assert by_name["exclusion_marker.gd"].excluded_lines == [5]
+
+    (tmp_path / "project.godot").write_text(PROJECT_FILE, encoding="utf-8")
+    (tmp_path / "coverage_core.gd").write_text(
+        _CORE_COLLECTOR.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    (tmp_path / "parity_cases.json").write_text(
+        json.dumps(cases_payload), encoding="utf-8"
+    )
+    (tmp_path / "runner.gd").write_text(_CORE_PARITY_RUNNER, encoding="utf-8")
+
+    output = _run(godot_bin, tmp_path, "--script", "res://runner.gd")
+    results = None
+    for line in reversed(output.splitlines()):
+        if line.startswith("CORE_PARITY_JSON:"):
+            results = json.loads(line[len("CORE_PARITY_JSON:") :])
+            break
+    assert results is not None, f"core runner emitted no result:\n{output}"
+    for case, expected_output in expected.items():
+        assert results[case] == expected_output, (
+            f"GDScript core diverged from instrument_source for '{case}':\n"
+            f"--- core ---\n{results[case]}\n--- python ---\n{expected_output}"
+        )
+    assert "hit(" not in results["exclusion_marker"].split("\n")[4]
+
+
+def test_native_and_playtest_coverage_outputs_match(cache_project, tmp_path):
+    """Native and playtest collectors report identical coverage JSON."""
+    _prepare_cache(cache_project, tracker_name=NATIVE_TRACKER_NAME)
+    _, _, native = _native_probe(cache_project, tmp_path / "native.json")
+    _prepare_cache(cache_project, tracker_name=PLAYTEST_TRACKER_NAME)
+    playtest, _ = _playtest_probe(
+        cache_project,
+        cache_project["project"] / ".gd-tools" / "coverage" / "plan.json",
+    )
+    native_hits = {
+        str(entry["file_id"]): entry["hits"] for entry in native["files"]
+    }
+    assert native_hits == playtest["hits"]
+    assert any(native_hits.values()), "parity must be non-vacuous"
 
 
 @pytest.mark.skipif(

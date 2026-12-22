@@ -10,12 +10,13 @@ extends RefCounted
 ## derivation, payload assembly, and atomic JSON writes exist in
 ## exactly one place.
 ##
-## The core is stateless: collectors own their hit storage, active
-## flag, omitted list, and derived short-arm pairs, and pass the
-## dictionaries in. The only per-collector difference is the tracker
-## symbol injected into instrumented source (``GdToolsCoverage`` for
-## playtest, ``GdToolsNativeCoverage`` for the native runner), which
-## callers pass to the wrapping/injection helpers.
+## The core is stateless: collectors own their flat hit storage
+## (``Array[PackedInt64Array]`` indexed by file and line), active flag,
+## omitted list, and derived short-arm pairs, and pass them in. The only
+## per-collector difference is the tracker symbol injected into
+## instrumented source (``GdToolsCoverage`` for playtest,
+## ``GdToolsNativeCoverage`` for the native runner), which callers pass
+## to the wrapping/injection helpers.
 
 ## Every branch_type the collectors know how to measure. A plan that
 ## carries anything else was produced by a newer plan generator than
@@ -58,13 +59,39 @@ static func _validate_branch_type(line_entry: Dictionary) -> bool:
 	return _is_known_branch_type(str(branch_type))
 
 
-static func record_hit(hits: Dictionary, file_id: int, line_id: int) -> void:
-	## Increment one point in a collector-owned hit dictionary.
-	if not hits.has(file_id):
-		hits[file_id] = {}
-	if not hits[file_id].has(line_id):
-		hits[file_id][line_id] = 0
-	hits[file_id][line_id] += 1
+static func seed_file(hits: Array[PackedInt64Array], file_id: int) -> void:
+	## Ensure a tracked file exists in the flat hit table.
+	##
+	## An instrumented-but-unexecuted file must still appear in the payload
+	## (as an empty hits object), so it is seeded with a one-slot zero array.
+	## Untouched file ids stay zero-length and are skipped at serialization.
+	if file_id < 0:
+		return
+	if file_id >= hits.size():
+		hits.resize(file_id + 1)
+	if hits[file_id].is_empty():
+		var seeded := PackedInt64Array()
+		seeded.resize(1)
+		hits[file_id] = seeded
+
+
+static func record_hit(
+		hits: Array[PackedInt64Array], file_id: int, line_id: int
+) -> void:
+	## Increment one point in a collector-owned flat packed hit table.
+	##
+	## The outer array is indexed by file id and each inner PackedInt64Array
+	## by point id, so a hot hit is two bounds checks and one increment
+	## instead of three nested dictionary lookups.
+	if file_id < 0 or line_id < 0:
+		return
+	if file_id >= hits.size():
+		hits.resize(file_id + 1)
+	var file_hits: PackedInt64Array = hits[file_id]
+	if line_id >= file_hits.size():
+		file_hits.resize(line_id + 1)
+	file_hits[line_id] = file_hits[line_id] + 1
+	hits[file_id] = file_hits
 
 
 static func _derive_short_arms(lines: Array) -> Dictionary:
@@ -106,38 +133,65 @@ static func _derive_short_arms(lines: Array) -> Dictionary:
 	return pairs
 
 
-static func _derive_short_hits(hits: Dictionary, derived: Dictionary) -> void:
-	## Fold derived short-circuit arm hits into the recorded hit counts.
+static func _derive_short_hits(
+		hits: Array[PackedInt64Array], derived: Dictionary
+) -> void:
+	## Fold derived short-circuit arm hits into the flat hit table.
 	##
 	## ``short = site - right`` clamped at zero: a negative result would
 	## mean the wrap double-fired, which is a defect, not a measurement.
-	for file_id in derived:
-		if not hits.has(file_id):
+	for file_key in derived:
+		var file_id := int(file_key)
+		if file_id < 0 or file_id >= hits.size():
 			continue
-		var pairs: Dictionary = derived[file_id]
-		for short_id in pairs:
-			var site_hits := int(hits[file_id].get(pairs[short_id][0], 0))
-			var right_hits := int(hits[file_id].get(pairs[short_id][1], 0))
+		var file_hits: PackedInt64Array = hits[file_id]
+		if file_hits.is_empty():
+			continue
+		var pairs: Dictionary = derived[file_key]
+		for short_key in pairs:
+			var pair: Array = pairs[short_key]
+			var site_id := int(pair[0])
+			var right_id := int(pair[1])
+			var site_hits := (
+				file_hits[site_id]
+				if site_id >= 0 and site_id < file_hits.size()
+				else 0
+			)
+			var right_hits := (
+				file_hits[right_id]
+				if right_id >= 0 and right_id < file_hits.size()
+				else 0
+			)
 			var short_hits := maxi(0, site_hits - right_hits)
 			if short_hits > 0:
-				hits[file_id][short_id] = short_hits
+				var short_id := int(short_key)
+				if short_id >= file_hits.size():
+					file_hits.resize(short_id + 1)
+				file_hits[short_id] = short_hits
+		hits[file_id] = file_hits
 
 
 static func build_coverage_json(
-		hits: Dictionary, omitted: Array = [], derived: Dictionary = {}
+		hits: Array[PackedInt64Array], omitted: Array = [], derived: Dictionary = {}
 ) -> Dictionary:
 	## Assemble the coverage output payload shared by every collector.
 	##
-	## Matches the post-run hook output contract exactly so every
-	## reporter consumes native, playtest, and hook sessions unchanged.
+	## Flat packed hit tables serialize to the same per-file ``hits`` object
+	## schema every reporter consumes. Files are emitted in file-id order;
+	## untouched slots and zero-count lines are omitted, while a seeded
+	## instrumented file with no hits still appears with an empty object.
 	var files: Array = []
 	_derive_short_hits(hits, derived)
-	for file_id in hits:
-		var file_hits: Dictionary = hits[file_id]
+	for file_id in range(hits.size()):
+		var file_hits: PackedInt64Array = hits[file_id]
+		if file_hits.is_empty():
+			continue
 		var hits_dict: Dictionary = {}
-		for line_id in file_hits:
-			hits_dict[str(line_id)] = file_hits[line_id]
-		files.append({"file_id": int(file_id), "hits": hits_dict})
+		for line_id in range(file_hits.size()):
+			var count := file_hits[line_id]
+			if count > 0:
+				hits_dict[str(line_id)] = count
+		files.append({"file_id": file_id, "hits": hits_dict})
 	var data := {
 		"version": 1,
 		"generated_at": Time.get_datetime_string_from_system(true, false) + "Z",
@@ -336,8 +390,15 @@ static func _inject_trackers(
 			+ '@warning_ignore("%s") ' % warning
 			+ line.substr(indent.length())
 		)
-	var entries: Array = lines.duplicate(true)
+	var entries: Array = lines.duplicate()
 	entries.sort_custom(func(a, b): return int(a["line"]) > int(b["line"]))
+	# Linear builder: collect tracker lines per insertion index instead of
+	# shifting the line array with insert() on every point (O(lines^2)),
+	# then assemble once in a forward pass below.
+	var insertions: Array = []
+	insertions.resize(source_lines.size() + 1)
+	for index in range(insertions.size()):
+		insertions[index] = PackedStringArray()
 	for entry in entries:
 		# Ternary and boolean-operator arms are instrumented by wrapping
 		# their operand text (see _wrap_expression_operands); a
@@ -388,22 +449,62 @@ static func _inject_trackers(
 			file_id,
 			int(entry["id"]),
 		]
-		source_lines.insert(insert_index, tracker)
-	return "\n".join(source_lines)
+		insertions[insert_index].append(tracker)
+	return _assemble_instrumented_lines(source_lines, insertions)
+
+
+static func _assemble_instrumented_lines(
+		source_lines: PackedStringArray, insertions: Array
+) -> String:
+	## Assemble original lines and per-index tracker insertions in one pass.
+	##
+	## Entries are processed from the last line upward; an insertion that
+	## arrived later at the same index used to be placed before earlier ones
+	## by ``PackedStringArray.insert``, so each bucket is emitted in reverse.
+	var output := PackedStringArray()
+	var line_count := source_lines.size()
+	for index in range(line_count + 1):
+		var pending: PackedStringArray = insertions[index]
+		for pending_index in range(pending.size() - 1, -1, -1):
+			output.append(pending[pending_index])
+		if index < line_count:
+			output.append(source_lines[index])
+	return "\n".join(output)
+
+
+static func _compute_line_offsets(source: String) -> PackedInt64Array:
+	## Character offset of each source line start, computed once per source.
+	var offsets := PackedInt64Array()
+	offsets.append(0)
+	var length := source.length()
+	var index := 0
+	while index < length:
+		if source.unicode_at(index) == 10:
+			offsets.append(index + 1)
+		index += 1
+	return offsets
+
+
+static func _offset_from_offsets(
+		source_length: int,
+		line_offsets: PackedInt64Array,
+		line: int,
+		col: int
+) -> int:
+	## Absolute offset from a precomputed line-offset table, in O(1).
+	if line < 1 or line > line_offsets.size() or col < 1:
+		return -1
+	var target := int(line_offsets[line - 1]) + (col - 1)
+	if target > source_length:
+		return -1
+	return target
 
 
 static func _offset_of(source: String, line: int, col: int) -> int:
 	## Absolute character offset of a 1-based line/column position, or -1.
-	var source_lines := source.split("\n")
-	if line < 1 or line > source_lines.size() or col < 1:
-		return -1
-	var offset := 0
-	for i in range(line - 1):
-		offset += source_lines[i].length() + 1
-	var target := offset + (col - 1)
-	if target > source.length():
-		return -1
-	return target
+	return _offset_from_offsets(
+		source.length(), _compute_line_offsets(source), line, col
+	)
 
 
 static func _wrap_expression_operands(
@@ -426,6 +527,8 @@ static func _wrap_expression_operands(
 	## hit_bool wrap that records exactly one arm per evaluation.
 	var spans: Array = []
 	var assert_pairs: Dictionary = {}
+	var line_offsets := _compute_line_offsets(source)
+	var source_length := source.length()
 	for entry in lines:
 		var branch_type := str(entry.get("branch_type", ""))
 		var span: Variant = entry.get("operand_span")
@@ -441,9 +544,9 @@ static func _wrap_expression_operands(
 				}
 			assert_pairs[key][branch_type] = int(entry["id"])
 			continue
-		var start := _offset_of(source, int(span[0]), int(span[1]))
-		var end := _offset_of(source, int(span[2]), int(span[3]))
-		if start < 0 or end < 0 or start >= end or end > source.length():
+		var start := _offset_from_offsets(source_length, line_offsets, int(span[0]), int(span[1]))
+		var end := _offset_from_offsets(source_length, line_offsets, int(span[2]), int(span[3]))
+		if start < 0 or end < 0 or start >= end or end > source_length:
 			# Fail open: an unusable span leaves the arm uninstrumented
 			# rather than corrupting the source.
 			continue
@@ -454,9 +557,9 @@ static func _wrap_expression_operands(
 			# Fail open: an incomplete pair leaves the assert uninstrumented.
 			continue
 		var span: Array = pair["span"]
-		var start := _offset_of(source, int(span[0]), int(span[1]))
-		var end := _offset_of(source, int(span[2]), int(span[3]))
-		if start < 0 or end < 0 or start >= end or end > source.length():
+		var start := _offset_from_offsets(source_length, line_offsets, int(span[0]), int(span[1]))
+		var end := _offset_from_offsets(source_length, line_offsets, int(span[2]), int(span[3]))
+		if start < 0 or end < 0 or start >= end or end > source_length:
 			continue
 		spans.append({
 			"start": start,
@@ -488,8 +591,26 @@ static func _wrap_spans(
 	##
 	## Spans are sorted ascending by start (outer span before inner on a
 	## tie), so a span's children are the following entries fully contained
-	## in it; they are wrapped recursively inside the operand text.
-	var result := ""
+	## in it; they are wrapped recursively inside the operand text. Chunks
+	## are appended to one shared builder so the result is assembled in a
+	## single linear pass (no repeated ``result +=`` string growth).
+	var parts := PackedStringArray()
+	_append_wrapped_spans(
+		source, file_id, spans, index, from, to, tracker_name, parts
+	)
+	return "".join(parts)
+
+
+static func _append_wrapped_spans(
+		source: String,
+		file_id: int,
+		spans: Array,
+		index: int,
+		from: int,
+		to: int,
+		tracker_name: String,
+		parts: PackedStringArray
+) -> void:
 	var cursor := from
 	var i := index
 	while i < spans.size():
@@ -506,26 +627,28 @@ static func _wrap_spans(
 		while j < spans.size() and int(spans[j]["end"]) <= end:
 			children.append(spans[j])
 			j += 1
-		result += source.substr(cursor, start - cursor)
-		var operand := _wrap_spans(
-			source, file_id, children, 0, start, end, tracker_name
-		)
+		parts.append(source.substr(cursor, start - cursor))
 		if str(span.get("kind", "ret")) == "bool":
-			result += "%s.hit_bool(%d, %d, %d, %s)" % [
+			parts.append("%s.hit_bool(%d, %d, %d, " % [
 				tracker_name,
 				file_id,
 				int(span["true_id"]),
 				int(span["false_id"]),
-				operand,
-			]
+			])
+			_append_wrapped_spans(
+				source, file_id, children, 0, start, end, tracker_name, parts
+			)
+			parts.append(")")
 		else:
-			result += "%s.hit_ret(%d, %d, %s)" % [
+			parts.append("%s.hit_ret(%d, %d, " % [
 				tracker_name,
 				file_id,
 				int(span["id"]),
-				operand,
-			]
+			])
+			_append_wrapped_spans(
+				source, file_id, children, 0, start, end, tracker_name, parts
+			)
+			parts.append(")")
 		cursor = end
 		i = j
-	result += source.substr(cursor, to - cursor)
-	return result
+	parts.append(source.substr(cursor, to - cursor))
