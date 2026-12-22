@@ -1,8 +1,8 @@
 # Testing Strategy: gd-tools
 
-**Version:** 0.2.0 (draft)
+**Version:** 1.0.0 (2026-12-22)
 **Date:** 2026-12-22
-**Status:** Describes the pytest suite; native runtime execution, caching, coverage behavior, and opt-in benchmarks are documented in §5 and §6.1
+**Status:** Current — describes the pytest suite; native runtime execution, caching, coverage behavior, and opt-in benchmarks are documented in §5 and §6.1
 
 ---
 

@@ -22,7 +22,6 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-26 | Batched multi-suite native test workers, smart import cache, and flat-array coverage collector (docs/PERFORMANCE_ROADMAP.md#rm-26) | feature | high | — | — | user |
 | RM-29 | Wire incremental DependencyGraph into watch mode with regex parser and disk cache (docs/PERFORMANCE_ROADMAP.md#rm-29) | refactor | high | — | — | user |
 | RM-15 | Publish reusable cached GitHub Action (setup-gd-tools) | feature | medium | RM-7 | — | user |
 | RM-31 | Add Python static preflight fast-path for standard unit suites (docs/PERFORMANCE_ROADMAP.md#rm-31) | refactor | medium | RM-26 | — | user |
