@@ -163,6 +163,7 @@ def _run_with_status_map(tmp_path, suites, statuses, *, exitfirst, **kwargs):
             suites,
             godot_binary="godot",
             exitfirst=exitfirst,
+            isolate="suite",
             **kwargs,
         )
     return result, calls
@@ -310,6 +311,7 @@ def test_exitfirst_parallel_stops_dispatch_and_drains_inflight(tmp_path):
             godot_binary="godot",
             parallel=2,
             exitfirst=True,
+            isolate="suite",
         )
 
     assert sorted(calls) == ["ASuite", "BSuite"]
@@ -386,6 +388,7 @@ def test_exitfirst_still_merges_coverage_from_drained_suites(tmp_path):
             suites,
             godot_binary="godot",
             exitfirst=True,
+            isolate="suite",
             coverage=NativeCoverage(
                 enabled=True,
                 plan_path=plan_path,
@@ -471,6 +474,7 @@ def test_exitfirst_publishes_artifact_index_with_unstarted_suites(tmp_path):
             godot_binary="godot",
             artifact_layout=layout,
             exitfirst=True,
+            isolate="suite",
         )
 
     assert result.status == "failed"

@@ -26,8 +26,13 @@ NATIVE_FIXTURE = (
 SUITE_COUNT = 6
 
 
+SRC_DIR = Path(__file__).resolve().parents[2] / "src"
+
+
 def _gd_tools_command() -> list[str]:
-    """Use the installed CLI entry point when available."""
+    """Run this checkout's package, falling back to an installed CLI."""
+    if (SRC_DIR / "gd_tools").is_dir():
+        return [sys.executable, "-m", "gd_tools"]
     bin_dir = Path(sys.executable).parent
     for name in ("gd-tools.exe", "gd-tools"):
         candidate = bin_dir / name
@@ -49,6 +54,12 @@ def _run_cli(
             "GD_TOOLS_NO_UPDATE_CHECK": "1",
             "PYTHONIOENCODING": "utf-8",
         }
+    )
+    inherited_pythonpath = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = (
+        f"{SRC_DIR}{os.pathsep}{inherited_pythonpath}"
+        if inherited_pythonpath
+        else str(SRC_DIR)
     )
     return subprocess.run(
         [*_gd_tools_command(), *args],

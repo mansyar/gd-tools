@@ -142,6 +142,7 @@ def test_interrupt_publishes_incomplete_index_and_stops(tmp_path):
                 [_suite("FirstSuite"), _suite("SecondSuite")],
                 godot_binary="godot",
                 artifact_layout=layout,
+                isolate="suite",
             )
 
     assert excinfo.value.exit_code == 130
@@ -178,6 +179,7 @@ def test_interrupt_after_completed_suite_keeps_attempted_suites(tmp_path):
                 [_suite("FirstSuite"), _suite("SecondSuite")],
                 godot_binary="godot",
                 artifact_layout=layout,
+                isolate="suite",
             )
 
     index = json.loads(layout.index_path.read_text(encoding="utf-8"))

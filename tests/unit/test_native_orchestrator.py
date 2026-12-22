@@ -77,18 +77,43 @@ def _write_result(
     )
 
 
-def test_run_native_tests_uses_one_process_per_suite(tmp_path):
-    """Each suite gets its own manifest and Godot process."""
+def test_run_native_tests_batches_compatible_suites_by_default(tmp_path):
+    """Compatible headless unit suites share one worker process by default."""
     calls = []
 
     def fake_run(args, **kwargs):
-        calls.append((args, kwargs))
+        calls.append(args)
         manifest = json.loads(
             Path(kwargs["env"]["GD_TOOLS_NATIVE_MANIFEST"]).read_text()
         )
+        assert [suite["name"] for suite in manifest["suites"]] == [
+            "FirstSuite",
+            "SecondSuite",
+        ]
+        assert "GD_TOOLS_SUITE_NAME" not in kwargs["env"]
         result_path = Path(kwargs["env"]["GD_TOOLS_NATIVE_RESULT"])
-        _write_result(result_path)
-        assert len(manifest["suites"]) == 1
+        result_path.write_text(
+            json.dumps(
+                {
+                    "protocol_version": 4,
+                    "run_id": "test-run",
+                    "status": "passed",
+                    "tests": [
+                        {
+                            "suite": suite["name"],
+                            "name": "test_example",
+                            "status": "passed",
+                            "duration_seconds": 0.01,
+                            "attempts": 1,
+                            "message": "",
+                            "diagnostics": {},
+                        }
+                        for suite in manifest["suites"]
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
         return CompletedProcess(args, 0, "stdout", "stderr")
 
     with patch(
@@ -101,10 +126,13 @@ def test_run_native_tests_uses_one_process_per_suite(tmp_path):
             godot_binary="godot",
         )
 
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert result.status == "passed"
-    assert len(result.tests) == 2
-    assert all("--headless" in call[0] for call in calls)
+    assert [test.suite for test in result.tests] == [
+        "FirstSuite",
+        "SecondSuite",
+    ]
+    assert "--headless" in calls[0]
 
 
 def test_bridge_suite_manifest_declares_suite_runtime(tmp_path):
@@ -436,6 +464,7 @@ def test_index_omitted_is_union_across_suites(tmp_path):
             [_suite("FirstSuite"), _suite("SecondSuite")],
             godot_binary="godot",
             artifact_layout=layout,
+            isolate="suite",
         )
 
     index = json.loads(layout.index_path.read_text(encoding="utf-8"))
@@ -545,7 +574,10 @@ def test_run_native_tests_continues_after_process_failure(tmp_path):
 
     def fake_run(args, **kwargs):
         calls.append(args)
-        if len(calls) == 1:
+        manifest = json.loads(
+            Path(kwargs["env"]["GD_TOOLS_NATIVE_MANIFEST"]).read_text()
+        )
+        if manifest["suites"][0]["name"] == "BrokenSuite":
             return CompletedProcess(args, 2, "startup failed", "missing runner")
 
         result_path = Path(kwargs["env"]["GD_TOOLS_NATIVE_RESULT"])
@@ -560,9 +592,11 @@ def test_run_native_tests_continues_after_process_failure(tmp_path):
             tmp_path,
             [_suite("BrokenSuite"), _suite("WorkingSuite")],
             godot_binary="godot",
+            isolate="suite",
         )
 
-    assert len(calls) == 2
+    # The failed suite gets one isolated retry before the error is reported.
+    assert len(calls) == 3
     assert result.status == "error"
     assert result.tests[0].status == "error"
     assert result.tests[1].status == "passed"
@@ -634,6 +668,7 @@ def test_run_native_tests_merges_coverage_shards(tmp_path):
                 plan_path=plan_path,
                 output_path=final_coverage,
             ),
+            isolate="suite",
         )
 
     merged = json.loads(final_coverage.read_text(encoding="utf-8"))
@@ -790,6 +825,7 @@ def test_parallel_runs_suites_concurrently(tmp_path):
             [_suite("FirstSuite"), _suite("SecondSuite")],
             godot_binary="godot",
             parallel=2,
+            isolate="suite",
         )
 
     assert sorted(calls) == ["FirstSuite", "SecondSuite"]
@@ -831,6 +867,7 @@ def test_parallel_bounded_worker_pool(tmp_path):
             [_suite("FirstSuite"), _suite("SecondSuite"), _suite("ThirdSuite")],
             godot_binary="godot",
             parallel=2,
+            isolate="suite",
         )
 
     assert state["peak"] == 2
@@ -866,6 +903,7 @@ def test_parallel_results_in_discovery_order(tmp_path):
             ],
             godot_binary="godot",
             parallel=3,
+            isolate="suite",
         )
 
     assert [test.suite for test in result.tests] == [
@@ -895,6 +933,7 @@ def test_parallel_failure_does_not_cancel_other_suites(tmp_path):
             [_suite("FirstSuite"), _suite("SecondSuite")],
             godot_binary="godot",
             parallel=2,
+            isolate="suite",
         )
 
     assert result.status == "failed"
@@ -918,9 +957,11 @@ def test_parallel_matches_sequential_results(tmp_path):
         "gd_tools.native_test.orchestrator._spawn_process",
         side_effect=_spawn_adapter(fake_run),
     ):
-        sequential = run_native_tests(tmp_path, suites, godot_binary="godot")
+        sequential = run_native_tests(
+            tmp_path, suites, godot_binary="godot", isolate="suite"
+        )
         parallel = run_native_tests(
-            tmp_path, suites, godot_binary="godot", parallel=2
+            tmp_path, suites, godot_binary="godot", parallel=2, isolate="suite"
         )
 
     assert parallel.status == sequential.status
@@ -970,7 +1011,11 @@ def test_parallel_coverage_matches_sequential_merge(tmp_path):
         side_effect=_spawn_adapter(fake_run),
     ):
         sequential = run_native_tests(
-            tmp_path, suites, godot_binary="godot", **coverage_kwargs
+            tmp_path,
+            suites,
+            godot_binary="godot",
+            isolate="suite",
+            **coverage_kwargs,
         )
         sequential_report = json.loads(
             sequential.coverage_data_path.read_text(encoding="utf-8")
@@ -980,6 +1025,7 @@ def test_parallel_coverage_matches_sequential_merge(tmp_path):
             suites,
             godot_binary="godot",
             parallel=2,
+            isolate="suite",
             **coverage_kwargs,
         )
         parallel_report = json.loads(
@@ -1018,6 +1064,7 @@ def test_parallel_one_runs_suites_in_discovery_order(tmp_path):
             [_suite("FirstSuite"), _suite("SecondSuite")],
             godot_binary="godot",
             parallel=1,
+            isolate="suite",
         )
 
     assert calls == ["FirstSuite", "SecondSuite"]
@@ -1079,9 +1126,15 @@ def test_parallel_timeout_fails_suite_and_queue_continues(tmp_path):
             godot_binary="godot",
             process_timeout=60,
             parallel=2,
+            isolate="suite",
         )
 
-    assert sorted(calls) == ["FirstSuite", "SecondSuite", "ThirdSuite"]
+    assert sorted(calls) == [
+        "FirstSuite",
+        "FirstSuite",
+        "SecondSuite",
+        "ThirdSuite",
+    ]
     timeout_tests = [t for t in result.tests if t.suite == "FirstSuite"]
     assert len(timeout_tests) == 1
     assert timeout_tests[0].status == "error"
@@ -1117,6 +1170,7 @@ def test_parallel_timeouts_are_independent_per_suite(tmp_path):
             godot_binary="godot",
             process_timeout=60,
             parallel=2,
+            isolate="suite",
         )
 
     error_suites = [t.suite for t in result.tests if t.status == "error"]
@@ -1144,6 +1198,7 @@ def test_parallel_crashed_suite_does_not_block_queue(tmp_path):
             [_suite("FirstSuite"), _suite("SecondSuite")],
             godot_binary="godot",
             parallel=2,
+            isolate="suite",
         )
 
     assert result.status == "error"
@@ -1178,6 +1233,7 @@ def test_parallel_junit_xml_preserves_discovery_order(tmp_path):
             [_suite("FirstSuite"), _suite("SecondSuite")],
             godot_binary="godot",
             parallel=2,
+            isolate="suite",
         )
 
     junit_path = tmp_path / "results.xml"
@@ -1367,6 +1423,7 @@ def test_run_native_tests_interrupt_kills_processes_and_publishes_incomplete(
                 [_suite("FirstSuite"), _suite("SecondSuite")],
                 godot_binary="godot",
                 artifact_layout=layout,
+                isolate="suite",
             )
 
     assert excinfo.value.exit_code == 130
@@ -1414,26 +1471,26 @@ def test_run_native_tests_parallel_interrupt_stops_dispatch_and_kills(
     shutdown_calls = []
 
     class _FakeFuture:
-        def __init__(self, args, raise_interrupt):
-            self._args = args
+        def __init__(self, batch, context, raise_interrupt):
+            self._batch = batch
+            self._context = context
             self._raise_interrupt = raise_interrupt
 
         def result(self):
-            index, _suite_obj, context = self._args
-            context.registry.add(_FakeProcess(pid=800 + index))
+            index = self._batch.index
+            self._context.registry.add(_FakeProcess(pid=800 + index))
             if self._raise_interrupt:
                 raise KeyboardInterrupt
-            return _SuiteOutcome(tests=[])
+            return [(self._batch.suite_indices[0], _SuiteOutcome(tests=[]))]
 
     class _FakeExecutor:
         def __init__(self, max_workers=None):
             self.max_workers = max_workers
 
-        def submit(self, fn, *args):
-            # First suite completes; the second is in flight when the
+        def submit(self, fn, batch, context):
+            # First batch completes; the second is in flight when the
             # interrupt reaches the dispatch loop.
-            index = args[0]
-            return _FakeFuture(args, raise_interrupt=index == 1)
+            return _FakeFuture(batch, context, raise_interrupt=batch.index == 1)
 
         def shutdown(self, wait=False, cancel_futures=False):
             shutdown_calls.append((wait, cancel_futures))
@@ -1458,6 +1515,7 @@ def test_run_native_tests_parallel_interrupt_stops_dispatch_and_kills(
                 [_suite("FirstSuite"), _suite("SecondSuite")],
                 godot_binary="godot",
                 parallel=2,
+                isolate="suite",
             )
 
     assert excinfo.value.exit_code == 130
@@ -1534,6 +1592,7 @@ def test_suite_env_carries_suite_name_and_worker_slot(tmp_path):
             tmp_path,
             [_suite("FirstSuite"), _suite("SecondSuite")],
             godot_binary="godot",
+            isolate="suite",
         )
 
     assert [env["GD_TOOLS_SUITE_NAME"] for env in envs] == [
@@ -1703,6 +1762,7 @@ def test_worker_slot_cycles_across_pool(tmp_path):
             ],
             godot_binary="godot",
             parallel=2,
+            isolate="suite",
         )
 
     slots = sorted(
@@ -1756,6 +1816,7 @@ def test_parallel_interrupt_with_real_executor_kills_in_flight(tmp_path):
             [_suite("FirstSuite"), _suite("SecondSuite")],
             godot_binary="godot",
             parallel=2,
+            isolate="suite",
         )
 
     assert excinfo.value.exit_code == 130

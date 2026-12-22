@@ -97,6 +97,7 @@ def run_native_test_command(
     random_order: bool = False,
     seed: int | None = None,
     strict_orphans: bool = False,
+    isolate: str | None = None,
 ) -> TestResult:
     """Run native tests and return the existing CLI-facing result model.
 
@@ -137,6 +138,7 @@ def run_native_test_command(
             random_order=random_order,
             seed=seed,
             strict_orphans=strict_orphans,
+            isolate=isolate,
         )
     finally:
         if previous_sigterm is not None:
@@ -175,6 +177,7 @@ def _run_native_test_command(
     random_order: bool = False,
     seed: int | None = None,
     strict_orphans: bool = False,
+    isolate: str | None = None,
 ) -> TestResult:
     """Run native tests and return the existing CLI-facing result model.
 
@@ -345,7 +348,23 @@ def _run_native_test_command(
         # run as incomplete so it is never mistaken for a finished one.
         _report_interrupted_run(artifact_layout)
         raise
-    suites = preflight_result.suites
+    discovered_metadata = {
+        suite.name: (suite.isolated, suite.integration_declared)
+        for suite in suites
+    }
+    suites = []
+    for resolved_suite in preflight_result.suites:
+        metadata = discovered_metadata.get(resolved_suite.name)
+        if metadata is not None:
+            isolated, integration_declared = metadata
+            updates: dict[str, bool] = {}
+            if isolated and not resolved_suite.isolated:
+                updates["isolated"] = True
+            if integration_declared and not resolved_suite.integration_declared:
+                updates["integration_declared"] = True
+            if updates:
+                resolved_suite = resolved_suite.model_copy(update=updates)
+        suites.append(resolved_suite)
 
     # Ordering is applied after the preflight, so the manifest the runner
     # dispatches carries shuffled method order while preflight itself still
@@ -388,6 +407,7 @@ def _run_native_test_command(
             snapshot_check=snapshot_check,
             exitfirst=exitfirst,
             strict_orphans=strict_orphans,
+            isolate=isolate,
             random_seed=(
                 random_order_result.seed
                 if random_order_result is not None

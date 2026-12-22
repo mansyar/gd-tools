@@ -289,3 +289,127 @@ def test_discovery_case_selector_requires_bracket_suffix(tmp_path):
     )
 
     assert suites == []
+
+
+def test_discovery_absent_isolated_marker_is_batch_eligible(tmp_path):
+    """No marker means a plain headless unit suite stays batch-eligible."""
+    (tmp_path / "project.godot").touch()
+    _native_suite(tmp_path / "test" / "example_test.gd")
+
+    suites = discover_native_suites(tmp_path, test_dirs=["test"])
+
+    assert len(suites) == 1
+    assert suites[0].isolated is False
+    assert suites[0].integration_declared is False
+    assert suites[0].batch_eligible is True
+
+
+@pytest.mark.parametrize(
+    ("declaration", "expected_isolated"),
+    [
+        ("const ISOLATED = true", True),
+        ("const ISOLATED = false", False),
+        ("var ISOLATED = true", True),
+        ("const ISOLATED = 1", True),
+        ('const ISOLATED = "yes"', True),
+        ("const ISOLATED = true # marker", True),
+        ("const ISOLATED = FALSE", True),
+        ("const ISOLATED", True),
+        ("const ISOLATED =", True),
+    ],
+)
+def test_discovery_parses_isolated_markers_conservatively(
+    tmp_path, declaration, expected_isolated
+):
+    """Only an explicit false leaves the suite batch-eligible."""
+    (tmp_path / "project.godot").touch()
+    _write(
+        tmp_path / "test" / "marker_test.gd",
+        f"""extends GdToolsTest
+class_name MarkerSuite
+{declaration}
+
+func test_marker() -> void:
+    pass
+""",
+    )
+
+    suites = discover_native_suites(tmp_path, test_dirs=["test"])
+
+    assert len(suites) == 1
+    assert suites[0].isolated is expected_isolated
+    assert suites[0].batch_eligible is (not expected_isolated)
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "const INTEGRATION = {}",
+        'const INTEGRATION = {"scene": "res://main.tscn"}',
+        "var INTEGRATION = {}",
+    ],
+)
+def test_discovery_marks_integration_declarations_isolated(
+    tmp_path, declaration
+):
+    """Declared integration metadata keeps a suite out of shared batches."""
+    (tmp_path / "project.godot").touch()
+    _write(
+        tmp_path / "test" / "integration_test.gd",
+        f"""extends GdToolsTest
+class_name IntegrationMarkerSuite
+{declaration}
+
+func test_integration() -> void:
+    pass
+""",
+    )
+
+    suites = discover_native_suites(tmp_path, test_dirs=["test"])
+
+    assert len(suites) == 1
+    assert suites[0].integration_declared is True
+    assert suites[0].isolated is False
+    assert suites[0].batch_eligible is False
+
+
+def test_discovery_mixed_unit_and_integration_selection_keeps_eligibility(
+    tmp_path,
+):
+    """Mixed discovery results carry per-suite batch eligibility metadata."""
+    (tmp_path / "project.godot").touch()
+    for filename, class_name, marker in [
+        ("unit_a_test.gd", "UnitA", "const ISOLATED = false"),
+        ("isolated_b_test.gd", "IsolatedB", "const ISOLATED = true"),
+        (
+            "integration_c_test.gd",
+            "IntegrationC",
+            'const INTEGRATION = {"scene": "res://main.tscn"}',
+        ),
+        ("unit_d_test.gd", "UnitD", ""),
+    ]:
+        _write(
+            tmp_path / "test" / filename,
+            f"""extends GdToolsTest
+class_name {class_name}
+{marker}
+
+func test_ok() -> void:
+    pass
+""",
+        )
+
+    suites = discover_native_suites(tmp_path, test_dirs=["test"])
+    assert [(suite.name, suite.batch_eligible) for suite in suites] == [
+        ("IntegrationC", False),
+        ("IsolatedB", False),
+        ("UnitA", True),
+        ("UnitD", True),
+    ]
+
+    filtered = discover_native_suites(
+        tmp_path, test_dirs=["test"], suite="IsolatedB"
+    )
+    assert len(filtered) == 1
+    assert filtered[0].isolated is True
+    assert filtered[0].batch_eligible is False

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import signal
 import subprocess
@@ -18,7 +19,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from gd_tools.atomic_io import atomic_write_json
+from gd_tools.atomic_io import atomic_write_json, atomic_write_text
 from gd_tools.errors import NativeInterruptError
 from gd_tools.native_test.artifacts import (
     ArtifactPublishError,
@@ -35,8 +36,14 @@ from gd_tools.native_test.protocol import (
     NativeTestResult,
     write_json_atomic,
 )
+from gd_tools.output import print_verbose
 
 DEFAULT_RUNNER_SCRIPT = "res://addons/gd-tools-test/gd_tools_test_runner.gd"
+# Heuristic maximum number of compatible suites per worker batch. The default
+# worker pool size is K = min(cpu_count, ceil(N / DEFAULT_BATCH_SIZE)) (at least
+# 1); an explicit --parallel N caps the pool at N concurrent workers.
+DEFAULT_BATCH_SIZE = 12
+ISOLATE_SUITE = "suite"
 
 
 class _ProcessRegistry:
@@ -203,6 +210,172 @@ class _SuiteOutcome:
     coverage_shard: Path | None = None
     engine_warnings: list[str] = field(default_factory=list)
     coverage_omissions: list[dict[str, Any]] = field(default_factory=list)
+    # Set only for worker infrastructure failures (timeout, crash before a
+    # result, protocol/result failure). Test failures and runner-reported
+    # suite errors are valid results and are never retried as crashes.
+    retryable: bool = False
+
+
+@dataclass(frozen=True)
+class NativeBatch:
+    """One deterministic worker invocation in the batch plan."""
+
+    index: int
+    suite_indices: tuple[int, ...]
+    suites: tuple[NativeSuite, ...]
+    isolated: bool
+    worker_slot: int
+
+
+def default_worker_count(
+    suite_count: int,
+    *,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    cpu_count: int | None = None,
+    parallel: int | None = None,
+) -> int:
+    """Return the effective worker count for a run.
+
+    When ``parallel`` is omitted the default is
+    ``K = min(cpu_count, ceil(suite_count / batch_size))`` with a floor of 1
+    (including the zero-suite edge). When ``parallel`` is supplied it caps the
+    worker pool at ``min(cpu_count, parallel, suite_count)`` (at least 1), so
+    an explicit ``--parallel N`` can still spread small suite sets across up to
+    N workers while never exceeding the cap. ``--parallel 1`` always yields one
+    worker, which may batch compatible suites in a single process.
+    """
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1")
+    cpus = (os.cpu_count() or 1) if cpu_count is None else cpu_count
+    cpus = max(1, cpus)
+    if suite_count <= 0:
+        return 1
+    if parallel is None:
+        workers = min(cpus, math.ceil(suite_count / batch_size))
+        return max(1, workers)
+    return max(1, min(cpus, max(1, parallel), suite_count))
+
+
+def plan_native_batches(
+    suites: list[NativeSuite],
+    *,
+    parallel: int | None = None,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    cpu_count: int | None = None,
+    isolate: str | bool | None = None,
+) -> list[NativeBatch]:
+    """Group compatible headless unit suites into deterministic batches.
+
+    Batch-eligible suites are flattened in discovery order and split into
+    consecutive chunks of at most ``batch_size`` suites. Suites that require
+    isolation (``isolated``/``ISOLATED``, declared integration metadata,
+    scene/resource/windowed configuration, non-native runtime, or
+    ``isolate="suite"``) each become their own singleton work item. Work items
+    are ordered by their first discovery index so execution and fail-fast
+    decisions are deterministic.
+    """
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1")
+    suite_total = len(suites)
+    if suite_total == 0:
+        return []
+    workers = default_worker_count(
+        suite_total,
+        batch_size=batch_size,
+        cpu_count=cpu_count,
+        parallel=parallel,
+    )
+    force_isolate = isolate is True or isolate == ISOLATE_SUITE
+    batchable_indices: list[int] = []
+    isolated_indices: list[int] = []
+    for index, suite in enumerate(suites):
+        if force_isolate or not suite.batch_eligible:
+            isolated_indices.append(index)
+        else:
+            batchable_indices.append(index)
+
+    raw_items: list[tuple[tuple[int, ...], bool]] = []
+    if batchable_indices:
+        for start in range(0, len(batchable_indices), batch_size):
+            chunk = tuple(batchable_indices[start : start + batch_size])
+            raw_items.append((chunk, False))
+    for index in isolated_indices:
+        raw_items.append(((index,), True))
+
+    raw_items.sort(key=lambda item: item[0][0])
+    batches: list[NativeBatch] = []
+    for item_index, (indices, isolated) in enumerate(raw_items):
+        batches.append(
+            NativeBatch(
+                index=item_index,
+                suite_indices=indices,
+                suites=tuple(suites[index] for index in indices),
+                isolated=isolated,
+                worker_slot=item_index % workers,
+            )
+        )
+    return batches
+
+
+def _report_batch_layout(batches: list[NativeBatch], workers: int) -> None:
+    """Emit the verbose-only description of the planned worker layout."""
+    if not batches:
+        return
+    entries: list[str] = []
+    for batch in batches:
+        names = ", ".join(suite.name for suite in batch.suites)
+        kind = "isolated" if batch.isolated else "batch"
+        entries.append(
+            f"{kind} {batch.index} [{names}] (slot {batch.worker_slot})"
+        )
+    print_verbose(
+        f"Batch layout: {len(batches)} work item(s), {workers} worker(s): "
+        + "; ".join(entries)
+    )
+
+
+def _first_failing_suite(
+    batch: NativeBatch, results: list[tuple[int, _SuiteOutcome]]
+) -> str | None:
+    """Return the first failing suite name in batch/discovery order."""
+    suite_by_index = dict(zip(batch.suite_indices, batch.suites))
+    for index, outcome in sorted(results, key=lambda item: item[0]):
+        if outcome.has_failure or outcome.has_error:
+            return suite_by_index[index].name
+    return None
+
+
+def _execute_work_item(
+    batch: NativeBatch, context: _SuiteContext
+) -> list[tuple[int, _SuiteOutcome]]:
+    """Execute one planned work item, retrying crashed batches once by suite."""
+    if len(batch.suites) == 1:
+        index = batch.suite_indices[0]
+        suite = batch.suites[0]
+        outcome = _execute_suite(index, suite, context)
+        if outcome.retryable:
+            print_verbose(
+                f"Isolation retry: re-running {suite.name} individually "
+                "after a worker failure"
+            )
+            outcome = _execute_suite(index, suite, context)
+        return [(index, outcome)]
+
+    for suite in batch.suites:
+        if suite.name not in context.attempted:
+            context.attempted.append(suite.name)
+    batch_outcomes = _execute_batch(batch, context)
+    if any(outcome.retryable for outcome in batch_outcomes):
+        names = ", ".join(suite.name for suite in batch.suites)
+        print_verbose(
+            f"Isolation retry: batch {batch.index} worker failed; retrying "
+            f"{names} individually"
+        )
+        return [
+            (index, _execute_suite(index, suite, context))
+            for index, suite in zip(batch.suite_indices, batch.suites)
+        ]
+    return list(zip(batch.suite_indices, batch_outcomes))
 
 
 def _interrupt_message(context: _SuiteContext) -> str:
@@ -231,6 +404,12 @@ def _abort_run(context: _SuiteContext) -> None:
         if process.poll() is None:
             _kill_process_tree(process.pid)
             context.registry.remove(process)
+    # Drop transient batch-shared files so an interrupted batch cannot leak
+    # temp manifests/results/events/logs/screenshots into the run directory.
+    for candidate in context.output_dir.glob("batch-*"):
+        if candidate.is_file():
+            with contextlib.suppress(OSError):
+                candidate.unlink()
     if context.artifact_layout is None:
         return
     try:
@@ -281,8 +460,9 @@ def run_native_tests(
     exitfirst: bool = False,
     random_seed: int | None = None,
     strict_orphans: bool = False,
+    isolate: str | None = None,
 ) -> NativeRunResult:
-    """Run each native suite in an isolated Godot process.
+    """Run native suites, batching compatible headless unit suites by default.
 
     Args:
         project_root: Godot project root.
@@ -296,31 +476,35 @@ def run_native_tests(
         run_id: Optional identifier shared with the integration preflight.
         artifact_layout: Optional run-scoped layout for publishing an artifact
             index and retaining only the latest run.
-        parallel: Optional worker count for concurrent suite execution.
-            ``None`` or a value below 2 runs suites sequentially. Results are
-            always aggregated in discovery order regardless of completion
-            order.
+        parallel: Optional cap on worker processes. ``None`` uses the default
+            ``min(cpu_count, ceil(N / batch_size))`` heuristic (at least 1);
+            ``1`` runs one worker which may still batch suites; an explicit
+            value caps the effective worker count. Results are always
+            aggregated in discovery order regardless of completion order.
         snapshot_update: When True, the runner rewrites mismatched and
             malformed snapshots instead of failing their tests.
         snapshot_check: When True, the runner fails missing snapshots
             instead of writing them on first sight. Update mode wins when
             both flags are set.
-        exitfirst: When True (fail-fast), stop dispatching new suites after
-            the first suite whose final aggregated result is a failure or an
-            infrastructure error. In-flight suites finish and are collected;
-            unstarted suites are recorded as skipped test entries and
-            summarized on ``result.fail_fast``.
+        exitfirst: When True (fail-fast), stop dispatching new work items
+            after the first failing suite is observed. In-flight batches
+            finish and are collected; unstarted suites are recorded as
+            skipped test entries and summarized on ``result.fail_fast``.
         random_seed: The shuffle seed a random-order run used, recorded in
             the published artifact index so the order is replayable. None
             for unrandomized runs.
         strict_orphans: When True, suites run with
             ``GD_TOOLS_STRICT_ORPHANS=1`` so leaked orphan nodes fail
             their tests instead of warning.
+        isolate: When ``"suite"``, force one worker process per suite even
+            for compatible headless unit suites.
 
     Returns:
         Aggregated native result. A process-level failure is represented as
         an error test and does not prevent later suites from running.
     """
+    if isolate not in (None, ISOLATE_SUITE):
+        raise ValueError("isolate must be 'suite' or None")
     project_root = project_root.resolve()
     if artifact_layout is not None:
         if run_id is not None and run_id != artifact_layout.run_id:
@@ -331,6 +515,9 @@ def run_native_tests(
         run_id = run_id or uuid.uuid4().hex
         output_dir = work_dir or project_root / ".gd-tools" / "native"
     output_dir.mkdir(parents=True, exist_ok=True)
+    batches = plan_native_batches(suites, parallel=parallel, isolate=isolate)
+    workers = default_worker_count(len(suites), parallel=parallel)
+    _report_batch_layout(batches, workers)
 
     context = _SuiteContext(
         project_root=project_root,
@@ -341,82 +528,76 @@ def run_native_tests(
         output_dir=output_dir,
         artifact_layout=artifact_layout,
         coverage=coverage,
-        parallel=parallel if parallel and parallel > 1 else 1,
+        parallel=workers,
         snapshot_update=snapshot_update,
         snapshot_check=snapshot_check,
         random_seed=random_seed,
         strict_orphans=strict_orphans,
     )
-    work_items = list(enumerate(suites))
+    work_items = batches
     outcomes: list[tuple[int, _SuiteOutcome]] = []
     fail_fast_trigger: str | None = None
     with _sigterm_as_interrupt():
-        if parallel is not None and parallel > 1:
-            with ThreadPoolExecutor(max_workers=parallel) as executor:
+        if workers > 1 and len(work_items) > 1:
+            with ThreadPoolExecutor(max_workers=workers) as executor:
                 try:
                     if not exitfirst:
                         # Plain runs keep the historical submit-all-upfront
                         # dispatch; results are awaited in submission order.
                         submitted = [
                             (
-                                index,
+                                batch,
                                 executor.submit(
-                                    _execute_suite, index, suite, context
+                                    _execute_work_item, batch, context
                                 ),
                             )
-                            for index, suite in work_items
+                            for batch in work_items
                         ]
-                        outcomes = [
-                            (index, future.result())
-                            for index, future in submitted
-                        ]
+                        for _, future in submitted:
+                            outcomes.extend(future.result())
                     else:
-                        pending: dict[Future[int], int] = {}
+                        pending: dict[
+                            Future[list[tuple[int, _SuiteOutcome]]], NativeBatch
+                        ] = {}
                         item_iter = iter(work_items)
 
                         def _fill() -> None:
-                            # Keep `parallel` suites in flight; dispatch one
-                            # new suite each time a worker frees up so a
-                            # failing suite can stop queued dispatch.
-                            while len(pending) < parallel:
+                            # Keep `workers` work items in flight; dispatch
+                            # one new batch each time a worker frees up so a
+                            # failing batch can stop queued dispatch.
+                            while len(pending) < workers:
                                 try:
-                                    index, suite = next(item_iter)
+                                    batch = next(item_iter)
                                 except StopIteration:
                                     return
                                 future = executor.submit(
-                                    _execute_suite, index, suite, context
+                                    _execute_work_item, batch, context
                                 )
-                                pending[future] = index
+                                pending[future] = batch
 
                         _fill()
                         while pending:
                             done, _ = wait(pending, return_when=FIRST_COMPLETED)
-                            for future in done:
-                                index = pending.pop(future)
-                                outcome = future.result()
-                                outcomes.append((index, outcome))
-                                # Keep the FIRST failing suite in the batch as
-                                # the trigger; later ones would overwrite it.
-                                if fail_fast_trigger is None and (
-                                    outcome.has_failure or outcome.has_error
-                                ):
-                                    # Do NOT set abort_event here: it is the
-                                    # kill signal for spawns racing the
-                                    # interrupt path, and setting it on
-                                    # fail-fast kills suites that are still
-                                    # in flight during the drain below.
-                                    # Stopping dispatch (the break) plus
-                                    # collecting the pending futures is the
-                                    # whole fail-fast contract.
-                                    fail_fast_trigger = suites[index].name
+                            for future in sorted(
+                                done, key=lambda item: pending[item].index
+                            ):
+                                batch = pending.pop(future)
+                                batch_results = future.result()
+                                outcomes.extend(batch_results)
+                                # Keep the FIRST failing suite across
+                                # observed batches as the trigger.
+                                if fail_fast_trigger is None:
+                                    fail_fast_trigger = _first_failing_suite(
+                                        batch, batch_results
+                                    )
                             if fail_fast_trigger is not None:
                                 break
                             _fill()
                         if fail_fast_trigger is not None:
-                            # Drain: let the in-flight suites finish and
+                            # Drain: let the in-flight batches finish and
                             # collect them; do NOT kill running processes.
-                            for future, index in pending.items():
-                                outcomes.append((index, future.result()))
+                            for future in pending:
+                                outcomes.extend(future.result())
                 except KeyboardInterrupt:
                     # Handle the interrupt INSIDE the with-block:
                     # __exit__ calls shutdown(wait=True), which would
@@ -431,12 +612,15 @@ def run_native_tests(
                     ) from None
         else:
             try:
-                for index, suite in work_items:
-                    outcome = _execute_suite(index, suite, context)
-                    outcomes.append((index, outcome))
-                    if exitfirst and (outcome.has_failure or outcome.has_error):
-                        fail_fast_trigger = suite.name
-                        break
+                for batch in work_items:
+                    batch_results = _execute_work_item(batch, context)
+                    outcomes.extend(batch_results)
+                    if exitfirst:
+                        fail_fast_trigger = _first_failing_suite(
+                            batch, batch_results
+                        )
+                        if fail_fast_trigger is not None:
+                            break
             except KeyboardInterrupt:
                 _ignore_sigterm()
                 _abort_run(context)
@@ -483,11 +667,12 @@ def run_native_tests(
     if fail_fast_trigger is not None:
         started = {index for index, _ in outcomes}
         unstarted = [
-            suite for index, suite in work_items if index not in started
+            suite for index, suite in enumerate(suites) if index not in started
         ]
         skipped_suite_names = [suite.name for suite in unstarted]
+        skipped_tests: list[NativeTestResult] = []
         for suite in unstarted:
-            all_tests.append(
+            skipped_tests.append(
                 NativeTestResult(
                     suite=suite.name,
                     name="not_run",
@@ -500,10 +685,15 @@ def run_native_tests(
                     ),
                 )
             )
+        all_tests.extend(skipped_tests)
+        suite_order = {suite.name: index for index, suite in enumerate(suites)}
+        all_tests.sort(
+            key=lambda test: suite_order.get(test.suite, len(suites))
+        )
         fail_fast = {
             "trigger": fail_fast_trigger,
             "skipped": len(unstarted),
-            "planned": len(work_items),
+            "planned": len(suites),
         }
 
     coverage_output = _resolve_path(
@@ -626,7 +816,8 @@ def _execute_suite(
     Side effects are confined to this suite's own artifact paths, so the
     function is safe to run concurrently for distinct suites.
     """
-    context.attempted.append(suite.name)
+    if suite.name not in context.attempted:
+        context.attempted.append(suite.name)
     artifact_layout = context.artifact_layout
     if artifact_layout is not None:
         suite_paths = artifact_layout.suite_paths(index)
@@ -749,6 +940,7 @@ def _execute_suite(
             has_error=True,
             suite_paths=suite_paths if artifact_layout is not None else None,
             coverage_shard=coverage_shard,
+            retryable=True,
         )
     context.registry.remove(process)
     returncode = process.returncode
@@ -770,6 +962,7 @@ def _execute_suite(
         }[parsed_result.status]
         if returncode != expected_returncode:
             outcome.has_error = True
+            outcome.retryable = True
             outcome.tests.append(
                 _process_error(
                     suite.name,
@@ -815,6 +1008,7 @@ def _execute_suite(
         return outcome
 
     outcome.has_error = True
+    outcome.retryable = True
     if result_path.is_file():
         # The runner wrote something it cannot be parsed as a protocol
         # result.json
@@ -850,6 +1044,477 @@ def _execute_suite(
         )
     )
     return outcome
+
+
+def _suite_artifact_paths(index: int, context: _SuiteContext) -> dict[str, Any]:
+    """Resolve the stable artifact paths of one suite in this run."""
+    if context.artifact_layout is not None:
+        return context.artifact_layout.suite_paths(index)
+    return {
+        "manifest": context.output_dir / f"suite-{index:04d}.manifest.json",
+        "result": context.output_dir / f"suite-{index:04d}.result.json",
+        "events": context.output_dir / f"suite-{index:04d}.events.ndjson",
+        "log": context.output_dir / f"suite-{index:04d}.log",
+        "coverage": context.output_dir / f"suite-{index:04d}.coverage.json",
+        "screenshot_base": context.output_dir / f"suite-{index:04d}",
+    }
+
+
+def _suite_coverage_for(
+    paths: dict[str, Any], context: _SuiteContext
+) -> NativeCoverage:
+    coverage = context.coverage or NativeCoverage()
+    if context.coverage and context.coverage.enabled:
+        coverage = context.coverage.model_copy(
+            update={"output_path": paths["coverage"]}
+        )
+    return coverage
+
+
+def _build_runner_env(
+    *,
+    manifest_path: Path,
+    result_path: Path,
+    events_path: Path,
+    log_path: Path,
+    screenshot_path: Path,
+    context: _SuiteContext,
+    worker_slot: int,
+    suite_name: str | None,
+) -> dict[str, str]:
+    env = os.environ.copy()
+    env.update(
+        {
+            "GD_TOOLS_NATIVE_MANIFEST": str(manifest_path),
+            "GD_TOOLS_NATIVE_RESULT": str(result_path),
+            "GD_TOOLS_NATIVE_EVENTS": str(events_path),
+            "GD_TOOLS_NATIVE_LOG": str(log_path),
+            "GD_TOOLS_NATIVE_SCREENSHOT": str(screenshot_path),
+            "GD_TOOLS_NATIVE_RUN_ID": context.run_id,
+            "GD_TOOLS_WORKER_SLOT": str(worker_slot),
+        }
+    )
+    if suite_name is None:
+        env.pop("GD_TOOLS_SUITE_NAME", None)
+    else:
+        env["GD_TOOLS_SUITE_NAME"] = suite_name
+    if context.snapshot_update:
+        env["GD_TOOLS_SNAPSHOT_UPDATE"] = "1"
+    if context.snapshot_check:
+        env["GD_TOOLS_SNAPSHOT_CHECK"] = "1"
+    else:
+        # Clear any inherited value so disabled/default runs never inherit
+        # check mode from a caller's CI environment.
+        env.pop("GD_TOOLS_SNAPSHOT_CHECK", None)
+    if context.strict_orphans:
+        env["GD_TOOLS_STRICT_ORPHANS"] = "1"
+    else:
+        # Clear any inherited value so disabled/default runs never inherit
+        # strict orphan enforcement from a caller's environment.
+        env.pop("GD_TOOLS_STRICT_ORPHANS", None)
+    return env
+
+
+def _cleanup_batch_files(context: _SuiteContext, batch_index: int) -> None:
+    """Remove transient batch-shared files once split or after failure."""
+    for candidate in context.output_dir.glob(f"batch-{batch_index:04d}*"):
+        if candidate.is_file():
+            with contextlib.suppress(OSError):
+                candidate.unlink()
+
+
+def _batch_failure_outcomes(
+    batch: NativeBatch,
+    context: _SuiteContext,
+    *,
+    message: str,
+    kind: str,
+    expected: str,
+    found: str,
+    remedy: str,
+) -> list[_SuiteOutcome]:
+    outcomes: list[_SuiteOutcome] = []
+    for index, suite in zip(batch.suite_indices, batch.suites):
+        paths = _suite_artifact_paths(index, context)
+        outcomes.append(
+            _SuiteOutcome(
+                tests=[
+                    _process_error(
+                        suite.name,
+                        message,
+                        diagnostics={
+                            "kind": kind,
+                            "expected": expected,
+                            "found": found,
+                            "remedy": remedy,
+                        },
+                    )
+                ],
+                has_error=True,
+                suite_paths=(
+                    paths if context.artifact_layout is not None else None
+                ),
+                retryable=True,
+            )
+        )
+    return outcomes
+
+
+def _load_events(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    events: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            value = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            events.append(value)
+    return events
+
+
+def _write_suite_events(
+    events: list[dict[str, Any]],
+    suite_name: str,
+    suite_status: str,
+    output_path: Path,
+) -> None:
+    selected: list[dict[str, Any]] = []
+    finished: dict[str, Any] | None = None
+    for event in events:
+        kind = event.get("event")
+        if kind == "run_started":
+            copy = dict(event)
+            copy["suite"] = suite_name
+            selected.append(copy)
+        elif kind == "run_finished":
+            finished = dict(event)
+        elif event.get("suite") == suite_name:
+            copy = dict(event)
+            copy["suite"] = suite_name
+            selected.append(copy)
+    if finished is not None:
+        finished["suite"] = suite_name
+        finished["status"] = suite_status
+        selected.append(finished)
+    if not selected:
+        return
+    lines = "".join(
+        json.dumps(event, ensure_ascii=False) + "\n" for event in selected
+    )
+    with contextlib.suppress(OSError):
+        atomic_write_text(output_path, lines)
+
+
+def _split_batch_coverage(batch_shard: Path, suite_shards: list[Path]) -> None:
+    if not suite_shards or not batch_shard.is_file():
+        return
+    try:
+        data = json.loads(
+            batch_shard.read_text(encoding="utf-8", errors="replace")
+        )
+    except (OSError, json.JSONDecodeError):
+        return
+    if not isinstance(data, dict) or data.get("version") != 1:
+        return
+    files = data.get("files", [])
+    if not isinstance(files, list):
+        return
+    for position, target in enumerate(suite_shards):
+        payload = dict(data)
+        if position == 0:
+            payload["files"] = files
+        else:
+            payload["files"] = [
+                dict(item, hits={}) for item in files if isinstance(item, dict)
+            ]
+        _write_json_atomic(target, payload)
+
+
+def _execute_batch(
+    batch: NativeBatch,
+    context: _SuiteContext,
+) -> list[_SuiteOutcome]:
+    """Run several compatible suites in one worker process and split results."""
+    stem = f"batch-{batch.index:04d}"
+    manifest_path = context.output_dir / f"{stem}.manifest.json"
+    result_path = context.output_dir / f"{stem}.result.json"
+    events_path = context.output_dir / f"{stem}.events.ndjson"
+    log_path = context.output_dir / f"{stem}.log"
+    screenshot_base = context.output_dir / stem
+    batch_coverage_path = context.output_dir / f"{stem}.coverage.json"
+
+    _cleanup_batch_files(context, batch.index)
+    suite_paths_list: list[dict[str, Any]] = []
+    for index, suite in zip(batch.suite_indices, batch.suites):
+        paths = _suite_artifact_paths(index, context)
+        suite_paths_list.append(paths)
+        for key in ("result", "events", "log", "coverage"):
+            with contextlib.suppress(OSError):
+                paths[key].unlink(missing_ok=True)
+        write_json_atomic(
+            paths["manifest"],
+            NativeManifest(
+                project_root=context.project_root,
+                runtime=suite.runtime,
+                suites=[suite],
+                coverage=_suite_coverage_for(paths, context),
+            ),
+        )
+
+    batch_coverage = context.coverage or NativeCoverage()
+    batch_coverage_shard: Path | None = None
+    if context.coverage and context.coverage.enabled:
+        batch_coverage = context.coverage.model_copy(
+            update={"output_path": batch_coverage_path}
+        )
+        batch_coverage_shard = batch_coverage_path
+    write_json_atomic(
+        manifest_path,
+        NativeManifest(
+            project_root=context.project_root,
+            runtime=batch.suites[0].runtime,
+            suites=list(batch.suites),
+            coverage=batch_coverage,
+        ),
+    )
+    env = _build_runner_env(
+        manifest_path=manifest_path,
+        result_path=result_path,
+        events_path=events_path,
+        log_path=log_path,
+        screenshot_path=screenshot_base,
+        context=context,
+        worker_slot=batch.worker_slot,
+        suite_name=None,
+    )
+    command = [context.godot_binary]
+    if all(
+        suite.integration is None
+        or suite.integration.mode == NativeExecutionMode.HEADLESS
+        for suite in batch.suites
+    ):
+        command.append("--headless")
+    command.extend(
+        [
+            "--path",
+            str(context.project_root),
+            "--script",
+            context.runner_script,
+            "--log-file",
+            str(log_path),
+        ]
+    )
+
+    process = _spawn_process(
+        command,
+        env=env,
+        registry=context.registry,
+        abort_event=context.abort_event,
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=context.process_timeout)
+    except (subprocess.TimeoutExpired, TimeoutError):
+        _kill_process_tree(process.pid)
+        with contextlib.suppress(Exception):
+            process.communicate()
+        context.registry.remove(process)
+        _cleanup_batch_files(context, batch.index)
+        return _batch_failure_outcomes(
+            batch,
+            context,
+            message=(
+                "Godot batch process timed out after "
+                f"{context.process_timeout:g}s"
+            ),
+            kind="process",
+            expected=f"completion within {context.process_timeout:g}s",
+            found="timeout",
+            remedy=(
+                "increase the timeout (--timeout or "
+                "[test].timeout_seconds) and re-run"
+            ),
+        )
+    context.registry.remove(process)
+    returncode = process.returncode
+
+    parsed_result = _read_native_result(result_path)
+    if parsed_result is None:
+        if result_path.is_file():
+            kind = "protocol"
+            remedy = (
+                "the runner wrote an unreadable result.json; verify the "
+                "gd-tools addon version matches the CLI protocol and re-run"
+            )
+            found = "unparseable result.json"
+        else:
+            kind = "engine"
+            remedy = (
+                f"inspect the engine log under {log_path.parent} and "
+                "re-run the suites directly"
+            )
+            found = "no result.json"
+        message_parts = [
+            f"Godot process exited with code {returncode} ({found})",
+            stdout.strip(),
+            stderr.strip(),
+        ]
+        _cleanup_batch_files(context, batch.index)
+        return _batch_failure_outcomes(
+            batch,
+            context,
+            message="; ".join(part for part in message_parts if part),
+            kind=kind,
+            expected="a parseable native protocol result.json",
+            found=found,
+            remedy=remedy,
+        )
+
+    expected_returncode = {
+        "passed": 0,
+        "failed": 1,
+        "error": 2,
+        "cancelled": 1,
+    }[parsed_result.status]
+    if returncode != expected_returncode:
+        _cleanup_batch_files(context, batch.index)
+        return _batch_failure_outcomes(
+            batch,
+            context,
+            message=(
+                "Native result status "
+                f"{parsed_result.status} disagrees with process exit "
+                f"code {returncode}"
+            ),
+            kind="protocol",
+            expected=(
+                f"exit code {expected_returncode} for status "
+                f"'{parsed_result.status}'"
+            ),
+            found=f"exit code {returncode}",
+            remedy=(
+                "re-run the suites directly to reproduce; report this if "
+                "it persists"
+            ),
+        )
+
+    by_suite: dict[str, list[NativeTestResult]] = {
+        suite.name: [] for suite in batch.suites
+    }
+    fallback_name = batch.suites[0].name
+    for test in parsed_result.tests:
+        target = test.suite if test.suite in by_suite else fallback_name
+        by_suite[target].append(test)
+
+    statuses: list[str] = []
+    for suite in batch.suites:
+        tests = by_suite[suite.name]
+        if any(test.status == "error" for test in tests):
+            statuses.append("error")
+        elif any(
+            test.status in {"failed", "timeout", "crashed"} for test in tests
+        ):
+            statuses.append("failed")
+        else:
+            statuses.append("passed")
+
+    coverage_targets: list[Path] = []
+    if context.coverage and context.coverage.enabled:
+        coverage_targets = [paths["coverage"] for paths in suite_paths_list]
+        for target in coverage_targets:
+            with contextlib.suppress(OSError):
+                target.unlink(missing_ok=True)
+        if batch_coverage_shard is not None:
+            _split_batch_coverage(batch_coverage_shard, coverage_targets)
+
+    events = _load_events(events_path)
+    log_text: str | None = None
+    if log_path.is_file():
+        with contextlib.suppress(OSError):
+            log_text = log_path.read_text(encoding="utf-8", errors="replace")
+    omissions = list(parsed_result.diagnostics.get("coverage_omissions", []))
+    engine_warnings = list(parsed_result.engine_warnings)
+
+    outcomes: list[_SuiteOutcome] = []
+    for position, (index, suite) in enumerate(
+        zip(batch.suite_indices, batch.suites)
+    ):
+        paths = suite_paths_list[position]
+        tests: list[NativeTestResult] = []
+        for test in by_suite[suite.name]:
+            diagnostics = dict(test.diagnostics)
+            old_screenshot = diagnostics.get("screenshot")
+            if old_screenshot:
+                old_path = Path(str(old_screenshot))
+                target_screenshot = Path(
+                    f"{paths['screenshot_base']}.{test.name}.failure.png"
+                )
+                if old_path != target_screenshot and old_path.is_file():
+                    with contextlib.suppress(OSError):
+                        target_screenshot.parent.mkdir(
+                            parents=True, exist_ok=True
+                        )
+                        old_path.replace(target_screenshot)
+                        diagnostics["screenshot"] = str(target_screenshot)
+                elif old_path == target_screenshot:
+                    diagnostics["screenshot"] = str(target_screenshot)
+            if diagnostics != test.diagnostics:
+                test = test.model_copy(update={"diagnostics": diagnostics})
+            tests.append(test)
+
+        suite_status = statuses[position]
+        result_payload = parsed_result.model_copy(
+            update={
+                "run_id": context.run_id,
+                "status": suite_status,
+                "tests": tests,
+                "diagnostics": (
+                    {"coverage_omissions": omissions} if omissions else {}
+                ),
+                "stdout": "",
+                "stderr": "",
+            }
+        )
+        write_json_atomic(paths["result"], result_payload)
+        _write_suite_events(events, suite.name, suite_status, paths["events"])
+        if log_text is not None:
+            with contextlib.suppress(OSError):
+                atomic_write_text(paths["log"], log_text)
+        if context.artifact_layout is not None:
+            paths["screenshots"] = [
+                Path(test.diagnostics["screenshot"])
+                for test in tests
+                if test.diagnostics.get("screenshot")
+            ]
+        has_error = suite_status == "error"
+        has_failure = suite_status == "failed"
+        outcomes.append(
+            _SuiteOutcome(
+                tests=tests,
+                stdout=stdout if position == 0 else "",
+                stderr=stderr if position == 0 else "",
+                has_failure=has_failure,
+                has_error=has_error,
+                suite_paths=(
+                    paths if context.artifact_layout is not None else None
+                ),
+                coverage_shard=(
+                    coverage_targets[position] if coverage_targets else None
+                ),
+                engine_warnings=list(engine_warnings),
+                coverage_omissions=list(omissions),
+            )
+        )
+    _cleanup_batch_files(context, batch.index)
+    return outcomes
 
 
 def _resolve_path(project_root: Path, path: Path | None) -> Path | None:

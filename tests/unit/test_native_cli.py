@@ -128,3 +128,83 @@ def test_test_invalid_runtime_exits_2():
     result = CliRunner().invoke(cli, ["test", "--runtime", "pytest"])
 
     assert result.exit_code == 2
+
+
+def test_test_help_documents_batching_and_isolate():
+    """Help describes batching by default, the worker cap, and --isolate."""
+    result = CliRunner().invoke(cli, ["test", "--help"])
+
+    assert result.exit_code == 0
+    normalized = " ".join(result.output.split())
+    assert "--isolate" in normalized
+    assert "batched by default" in normalized
+    assert "--parallel 1 runs one worker" in normalized
+    assert "--isolate=suite" in normalized
+    assert "own Godot worker process" in normalized
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["test", "--isolate=suite"],
+        ["test", "--isolate", "suite"],
+    ],
+)
+def test_test_forwards_isolate_suite(args):
+    """Both --isolate=suite spellings reach the native adapter."""
+    config = MagicMock()
+    with (
+        patch("gd_tools.commands.test.load_config", return_value=config),
+        patch(
+            "gd_tools.commands.test.run_native_test_command",
+            return_value=_result(),
+        ) as native_run,
+    ):
+        result = CliRunner().invoke(cli, args)
+
+    assert result.exit_code == 0
+    assert native_run.call_args.kwargs["isolate"] == "suite"
+
+
+def test_test_rejects_unknown_isolate_mode():
+    """Only --isolate=suite is supported in this phase."""
+    result = CliRunner().invoke(cli, ["test", "--isolate", "module"])
+
+    assert result.exit_code == 2
+    assert "Invalid value for '--isolate'" in result.output
+
+
+def test_test_forwards_isolate_and_parallel_one():
+    """Isolation and the single-worker cap can be combined."""
+    config = MagicMock()
+    with (
+        patch("gd_tools.commands.test.load_config", return_value=config),
+        patch(
+            "gd_tools.commands.test.run_native_test_command",
+            return_value=_result(),
+        ) as native_run,
+    ):
+        result = CliRunner().invoke(
+            cli, ["test", "--isolate=suite", "--parallel", "1"]
+        )
+
+    assert result.exit_code == 0
+    assert native_run.call_args.kwargs["isolate"] == "suite"
+    assert native_run.call_args.kwargs["parallel"] == 1
+
+
+def test_watch_forwards_isolate_suite(monkeypatch):
+    """Watch mode passes --isolate=suite to every native rerun."""
+    monkeypatch.delenv("CI", raising=False)
+    config = MagicMock()
+    with (
+        patch("gd_tools.commands.test.load_config", return_value=config),
+        patch("gd_tools.commands.test.check_coverage_addon_gate"),
+        patch(
+            "gd_tools.commands.test.run_watch_mode", return_value=0
+        ) as watch_run,
+    ):
+        result = CliRunner().invoke(cli, ["test", "--watch", "--isolate=suite"])
+
+    assert result.exit_code == 0
+    assert watch_run.call_args.kwargs["isolate"] == "suite"

@@ -2447,3 +2447,60 @@ def test_write_junit_xml_never_marks_unpassed_testcase(tmp_path):
         ET.parse(tmp_path / "results.xml").getroot().find("testsuite/testcase")
     )
     assert case.find("properties") is None
+
+
+def test_run_native_command_forwards_isolate_and_merges_metadata(tmp_path):
+    """Discovery isolation metadata survives preflight and isolate is forwarded."""
+    discovered = NativeSuite(
+        name="ExampleSuite",
+        path="res://test/example.gd",
+        tests=[NativeTest(name="test_ok")],
+        isolated=True,
+        integration_declared=True,
+    )
+    resolved = discovered.model_copy(
+        update={"isolated": False, "integration_declared": False}
+    )
+    captured = {}
+
+    def fake_run(project_root, suites, godot_binary, **kwargs):
+        captured["suites"] = suites
+        captured["kwargs"] = kwargs
+        return _native_result()
+
+    with (
+        patch(
+            "gd_tools.native_test.command.find_project_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "gd_tools.native_test.command.find_godot",
+            return_value=SimpleNamespace(
+                path="godot", version="4.7", is_valid=True
+            ),
+        ),
+        patch("gd_tools.native_test.command._import_project"),
+        patch(
+            "gd_tools.native_test.command.discover_native_suites",
+            return_value=[discovered],
+        ),
+        patch(
+            "gd_tools.native_test.command._prepare_coverage",
+            return_value=(None, None),
+        ),
+        patch(
+            "gd_tools.native_test.command.run_preflight_cached",
+            return_value=_preflight([resolved]),
+        ),
+        patch(
+            "gd_tools.native_test.command.run_native_tests",
+            side_effect=fake_run,
+        ),
+        patch("gd_tools.native_test.command._generate_native_report"),
+        patch("gd_tools.native_test.command.format_test_results"),
+    ):
+        run_native_test_command(_config(), isolate="suite")
+
+    assert captured["kwargs"]["isolate"] == "suite"
+    assert captured["suites"][0].isolated is True
+    assert captured["suites"][0].integration_declared is True

@@ -156,6 +156,30 @@ class NativeSuite(BaseModel):
     tags: list[str] = Field(default_factory=list)
     integration: NativeSuiteIntegration | None = None
     runtime: RuntimeMode = RuntimeMode.NATIVE
+    # Declared by the suite source (``const ISOLATED = ...``) or set by the
+    # CLI ``--isolate=suite`` gate. True means the suite must own a worker
+    # process and must never be grouped into a multi-suite batch.
+    isolated: bool = False
+    # Discovery marks a source that declares ``const INTEGRATION``. Preflight
+    # always writes a default ``integration`` object, even for plain unit
+    # suites, so this flag preserves whether the suite actually declared
+    # integration metadata and therefore needs an isolated process.
+    integration_declared: bool = False
+
+    @property
+    def batch_eligible(self) -> bool:
+        """Return whether default batching may group this suite with others."""
+        if self.runtime != RuntimeMode.NATIVE:
+            return False
+        if self.isolated or self.integration_declared:
+            return False
+        integration = self.integration
+        if integration is not None:
+            if integration.mode == NativeExecutionMode.WINDOWED:
+                return False
+            if integration.scene is not None or integration.resources:
+                return False
+        return True
 
 
 class NativeManifest(BaseModel):
