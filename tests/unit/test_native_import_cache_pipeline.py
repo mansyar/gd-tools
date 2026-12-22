@@ -48,6 +48,16 @@ def _cache_state(project_root):
     return project_root / ".gd-tools" / "native" / "import-cache" / "state.json"
 
 
+def _stat_index(project_root):
+    return (
+        project_root
+        / ".gd-tools"
+        / "native"
+        / "import-cache"
+        / "stat-index.json"
+    )
+
+
 def test_first_run_imports_and_records_freshness(tmp_path):
     """A cold project runs the import and stores the freshness entry."""
     _write_project(tmp_path)
@@ -85,16 +95,74 @@ def test_deleted_godot_directory_imports_again(tmp_path):
 
 
 def test_changed_project_imports_again(tmp_path):
-    """A project change between runs triggers a fresh import."""
+    """A declaration change between runs triggers a fresh import."""
     _write_project(tmp_path)
     mock = MagicMock()
     with patch("gd_tools.native_test.command._import_project", mock):
         _ensure_project_imported(_godot(), tmp_path, None)
         (tmp_path / "src" / "player.gd").write_text(
-            "# player v2\n", encoding="utf-8"
+            "class_name Player\n", encoding="utf-8"
         )
         _ensure_project_imported(_godot(), tmp_path, None)
     assert mock.call_count == 2
+
+
+def test_comment_only_gd_edit_skips_import(tmp_path):
+    """Comment/body-only script edits do not force a reimport."""
+    _write_project(tmp_path)
+    mock = MagicMock()
+    with patch("gd_tools.native_test.command._import_project", mock):
+        _ensure_project_imported(_godot(), tmp_path, None)
+        (tmp_path / "src" / "player.gd").write_text(
+            "# player\n# edited body only\n", encoding="utf-8"
+        )
+        _ensure_project_imported(_godot(), tmp_path, None)
+    mock.assert_called_once()
+
+
+def test_scene_and_binary_asset_changes_import_again(tmp_path):
+    """Non-script import inputs still invalidate the freshness entry."""
+    _write_project(tmp_path)
+    scene = tmp_path / "src" / "arena.tscn"
+    scene.write_text("[node]\n", encoding="utf-8")
+    texture = tmp_path / "src" / "sprite.png"
+    texture.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00")
+    mock = MagicMock()
+    with patch("gd_tools.native_test.command._import_project", mock):
+        _ensure_project_imported(_godot(), tmp_path, None)
+        scene.write_text("[node]\n# changed\n", encoding="utf-8")
+        _ensure_project_imported(_godot(), tmp_path, None)
+        scene.write_text("[node]\n", encoding="utf-8")
+        texture.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x01extra")
+        _ensure_project_imported(_godot(), tmp_path, None)
+    assert mock.call_count == 3
+
+
+def test_pipeline_stat_hit_skips_hashing_after_warm_run(tmp_path):
+    """The warm pipeline gate reuses stat-index digests without hashing."""
+    _write_project(tmp_path)
+    mock = MagicMock()
+    with patch("gd_tools.native_test.command._import_project", mock):
+        _ensure_project_imported(_godot(), tmp_path, None)
+        with patch(
+            "gd_tools.native_test.import_cache._digest_file",
+            side_effect=AssertionError("hashed on warm run"),
+        ) as digest:
+            _ensure_project_imported(_godot(), tmp_path, None)
+    mock.assert_called_once()
+    digest.assert_not_called()
+    assert _stat_index(tmp_path).exists()
+
+
+def test_corrupt_stat_index_fails_open_to_cache_hit(tmp_path):
+    """A corrupt fast-stat index still recomputes the stored key and hits."""
+    _write_project(tmp_path)
+    mock = MagicMock()
+    with patch("gd_tools.native_test.command._import_project", mock):
+        _ensure_project_imported(_godot(), tmp_path, None)
+        _stat_index(tmp_path).write_text("not json", encoding="utf-8")
+        _ensure_project_imported(_godot(), tmp_path, None)
+    mock.assert_called_once()
 
 
 def test_changed_godot_version_imports_again(tmp_path):
@@ -116,6 +184,7 @@ def test_no_cache_always_imports_and_stores_nothing(tmp_path):
         _ensure_project_imported(_godot(), tmp_path, None, no_cache=True)
     assert mock.call_count == 2
     assert not _cache_state(tmp_path).exists()
+    assert not _stat_index(tmp_path).exists()
 
 
 def test_no_cache_ignores_a_seeded_cache(tmp_path):
