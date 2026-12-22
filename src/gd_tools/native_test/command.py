@@ -349,12 +349,12 @@ def _run_native_test_command(
         _report_interrupted_run(artifact_layout)
         raise
     discovered_metadata = {
-        suite.name: (suite.isolated, suite.integration_declared)
+        suite.path: (suite.isolated, suite.integration_declared)
         for suite in suites
     }
     suites = []
     for resolved_suite in preflight_result.suites:
-        metadata = discovered_metadata.get(resolved_suite.name)
+        metadata = discovered_metadata.get(resolved_suite.path)
         if metadata is not None:
             isolated, integration_declared = metadata
             updates: dict[str, bool] = {}

@@ -89,7 +89,7 @@ def test_frame_awaits_are_guarded_by_required_progression():
     source = _source()
     allowed_guards = {
         "_run_suite": "_suite_used_frame_progression",
-        "_teardown_integration": "removed_scene",
+        "_run_test_attempt": "orphan_delta > 0 and not frame_awaited",
         "_await_test_frame_if_needed": "needs_frame",
     }
     function_names = re.findall(r"^func ([A-Za-z0-9_]+)\(", source, re.M)
@@ -105,11 +105,15 @@ def test_frame_awaits_are_guarded_by_required_progression():
     assert "if _suite_used_frame_progression:" in _function_body(
         source, "_run_suite"
     )
-    assert "if removed_scene:" in _function_body(
+    assert "await process_frame" not in _function_body(
         source, "_teardown_integration"
     )
+    assert "await _teardown_integration" not in source
     helper_body = _function_body(source, "_await_test_frame_if_needed")
+    assert "-> bool:" in helper_body.splitlines()[0]
     assert "if not needs_frame:" in helper_body
+    assert "return false" in helper_body
+    assert "return true" in helper_body
     assert "or _attempt_used_frame_progression" in helper_body
 
 
@@ -128,9 +132,16 @@ def test_teardown_and_suite_cleanup_guard_deferred_scene_frames():
     teardown_body = _function_body(source, "_teardown_integration")
     assert "var removed_scene := false" in teardown_body
     assert "removed_scene = true" in teardown_body
-    assert teardown_body.index("if removed_scene:") < teardown_body.index(
-        "await process_frame"
-    )
+    # The integration teardown itself never awaits: its caller awaits once
+    # through _await_test_frame_if_needed after queueing the test context.
+    assert "await process_frame" not in teardown_body
+    attempt_body = _function_body(source, "_run_test_attempt")
+    assert attempt_body.index(
+        "await _await_test_frame_if_needed("
+    ) < attempt_body.index("if orphan_delta > 0 and not frame_awaited:")
+    assert attempt_body.index(
+        "if orphan_delta > 0 and not frame_awaited:"
+    ) < attempt_body.index("\t\tawait process_frame")
     suite_body = _function_body(source, "_run_suite")
     assert suite_body.index("suite_context.queue_free()") < suite_body.index(
         "if _suite_used_frame_progression:"

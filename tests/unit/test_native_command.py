@@ -2504,3 +2504,69 @@ def test_run_native_command_forwards_isolate_and_merges_metadata(tmp_path):
     assert captured["kwargs"]["isolate"] == "suite"
     assert captured["suites"][0].isolated is True
     assert captured["suites"][0].integration_declared is True
+
+
+def test_preflight_merge_uses_suite_path_for_duplicate_names(tmp_path):
+    """Same-named suites in different dirs keep their own isolation metadata."""
+    isolated_suite = NativeSuite(
+        name="SharedSuite",
+        path="res://test/a/shared_test.gd",
+        tests=[NativeTest(name="test_a")],
+        isolated=True,
+        integration_declared=True,
+    )
+    plain_suite = NativeSuite(
+        name="SharedSuite",
+        path="res://test/b/shared_test.gd",
+        tests=[NativeTest(name="test_b")],
+    )
+    resolved_suites = [
+        suite.model_copy(
+            update={"isolated": False, "integration_declared": False}
+        )
+        for suite in (isolated_suite, plain_suite)
+    ]
+    captured = {}
+
+    def fake_run(project_root, suites, godot_binary, **kwargs):
+        captured["suites"] = suites
+        return _native_result()
+
+    with (
+        patch(
+            "gd_tools.native_test.command.find_project_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "gd_tools.native_test.command.find_godot",
+            return_value=SimpleNamespace(
+                path="godot", version="4.7", is_valid=True
+            ),
+        ),
+        patch("gd_tools.native_test.command._import_project"),
+        patch(
+            "gd_tools.native_test.command.discover_native_suites",
+            return_value=[isolated_suite, plain_suite],
+        ),
+        patch(
+            "gd_tools.native_test.command._prepare_coverage",
+            return_value=(None, None),
+        ),
+        patch(
+            "gd_tools.native_test.command.run_preflight_cached",
+            return_value=_preflight(resolved_suites),
+        ),
+        patch(
+            "gd_tools.native_test.command.run_native_tests",
+            side_effect=fake_run,
+        ),
+        patch("gd_tools.native_test.command._generate_native_report"),
+        patch("gd_tools.native_test.command.format_test_results"),
+    ):
+        run_native_test_command(_config())
+
+    by_path = {suite.path: suite for suite in captured["suites"]}
+    assert by_path[isolated_suite.path].isolated is True
+    assert by_path[isolated_suite.path].integration_declared is True
+    assert by_path[plain_suite.path].isolated is False
+    assert by_path[plain_suite.path].integration_declared is False

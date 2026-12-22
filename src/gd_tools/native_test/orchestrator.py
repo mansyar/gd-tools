@@ -194,7 +194,19 @@ class _SuiteContext:
     # index published on interrupt lists only these, so suites that never
     # began are not advertised as partially run.
     attempted: list[str] = field(default_factory=list)
+    attempted_lock: threading.Lock = field(
+        default_factory=threading.Lock, repr=False
+    )
     abort_event: threading.Event = field(default_factory=threading.Event)
+
+    def mark_attempted(self, suite_name: str) -> None:
+        with self.attempted_lock:
+            if suite_name not in self.attempted:
+                self.attempted.append(suite_name)
+
+    def attempted_snapshot(self) -> list[str]:
+        with self.attempted_lock:
+            return list(self.attempted)
 
 
 @dataclass
@@ -353,7 +365,7 @@ def _execute_work_item(
         index = batch.suite_indices[0]
         suite = batch.suites[0]
         outcome = _execute_suite(index, suite, context)
-        if outcome.retryable:
+        if outcome.retryable and not batch.isolated:
             print_verbose(
                 f"Isolation retry: re-running {suite.name} individually "
                 "after a worker failure"
@@ -362,8 +374,7 @@ def _execute_work_item(
         return [(index, outcome)]
 
     for suite in batch.suites:
-        if suite.name not in context.attempted:
-            context.attempted.append(suite.name)
+        context.mark_attempted(suite.name)
     batch_outcomes = _execute_batch(batch, context)
     if any(outcome.retryable for outcome in batch_outcomes):
         names = ", ".join(suite.name for suite in batch.suites)
@@ -413,11 +424,12 @@ def _abort_run(context: _SuiteContext) -> None:
     if context.artifact_layout is None:
         return
     try:
+        attempted = context.attempted_snapshot()
         publish_artifact_index(
             context.artifact_layout,
             status="incomplete",
-            suite_names=list(context.attempted),
-            suite_paths=[{} for _ in context.attempted],
+            suite_names=attempted,
+            suite_paths=[{} for _ in attempted],
             preflight_paths=context.artifact_layout.preflight_paths(),
             seed=context.random_seed,
         )
@@ -816,8 +828,7 @@ def _execute_suite(
     Side effects are confined to this suite's own artifact paths, so the
     function is safe to run concurrently for distinct suites.
     """
-    if suite.name not in context.attempted:
-        context.attempted.append(suite.name)
+    context.mark_attempted(suite.name)
     artifact_layout = context.artifact_layout
     if artifact_layout is not None:
         suite_paths = artifact_layout.suite_paths(index)
@@ -1409,10 +1420,29 @@ def _execute_batch(
     by_suite: dict[str, list[NativeTestResult]] = {
         suite.name: [] for suite in batch.suites
     }
-    fallback_name = batch.suites[0].name
+    unattributed = [
+        test for test in parsed_result.tests if test.suite not in by_suite
+    ]
+    if unattributed:
+        entry = unattributed[0]
+        _cleanup_batch_files(context, batch.index)
+        return _batch_failure_outcomes(
+            batch,
+            context,
+            message=(
+                "Native worker reported an unattributed error entry "
+                f"{entry.suite}/{entry.name}: {entry.message}"
+            ),
+            kind="protocol",
+            expected="every worker result entry attributed to a batch suite",
+            found=f"unattributed entry {entry.suite}/{entry.name}",
+            remedy=(
+                "re-run the suites individually to attribute the failure; "
+                "report this if it persists"
+            ),
+        )
     for test in parsed_result.tests:
-        target = test.suite if test.suite in by_suite else fallback_name
-        by_suite[target].append(test)
+        by_suite[test.suite].append(test)
 
     statuses: list[str] = []
     for suite in batch.suites:

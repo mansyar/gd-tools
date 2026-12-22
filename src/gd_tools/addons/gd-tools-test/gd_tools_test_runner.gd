@@ -397,7 +397,7 @@ func _run_test_attempt(
 	if not bool(integration_result.get("ok", false)):
 		var setup_message := str(integration_result.get("message", "Unable to prepare integration"))
 		var setup_deferred_pending := _has_queued_deletion(get_root())
-		var setup_removed_scene: bool = await _teardown_integration(test_context)
+		var setup_removed_scene: bool = _teardown_integration(test_context)
 		test_context.queue_free()
 		await _await_test_frame_if_needed(setup_removed_scene, setup_deferred_pending)
 		return {
@@ -453,7 +453,7 @@ func _run_test_attempt(
 			}
 			test_context._gd_tools_cleanup_auto_free()
 			var missing_deferred_pending := _has_queued_deletion(get_root())
-			var missing_removed_scene: bool = await _teardown_integration(test_context)
+			var missing_removed_scene: bool = _teardown_integration(test_context)
 			test_context.queue_free()
 			await _await_test_frame_if_needed(missing_removed_scene, missing_deferred_pending)
 			return missing_result
@@ -558,15 +558,20 @@ func _run_test_attempt(
 	var finished_at := _timestamp()
 	_cancel_timeout()
 	var final_deferred_pending := _has_queued_deletion(get_root())
-	var final_removed_scene: bool = await _teardown_integration(test_context)
+	var final_removed_scene: bool = _teardown_integration(test_context)
 	test_context.queue_free()
-	await _await_test_frame_if_needed(final_removed_scene, final_deferred_pending)
+	var frame_awaited: bool = await _await_test_frame_if_needed(final_removed_scene, final_deferred_pending)
 	# Re-measure only now (FR-3): after `after_each`, `auto_free` cleanup,
 	# integration teardown, and the test node's own deletion, so anything
 	# still counted is a genuine leak rather than a pending teardown node.
-	# Sync unit tests skip the frame boundary; their queued teardown is still
-	# processed on the next frame the runner actually awaits or on exit.
+	# A detached node queued with `queue_free()` is invisible to the tree
+	# walk above, so a non-zero delta with no frame awaited yet gets one
+	# frame boundary to process pending deletions before being called a leak.
 	var orphan_delta := maxi(_orphan_node_count() - orphan_baseline, 0)
+	if orphan_delta > 0 and not frame_awaited:
+		_mark_frame_progression()
+		await process_frame
+		orphan_delta = maxi(_orphan_node_count() - orphan_baseline, 0)
 	if orphan_delta > 0:
 		diagnostics["orphan_nodes_leaked"] = orphan_delta
 		var leak_message := "Test %s/%s leaked %d orphan node(s)" % [
@@ -697,8 +702,6 @@ func _teardown_integration(test_context: GdToolsTest) -> bool:
 			scene_root.queue_free()
 			removed_scene = true
 	test_context._gd_tools_clear_test_context()
-	if removed_scene:
-		await process_frame
 	return removed_scene
 
 
@@ -726,7 +729,7 @@ func _mark_frame_progression() -> void:
 	_suite_used_frame_progression = true
 
 
-func _await_test_frame_if_needed(removed_scene: bool, deferred_pending: bool) -> void:
+func _await_test_frame_if_needed(removed_scene: bool, deferred_pending: bool) -> bool:
 	var needs_frame := (
 		removed_scene
 		or deferred_pending
@@ -734,9 +737,10 @@ func _await_test_frame_if_needed(removed_scene: bool, deferred_pending: bool) ->
 		or _attempt_used_frame_progression
 	)
 	if not needs_frame:
-		return
+		return false
 	_mark_frame_progression()
 	await process_frame
+	return true
 
 
 func _new_test_context(script: GDScript, suite_context: GdToolsTest):

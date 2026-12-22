@@ -646,6 +646,86 @@ def test_run_keeps_integration_and_marked_suites_isolated(tmp_path):
     ]
 
 
+@pytest.mark.parametrize(
+    "kind",
+    ("isolated", "integration", "forced"),
+)
+def test_isolated_singleton_crash_is_not_retried(tmp_path, kind):
+    calls = []
+
+    def runner(command, *, env, timeout=None):
+        calls.append(env.get("GD_TOOLS_SUITE_NAME"))
+        return subprocess.CompletedProcess([], 1, "", "worker crashed")
+
+    suite = _suite(
+        "OnlySuite",
+        isolated=kind == "isolated",
+        integration=(
+            NativeSuiteIntegration(scene="res://main.tscn")
+            if kind == "integration"
+            else None
+        ),
+    )
+    run_kwargs = {"isolate": "suite"} if kind == "forced" else {}
+
+    with _spawn_patch(runner):
+        result = run_native_tests(
+            tmp_path, [suite], "godot", run_id="isolated-no-retry", **run_kwargs
+        )
+
+    assert calls == ["OnlySuite"]
+    assert result.status == "error"
+    assert [(test.suite, test.name, test.status) for test in result.tests] == [
+        ("OnlySuite", "<process>", "error")
+    ]
+
+
+def test_batch_unattributed_worker_error_retries_without_misattribution(
+    tmp_path,
+):
+    calls = []
+
+    def runner(command, *, env, timeout=None):
+        suite_name = env.get("GD_TOOLS_SUITE_NAME")
+        calls.append(suite_name)
+        if not suite_name:
+            _write_runner_outputs(env)
+            result_path = Path(env["GD_TOOLS_NATIVE_RESULT"])
+            payload = json.loads(result_path.read_text("utf-8"))
+            payload["status"] = "error"
+            payload["tests"].append(
+                {
+                    "suite": "<runner>",
+                    "name": "<engine>",
+                    "status": "error",
+                    "duration_seconds": 0.0,
+                    "attempts": 1,
+                    "message": "Godot engine errors were reported",
+                }
+            )
+            result_path.write_text(json.dumps(payload), encoding="utf-8")
+            return subprocess.CompletedProcess([], 2, "", "")
+        return _write_runner_outputs(env)
+
+    with _spawn_patch(runner):
+        result = run_native_tests(
+            tmp_path,
+            [_suite("AlphaSuite"), _suite("BetaSuite")],
+            "godot",
+            run_id="unattributed-batch-error",
+        )
+
+    assert calls == [None, "AlphaSuite", "BetaSuite"]
+    assert result.status == "passed"
+    assert [(test.suite, test.name, test.status) for test in result.tests] == [
+        ("AlphaSuite", "test_example", "passed"),
+        ("BetaSuite", "test_example", "passed"),
+    ]
+    assert all(
+        test.name not in {"<engine>", "<runner>"} for test in result.tests
+    )
+
+
 def test_batch_crash_before_output_retries_suites_individually(tmp_path):
     layout = _layout(tmp_path, "crash-before-output")
     calls = []

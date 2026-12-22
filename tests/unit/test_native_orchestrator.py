@@ -595,8 +595,8 @@ def test_run_native_tests_continues_after_process_failure(tmp_path):
             isolate="suite",
         )
 
-    # The failed suite gets one isolated retry before the error is reported.
-    assert len(calls) == 3
+    # An isolated suite is not retried; the error is reported immediately.
+    assert len(calls) == 2
     assert result.status == "error"
     assert result.tests[0].status == "error"
     assert result.tests[1].status == "passed"
@@ -1130,7 +1130,6 @@ def test_parallel_timeout_fails_suite_and_queue_continues(tmp_path):
         )
 
     assert sorted(calls) == [
-        "FirstSuite",
         "FirstSuite",
         "SecondSuite",
         "ThirdSuite",

@@ -2032,19 +2032,38 @@ def _gd_find_header_end(source_lines: list[str], start_index: int) -> int:
     return -1
 
 
-def _gd_offset_of(source: str, line: int, col: int) -> int:
-    """Absolute character offset of a 1-based line/column position, or -1."""
-    source_lines = source.split("\n")
-    if line < 1 or line > len(source_lines) or col < 1:
+def _gd_compute_line_offsets(source: str) -> list[int]:
+    """Character offset of each source line start, computed once per source."""
+    offsets = [0]
+    for index, char in enumerate(source):
+        if char == "\n":
+            offsets.append(index + 1)
+    return offsets
+
+
+def _gd_offset_from_offsets(
+    source_length: int,
+    line_offsets: list[int],
+    line: int,
+    col: int,
+) -> int:
+    """Absolute offset from a precomputed line-offset table, in O(1)."""
+    if line < 1 or line > len(line_offsets) or col < 1:
         return -1
-    offset = sum(len(source_lines[i]) + 1 for i in range(line - 1))
-    target = offset + (col - 1)
-    if target > len(source):
+    target = line_offsets[line - 1] + (col - 1)
+    if target > source_length:
         return -1
     return target
 
 
-def _gd_wrap_spans(
+def _gd_offset_of(source: str, line: int, col: int) -> int:
+    """Absolute character offset of a 1-based line/column position, or -1."""
+    return _gd_offset_from_offsets(
+        len(source), _gd_compute_line_offsets(source), line, col
+    )
+
+
+def _gd_append_wrapped_spans(
     source: str,
     file_id: int,
     spans: list[dict[str, object]],
@@ -2052,9 +2071,9 @@ def _gd_wrap_spans(
     start_from: int,
     to: int,
     tracker_name: str,
-) -> str:
-    """Emit ``source[start_from:to]`` with ``spans[index..]`` wrapped."""
-    result = ""
+    parts: list[str],
+) -> None:
+    """Append ``source[start_from:to]`` with ``spans[index..]`` wrapped."""
     cursor = start_from
     i = index
     while i < len(spans):
@@ -2071,24 +2090,65 @@ def _gd_wrap_spans(
         while j < len(spans) and int(spans[j]["end"]) <= end:
             children.append(spans[j])
             j += 1
-        result += source[cursor:start]
-        operand = _gd_wrap_spans(
-            source, file_id, children, 0, start, end, tracker_name
-        )
+        parts.append(source[cursor:start])
         if str(span.get("kind", "ret")) == "bool":
-            result += (
+            parts.append(
                 f"{tracker_name}.hit_bool({file_id}, "
-                f"{int(span['true_id'])}, {int(span['false_id'])}, {operand})"
+                f"{int(span['true_id'])}, {int(span['false_id'])}, "
             )
+            _gd_append_wrapped_spans(
+                source,
+                file_id,
+                children,
+                0,
+                start,
+                end,
+                tracker_name,
+                parts,
+            )
+            parts.append(")")
         else:
-            result += (
-                f"{tracker_name}.hit_ret({file_id}, "
-                f"{int(span['id'])}, {operand})"
+            parts.append(
+                f"{tracker_name}.hit_ret({file_id}, {int(span['id'])}, "
             )
+            _gd_append_wrapped_spans(
+                source,
+                file_id,
+                children,
+                0,
+                start,
+                end,
+                tracker_name,
+                parts,
+            )
+            parts.append(")")
         cursor = end
         i = j
-    result += source[cursor:to]
-    return result
+    parts.append(source[cursor:to])
+
+
+def _gd_wrap_spans(
+    source: str,
+    file_id: int,
+    spans: list[dict[str, object]],
+    index: int,
+    start_from: int,
+    to: int,
+    tracker_name: str,
+) -> str:
+    """Emit ``source[start_from:to]`` with ``spans[index..]`` wrapped."""
+    parts: list[str] = []
+    _gd_append_wrapped_spans(
+        source,
+        file_id,
+        spans,
+        index,
+        start_from,
+        to,
+        tracker_name,
+        parts,
+    )
+    return "".join(parts)
 
 
 def _gd_wrap_expression_operands(
@@ -2100,6 +2160,8 @@ def _gd_wrap_expression_operands(
     """Wrap tracked ternary/boolean-operator/assert operands in place."""
     spans: list[dict[str, object]] = []
     assert_pairs: dict[tuple[int, int, int, int], dict[str, object]] = {}
+    line_offsets = _gd_compute_line_offsets(source)
+    source_length = len(source)
     for entry in lines:
         branch_type = str(entry.branch_type or "")
         span = entry.operand_span
@@ -2113,9 +2175,13 @@ def _gd_wrap_expression_operands(
             )
             pair[branch_type] = int(entry.id)
             continue
-        start = _gd_offset_of(source, int(span[0]), int(span[1]))
-        end = _gd_offset_of(source, int(span[2]), int(span[3]))
-        if start < 0 or end < 0 or start >= end or end > len(source):
+        start = _gd_offset_from_offsets(
+            source_length, line_offsets, int(span[0]), int(span[1])
+        )
+        end = _gd_offset_from_offsets(
+            source_length, line_offsets, int(span[2]), int(span[3])
+        )
+        if start < 0 or end < 0 or start >= end or end > source_length:
             continue
         spans.append(
             {"start": start, "end": end, "kind": "ret", "id": int(entry.id)}
@@ -2124,9 +2190,13 @@ def _gd_wrap_expression_operands(
         if int(pair["assert_true"]) < 0 or int(pair["assert_false"]) < 0:
             continue
         span = pair["span"]
-        start = _gd_offset_of(source, int(span[0]), int(span[1]))
-        end = _gd_offset_of(source, int(span[2]), int(span[3]))
-        if start < 0 or end < 0 or start >= end or end > len(source):
+        start = _gd_offset_from_offsets(
+            source_length, line_offsets, int(span[0]), int(span[1])
+        )
+        end = _gd_offset_from_offsets(
+            source_length, line_offsets, int(span[2]), int(span[3])
+        )
+        if start < 0 or end < 0 or start >= end or end > source_length:
             continue
         spans.append(
             {
@@ -2141,7 +2211,7 @@ def _gd_wrap_expression_operands(
         return source
     spans.sort(key=lambda item: (int(item["start"]), -int(item["end"])))
     return _gd_wrap_spans(
-        source, file_id, spans, 0, 0, len(source), tracker_name
+        source, file_id, spans, 0, 0, source_length, tracker_name
     )
 
 
@@ -2168,6 +2238,13 @@ def _inject_trackers_py(
             indent + f'@warning_ignore("{warning}") ' + line[len(indent) :]
         )
     entries = sorted(lines, key=lambda entry: entry.line, reverse=True)
+    # Linear builder: collect tracker lines per insertion index instead of
+    # shifting source_lines with list.insert() on every point (O(lines^2)),
+    # then assemble once in a forward pass. Entries are processed from the
+    # last line upward; an insertion that arrives later at the same index
+    # used to be placed before earlier ones by insert(), so each bucket is
+    # emitted in reverse.
+    insertions: list[list[str]] = [[] for _ in range(len(source_lines) + 1)]
     for entry in entries:
         if entry.operand_span is not None:
             continue
@@ -2195,8 +2272,16 @@ def _inject_trackers_py(
         if not indent:
             indent = _gd_extract_indent(source_lines[target_index])
         tracker = f"{indent}{tracker_name}.hit({file_id}, {int(entry.id)})"
-        source_lines.insert(insert_index, tracker)
-    return "\n".join(source_lines)
+        insertions[insert_index].append(tracker)
+    output: list[str] = []
+    line_count = len(source_lines)
+    for index in range(line_count + 1):
+        pending = insertions[index]
+        for pending_index in range(len(pending) - 1, -1, -1):
+            output.append(pending[pending_index])
+        if index < line_count:
+            output.append(source_lines[index])
+    return "\n".join(output)
 
 
 def instrument_source(

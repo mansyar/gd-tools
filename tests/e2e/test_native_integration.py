@@ -82,6 +82,7 @@ def _run_native(
     *,
     retries: int = 0,
     test_timeout: float = 2.0,
+    strict_orphans: bool = False,
 ):
     """Run discovery, Godot preflight, and the native suite runner."""
     suites = discover_native_suites(
@@ -111,6 +112,7 @@ def _run_native(
         work_dir=artifact_dir / "native",
         process_timeout=30,
         run_id="integration",
+        strict_orphans=strict_orphans,
     )
     return preflight, result
 
@@ -1519,3 +1521,39 @@ def test_native_context_wait_for_signal_supports_parameterized_signals(
         "test_context_wait_multi_arg_resolves",
         "test_context_wait_timeout_disconnects",
     }
+
+
+def _detached_queue_free_files() -> dict[str, str]:
+    """Return a sync unit suite that queue_frees a detached node."""
+    return {
+        "test/detached_queue_free_suite.gd": """
+            extends GdToolsTest
+            class_name DetachedQueueFreeSuite
+
+            func test_detached_queue_free_is_not_an_orphan() -> void:
+                var detached := Node.new()
+                detached.queue_free()
+        """,
+    }
+
+
+def test_native_detached_queue_free_is_not_reported_as_orphan(
+    tmp_path, godot_bin
+):
+    """A detached queued deletion gets a frame before orphan measurement."""
+    project = _prepare_project(
+        tmp_path, godot_bin, _detached_queue_free_files()
+    )
+
+    for strict_orphans in (False, True):
+        _, result = _run_native(
+            project,
+            godot_bin,
+            project / "test" / "detached_queue_free_suite.gd",
+            strict_orphans=strict_orphans,
+        )
+
+        assert result.status == "passed", (strict_orphans, result.tests)
+        [test] = result.tests
+        assert test.status == "passed", (strict_orphans, test.diagnostics)
+        assert "orphan_nodes_leaked" not in test.diagnostics

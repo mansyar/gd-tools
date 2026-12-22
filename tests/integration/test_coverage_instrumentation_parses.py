@@ -1366,6 +1366,12 @@ def test_precompute_port_tracks_the_collector():
     port_text = Path(plan_generator.__file__).read_text(encoding="utf-8")
     assert "def _gd_find_header_end(" in port_text
     assert "def _gd_detect_body_indent(" in port_text
+    assert "def _gd_compute_line_offsets(" in port_text
+    assert "def _gd_offset_from_offsets(" in port_text
+    assert "def _gd_append_wrapped_spans(" in port_text
+    assert "parts.append(" in port_text
+    assert "insertions[insert_index].append(" in port_text
+    assert "source_lines.insert(" not in port_text
     assert 'endswith("_short")' in port_text
     assert "@warning_ignore(" in port_text
     assert "_AFTER_LINE_BRANCH_TYPES" in port_text
@@ -1845,6 +1851,107 @@ def test_core_injection_matches_python_reference_and_exclusions(
             f"--- core ---\n{results[case]}\n--- python ---\n{expected_output}"
         )
     assert "hit(" not in results["exclusion_marker"].split("\n")[4]
+
+
+_HIT_PARITY_PROBE = (
+    "extends SceneTree\n"
+    "\n\n"
+    'const CORE = preload("res://addons/gd-tools-coverage/coverage_core.gd")\n'
+    "\n\n"
+    "func _snapshot(hits: Array) -> Array:\n"
+    "\tvar out: Array = []\n"
+    "\tfor packed in hits:\n"
+    "\t\tvar values: Array = []\n"
+    "\t\tfor value in packed:\n"
+    "\t\t\tvalues.append(int(value))\n"
+    "\t\tout.append(values)\n"
+    "\treturn out\n"
+    "\n\n"
+    "func _initialize() -> void:\n"
+    "\tvar sequence: Array = [\n"
+    "\t\t[-1, 0], [0, -1], [2, 4], [2, 4], [2, 1],\n"
+    "\t\t[0, 0], [0, 0], [1, 0],\n"
+    "\t]\n"
+    "\tvar core_hits: Array[PackedInt64Array] = []\n"
+    "\tfor pair in sequence:\n"
+    "\t\tCORE.record_hit(core_hits, int(pair[0]), int(pair[1]))\n"
+    "\tvar expected_files: Array = CORE.build_coverage_json(\n"
+    "\t\tcore_hits, [], {}\n"
+    '\t)["files"]\n'
+    "\n"
+    "\t# Native collector: inactive hits are ignored; active hits match core.\n"
+    "\tGdToolsNativeCoverage.hit(9, 9)\n"
+    "\tvar plan_path := ProjectSettings.globalize_path(\n"
+    '\t\t"res://hit_plan.json"\n'
+    "\t)\n"
+    "\tvar output_path := ProjectSettings.globalize_path(\n"
+    '\t\t"res://hit_parity_native.json"\n'
+    "\t)\n"
+    "\tvar activated := GdToolsNativeCoverage.activate(plan_path, output_path)\n"
+    "\tfor pair in sequence:\n"
+    "\t\tGdToolsNativeCoverage.hit(int(pair[0]), int(pair[1]))\n"
+    "\tvar wrote := GdToolsNativeCoverage.write()\n"
+    "\tvar native_payload: Dictionary = JSON.parse_string(\n"
+    "\t\tFileAccess.get_file_as_string(output_path)\n"
+    "\t)\n"
+    "\n"
+    "\t# Playtest collector: inactive hits ignored; active hits match core.\n"
+    "\tvar coverage = load(\n"
+    '\t\t"res://addons/gd-tools-coverage/coverage.gd"\n'
+    "\t).new()\n"
+    "\tcoverage.reset()\n"
+    "\tcoverage.set_active(false)\n"
+    "\tGdToolsCoverage.hit(9, 9)\n"
+    "\tcoverage.set_active(true)\n"
+    "\tfor pair in sequence:\n"
+    "\t\tGdToolsCoverage.hit(int(pair[0]), int(pair[1]))\n"
+    "\tvar playtest_hits: Array = coverage.get_hits()\n"
+    "\tvar playtest_files: Array = CORE.build_coverage_json(\n"
+    "\t\tplaytest_hits, [], {}\n"
+    '\t)["files"]\n'
+    "\tcoverage.set_active(false)\n"
+    "\tcoverage.free()\n"
+    "\n"
+    "\tvar payload := {\n"
+    '\t\t"activated": activated,\n'
+    '\t\t"wrote": wrote,\n'
+    '\t\t"expected_snapshot": _snapshot(core_hits),\n'
+    '\t\t"expected_files": expected_files,\n'
+    '\t\t"native_files": native_payload.get("files", []),\n'
+    '\t\t"playtest_snapshot": _snapshot(playtest_hits),\n'
+    '\t\t"playtest_files": playtest_files,\n'
+    "\t}\n"
+    '\tprint("HIT_PARITY_JSON:" + JSON.stringify(payload))\n'
+    "\tquit(0)\n"
+)
+
+
+def test_collector_hit_matches_core_record_hit(tmp_path, godot_bin):
+    """Both collectors' inline hit() behaves like CORE.record_hit()."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "project.godot").write_text(PROJECT_FILE, encoding="utf-8")
+    _copy_addon(project)
+    (project / "hit_plan.json").write_text(
+        json.dumps({"version": 1, "files": []}), encoding="utf-8"
+    )
+    (project / "hit_probe.gd").write_text(_HIT_PARITY_PROBE, encoding="utf-8")
+    _run(godot_bin, project, "--import")
+
+    output = _run(godot_bin, project, "--script", "res://hit_probe.gd")
+    payload = None
+    for line in reversed(output.splitlines()):
+        if line.startswith("HIT_PARITY_JSON:"):
+            payload = json.loads(line[len("HIT_PARITY_JSON:") :])
+            break
+    assert payload is not None, f"hit parity probe emitted nothing:\n{output}"
+    assert payload["activated"] is True
+    assert payload["wrote"] is True
+    assert payload["native_files"] == payload["expected_files"]
+    assert payload["playtest_files"] == payload["expected_files"]
+    assert payload["playtest_snapshot"] == payload["expected_snapshot"]
+    assert payload["expected_snapshot"][2][4] == 2
+    assert 9 not in {item["file_id"] for item in payload["native_files"]}
 
 
 def test_native_and_playtest_coverage_outputs_match(cache_project, tmp_path):
