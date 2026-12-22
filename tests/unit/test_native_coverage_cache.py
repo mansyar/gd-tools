@@ -588,3 +588,201 @@ def test_benchmark_instrumentation_cache_hit_vs_rebuild(tmp_path, capsys):
     assert warm.hit is True
     # Timing is reported as evidence only; under load the warm path can appear
     # slower than a cold rebuild without indicating a cache failure.
+
+
+def test_res_to_fs_path_handles_plain_relative_paths(tmp_path):
+    assert plan_generator._res_to_fs_path(tmp_path, "res://scripts/app.gd") == (
+        tmp_path / "scripts" / "app.gd"
+    )
+    assert plan_generator._res_to_fs_path(tmp_path, "scripts/app.gd") == (
+        tmp_path / "scripts" / "app.gd"
+    )
+
+
+def test_gd_detect_body_indent_without_body_falls_back_to_header_indent():
+    assert plan_generator._gd_detect_body_indent(["if x:", "   "], 0) == "\t"
+
+
+def test_gd_find_header_end_handles_escapes_strings_and_continuations():
+    find = plan_generator._gd_find_header_end
+
+    assert find(["if x:"], -1) == -1
+    assert find(["if x:"], 1) == -1
+    triple = ['if call("""open\\"still open', 'closed"""):']
+    assert find(triple, 0) == 1
+    single = ["if call(\"a\\\"b\") and 'c\\'d': # comment"]
+    assert find(single, 0) == 0
+    comment = ["if call( # trailing", "x):"]
+    assert find(comment, 0) == 1
+    continuation = ["if call(x) \\", "and y:"]
+    assert find(continuation, 0) == 1
+    assert find(['var x = "unterminated'], 0) == -1
+    assert find(['if call("unterminated'], 0) == -1
+
+
+def test_gd_offset_helpers_and_wrap_span_edge_cases():
+    offsets = [0, 2, 4]
+    offset_from = plan_generator._gd_offset_from_offsets
+    assert offset_from(5, offsets, 0, 1) == -1
+    assert offset_from(5, offsets, 4, 1) == -1
+    assert offset_from(5, offsets, 1, 0) == -1
+    assert offset_from(3, offsets, 3, 1) == -1
+    assert offset_from(5, offsets, 3, 2) == 5
+    assert plan_generator._gd_offset_of("abc", 1, 1) == 0
+
+    spans = [
+        {"start": 5, "end": 8, "kind": "ret", "id": 1},
+        {"start": 0, "end": 6, "kind": "ret", "id": 2},
+        {"start": 20, "end": 21, "kind": "ret", "id": 3},
+    ]
+    wrapped = plan_generator._gd_wrap_spans(
+        "abcdefghij", 1, spans, 0, 0, 10, "T"
+    )
+    assert wrapped == "abcdeT.hit_ret(1, 1, fgh)ij"
+
+
+def test_gd_wrap_expression_operands_skips_invalid_and_unpaired_spans():
+    source = "if cond:\n\treturn 1\n"
+    lines = [
+        LinePlan(
+            line=1,
+            id=1,
+            type="branch",
+            branch_type="ternary_true",
+            operand_span=(0, 1, 1, 1),
+        ),
+        LinePlan(
+            line=1,
+            id=2,
+            type="branch",
+            branch_type="assert_true",
+            operand_span=(1, 1, 1, 5),
+        ),
+        LinePlan(
+            line=1,
+            id=3,
+            type="branch",
+            branch_type="assert_true",
+            operand_span=(9, 1, 9, 5),
+        ),
+        LinePlan(
+            line=1,
+            id=4,
+            type="branch",
+            branch_type="assert_false",
+            operand_span=(9, 1, 9, 5),
+        ),
+    ]
+
+    result = plan_generator._gd_wrap_expression_operands(source, 1, lines, "T")
+
+    assert result == source
+
+
+def test_inject_trackers_py_ignores_invalid_metadata_and_missing_header_body():
+    source = "extends Node\nif x:\n\tprint(1)\n"
+    lines = [
+        LinePlan(line=0, id=0, type="statement"),
+        LinePlan(line=3, id=1, type="branch", branch_type="if_true"),
+    ]
+    warnings = [
+        {"line": 0, "warning": "UNUSED_VARIABLE"},
+        {"line": 2, "warning": ""},
+        {"line": 3, "warning": "UNUSED_VARIABLE"},
+    ]
+
+    result = plan_generator._inject_trackers_py(source, 0, lines, warnings)
+
+    assert '@warning_ignore("UNUSED_VARIABLE") print(1)' in result
+    assert "GdToolsNativeCoverage.hit(0, 1)" in result
+
+
+def test_build_instrumented_cache_skips_unreadable_and_non_utf8_sources(
+    tmp_path,
+):
+    (tmp_path / "bad.gd").write_bytes(b"\xff\xfe\x00")
+    plan = plan_generator.CoveragePlan(
+        version=plan_generator.PLAN_VERSION,
+        generated_by="test",
+        files=[
+            FilePlan(
+                file_id=0,
+                path="res://missing.gd",
+                source_hash="sha256:missing",
+            ),
+            FilePlan(
+                file_id=1,
+                path="res://bad.gd",
+                source_hash="sha256:bad",
+            ),
+        ],
+    )
+
+    payload = plan_generator.build_instrumented_cache(
+        plan, tmp_path, addon_version="1.0.0", godot_version="4.5.1"
+    )
+
+    assert payload["files"] == []
+
+
+def test_instrumented_cache_miss_reason_rejects_malformed_cache_shapes(
+    tmp_path,
+):
+    project, paths = _make_project(
+        tmp_path, {"app.gd": APP_SOURCE, "other.gd": SECOND_SOURCE}
+    )
+    plan, _, cache_path = _prepare(project)
+    original = _read_cache(cache_path)
+    miss_reason = plan_generator._instrumented_cache_miss_reason
+
+    def reason_for(data):
+        cache_path.write_text(json.dumps(data), encoding="utf-8")
+        return miss_reason(
+            cache_path,
+            plan,
+            project,
+            addon_version=ADDON_VERSION,
+            godot_version=GODOT_VERSION,
+            tracker_name=NATIVE_TRACKER_NAME,
+        )
+
+    cache_path.write_text("[]", encoding="utf-8")
+    assert "corrupt" in miss_reason(
+        cache_path,
+        plan,
+        project,
+        addon_version=ADDON_VERSION,
+        godot_version=GODOT_VERSION,
+        tracker_name=NATIVE_TRACKER_NAME,
+    )
+
+    data = json.loads(json.dumps(original))
+    data["cache_version"] = -1
+    assert "cache_version" in reason_for(data)
+
+    data = json.loads(json.dumps(original))
+    data["files"][1]["file_id"] = data["files"][0]["file_id"]
+    assert "incomplete" in reason_for(data)
+
+    data = json.loads(json.dumps(original))
+    data["files"][1]["file_id"] = 99
+    assert "incomplete" in reason_for(data)
+
+    data = json.loads(json.dumps(original))
+    data["files"][0]["path"] = "res://scripts/other.gd"
+    assert "stale for source" in reason_for(data)
+
+    data = json.loads(json.dumps(original))
+    data["files"][0]["raw_sha256"] = ""
+    assert "incomplete" in reason_for(data)
+
+    cache_path.write_text(json.dumps(original), encoding="utf-8")
+    paths["other.gd"].unlink()
+    assert "stale for source" in miss_reason(
+        cache_path,
+        plan,
+        project,
+        addon_version=ADDON_VERSION,
+        godot_version=GODOT_VERSION,
+        tracker_name=NATIVE_TRACKER_NAME,
+    )
