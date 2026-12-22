@@ -134,14 +134,17 @@
 - **Covers:** FR-12, NFR-1, NFR-3, NFR-5, AC-12, AC-13, AC-14
 - **Touches:** `tests/performance/test_native_batching_benchmark.py`, `tests/performance/test_native_import_cache_benchmark.py`, `tests/performance/test_coverage_hot_paths_benchmark.py`, `tests/performance/test_runner_stall_benchmark.py`, `conductor/product.md`, `README.md`, `docs/USER_GUIDE.md`, `docs/ARCHITECTURE.md`, `docs/TESTING_STRATEGY.md`, `CHANGELOG.md`, `conductor/tracks/20261222-batched-native-test-workers/verification/`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 8f4c7423
+- **Evidence:** conductor/tracks/20261222-batched-native-test-workers/verification/phase-6.md
 
-- [ ] **P6.T1: Run final benchmarks against RM-26 targets** - covers: NFR-1, AC-13
-  - [ ] **P6.T1.1:** Run the deterministic multi-suite, import-cache, coverage instrumentation, coverage hot-loop, and runner-stall benchmarks; record before/after comparisons against the 20x/10x/5x targets in `verification/benchmarks.md` without adding wall-clock CI failure gates.
-  - [ ] **P6.T1.2:** Harden performance tests to be deterministic/tolerant (no flaky timing assertions) and document measurement methodology and fixture sizes.
-- [ ] **P6.T2: Synchronize living documentation and changelog** - covers: FR-12, AC-12
-  - [ ] **P6.T2.1:** Update `conductor/product.md` native runtime default (batch-by-default, `--isolate=suite`, `ISOLATED=true`), `README.md`, `docs/USER_GUIDE.md`, `docs/ARCHITECTURE.md`, and `docs/TESTING_STRATEGY.md` for execution, caching, and coverage behavior.
-  - [ ] **P6.T2.2:** Add `CHANGELOG.md` entry covering the new default, worker cap semantics, isolation escape hatches, cache behavior, and performance improvements.
-- [ ] **P6.T3: Integrated regression hardening and full verification** - covers: NFR-3, NFR-5, AC-14
-  - [ ] **P6.T3.1:** Run the cross-feature composition matrix and full static/unit/integration/e2e suite; confirm coverage gate (line >=80%, branch >=70%) and no leaked processes/temp files in failure tests.
-  - [ ] **P6.T3.2:** Record integrated evidence in `verification/phase-6.md` and update `verification/benchmarks.md` with final reproduction commands.
+- [x] **P6.T1: Run final benchmarks against RM-26 targets** - covers: NFR-1, AC-13
+  - [x] **P6.T1.1:** Run the deterministic multi-suite, import-cache, coverage instrumentation, coverage hot-loop, and runner-stall benchmarks; record before/after comparisons against the 20x/10x/5x targets in `verification/benchmarks.md` without adding wall-clock CI failure gates.
+  - [x] **P6.T1.2:** Harden performance tests to be deterministic/tolerant (no flaky timing assertions) and document measurement methodology and fixture sizes.
+- [x] **P6.T2: Synchronize living documentation and changelog** - covers: FR-12, AC-12
+  - [x] **P6.T2.1:** Update `conductor/product.md` native runtime default (batch-by-default, `--isolate=suite`, `ISOLATED=true`), `README.md`, `docs/USER_GUIDE.md`, `docs/ARCHITECTURE.md`, and `docs/TESTING_STRATEGY.md` for execution, caching, and coverage behavior.
+  - [x] **P6.T2.2:** Add `CHANGELOG.md` entry covering the new default, worker cap semantics, isolation escape hatches, cache behavior, and performance improvements.
+- [x] **P6.T3: Integrated regression hardening and full verification** - covers: NFR-3, NFR-5, AC-14
+  - [x] **P6.T3.1:** Run the cross-feature composition matrix and full static/unit/integration/e2e suite; confirm coverage gate (line >=80%, branch >=70%) and no leaked processes/temp files in failure tests.
+  - [x] **P6.T3.2:** Record integrated evidence in `verification/phase-6.md` and update `verification/benchmarks.md` with final reproduction commands.
