@@ -46,17 +46,20 @@
 - **Covers:** FR-6, NFR-3, NFR-4, AC-6
 - **Touches:** `src/gd_tools/native_test/import_cache.py`, `tests/unit/test_native_import_cache.py`, `tests/unit/test_native_import_cache_pipeline.py`, `tests/performance/test_native_import_cache_benchmark.py`, `conductor/tracks/20261222-batched-native-test-workers/verification/`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_native_import_cache.py tests/unit/test_native_import_cache_pipeline.py tests/performance/test_native_import_cache_benchmark.py --no-cov -q`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 6d66d930
+- **Evidence:** `conductor/tracks/20261222-batched-native-test-workers/verification/phase-2.md`
 
-- [ ] **P2.T1: Add persisted fast-stat cache index with atomic updates** - covers: FR-6, NFR-4
-  - [ ] **P2.T1.1:** Add an `(mtime_ns, size)` per-file fast-stat index persisted atomically in the existing import-cache directory; skip SHA-256 on stat hit, fall back to SHA-256 and refresh on mismatch/missing metadata, and fail open on corrupt/unwritable caches.
-  - [ ] **P2.T1.2:** Add unit tests for stat-hit skip, mtime-only change, size/content change, corrupt/missing cache, atomic/concurrent writes, and `--no-cache` handling.
-- [ ] **P2.T2: Hash only declaration-affecting `.gd` constructs** - covers: FR-6
-  - [ ] **P2.T2.1:** Replace full-file `.gd` hashing with a declaration projection covering `class_name`, `extends`, `@icon`, `tool`/`@tool` (the inputs that affect `.godot/global_script_class_cache.cfg`), with tolerant parsing and full-hash fallback for malformed sources.
-  - [ ] **P2.T2.2:** Add tests proving comment/body-only `.gd` edits do not force import while declaration changes (`class_name`, `extends`, `@icon`, `tool`/`@tool`) and `.tscn`/`.tres`/binary asset changes still invalidate.
-- [ ] **P2.T3: Benchmark import-cache fast path and verify pipeline parity** - covers: FR-6, NFR-1
-  - [ ] **P2.T3.1:** Update `tests/performance/test_native_import_cache_benchmark.py` to measure warm stat-hit and edit-test import stages; verify pipeline behavior with `--no-cache` and suite runs.
-  - [ ] **P2.T3.2:** Record before/after import-cache evidence in `verification/phase-2.md`.
+- [x] **P2.T1: Add persisted fast-stat cache index with atomic updates** - covers: FR-6, NFR-4
+  - [x] **P2.T1.1:** Add an `(mtime_ns, size)` per-file fast-stat index persisted atomically in the existing import-cache directory; skip SHA-256 on stat hit, fall back to SHA-256 and refresh on mismatch/missing metadata, and fail open on corrupt/unwritable caches.
+  - [x] **P2.T1.2:** Add unit tests for stat-hit skip, mtime-only change, size/content change, corrupt/missing cache, atomic/concurrent writes, and `--no-cache` handling.
+- [x] **P2.T2: Hash only declaration-affecting `.gd` constructs** - covers: FR-6
+  - [x] **P2.T2.1:** Replace full-file `.gd` hashing with a declaration projection covering `class_name`, `extends`, `@icon`, `tool`/`@tool` (the inputs that affect `.godot/global_script_class_cache.cfg`), with tolerant parsing and full-hash fallback for malformed sources.
+  - [x] **P2.T2.2:** Add tests proving comment/body-only `.gd` edits do not force import while declaration changes (`class_name`, `extends`, `@icon`, `tool`/`@tool`) and `.tscn`/`.tres`/binary asset changes still invalidate.
+- [x] **P2.T3: Benchmark import-cache fast path and verify pipeline parity** - covers: FR-6, NFR-1
+  - [x] **P2.T3.1:** Update `tests/performance/test_native_import_cache_benchmark.py` to measure warm stat-hit and edit-test import stages; verify pipeline behavior with `--no-cache` and suite runs.
+  - [x] **P2.T3.2:** Record before/after import-cache evidence in `verification/phase-2.md`.
 
 ## Phase 3: Precomputed/cached coverage instrumentation reused across suites and workers
 
