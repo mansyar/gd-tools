@@ -14,27 +14,30 @@
 - **Covers:** FR-1, FR-2, FR-3, FR-4, FR-5, FR-11, NFR-2, NFR-4, NFR-6, AC-1, AC-2, AC-3, AC-4, AC-5, AC-11
 - **Touches:** `src/gd_tools/native_test/orchestrator.py`, `src/gd_tools/native_test/discovery.py`, `src/gd_tools/native_test/command.py`, `src/gd_tools/native_test/artifacts.py`, `src/gd_tools/native_test/protocol.py`, `src/gd_tools/commands/test.py`, `tests/unit/test_native_batching.py` (new), `tests/unit/test_native_orchestrator.py`, `tests/unit/test_native_discovery.py`, `tests/unit/test_native_command.py`, `tests/unit/test_native_cli.py`, `tests/unit/test_native_exitfirst.py`, `tests/unit/test_native_shard.py`, `tests/unit/test_native_interrupt.py`, `tests/unit/test_native_artifacts.py`, `tests/e2e/test_native_isolate_e2e.py` (new), `tests/e2e/test_native_exitfirst_e2e.py`, `tests/e2e/test_native_shard_e2e.py`, `tests/performance/test_native_batching_benchmark.py` (new), `conductor/tracks/20261222-batched-native-test-workers/verification/`
 - **Verification:** `ruff check src/ tests/ && black --check src/ tests/ && CI=true pytest tests/unit/test_native_batching.py tests/unit/test_native_orchestrator.py tests/unit/test_native_discovery.py tests/unit/test_native_command.py tests/unit/test_native_cli.py tests/unit/test_native_exitfirst.py tests/unit/test_native_shard.py tests/unit/test_native_interrupt.py tests/unit/test_native_artifacts.py tests/e2e/test_native_isolate_e2e.py tests/e2e/test_native_exitfirst_e2e.py tests/e2e/test_native_shard_e2e.py --no-cov -q`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 531abbf8
+- **Evidence:** `conductor/tracks/20261222-batched-native-test-workers/verification/phase-1.md`
 
-- [ ] **P1.T1: Capture baseline with a deterministic multi-suite fixture** - covers: NFR-1
-  - [ ] **P1.T1.1:** Add a deterministic synthetic multi-suite headless unit fixture/helper (50-100 generated suites) and benchmark harness that measures wall time and Godot process count on the pre-change sequential path.
-  - [ ] **P1.T1.2:** Record baseline commands, Python/Godot versions, fixture size, raw timings, and process counts in `verification/benchmarks.md` before production code edits.
-- [ ] **P1.T2: Detect batch compatibility and isolation markers** - covers: FR-3
-  - [ ] **P1.T2.1:** Parse `ISOLATED = true` from suite sources in discovery, expose batch-eligibility metadata on `NativeSuite`/discovery results, and keep integration/scene suites classified as isolated; treat declared-but-non-false markers conservatively.
-  - [ ] **P1.T2.2:** Add unit tests for marker parsing, integration isolation, mixed unit/integration selection, and missing/malformed markers.
-- [ ] **P1.T3: Implement deterministic batch scheduler and worker result mapping** - covers: FR-1, FR-2, FR-5
-  - [ ] **P1.T3.1:** Implement deterministic grouping of compatible headless unit suites, `K = min(cpu_count, ceil(N / batch_size))` worker calculation, `--parallel N` cap semantics, and `--parallel 1` as one worker that may batch suites.
-  - [ ] **P1.T3.2:** Run each batch as one worker process manifest with multiple `suites`, split combined runner results/events/logs/screenshots/coverage shards back into per-suite artifact layout, and preserve discovery-order summaries, JUnit XML, artifact index, durations, random-order replay, and NDJSON event identity.
-  - [ ] **P1.T3.3:** Add unit tests for K/batch-size math (0/1/many suites, low cpu count), deterministic assignment, manifest contents, multi-suite result ordering, artifact mapping, and `--parallel 1` batching.
-- [ ] **P1.T4: Recover crashed or hung batch workers with single-suite retry** - covers: FR-4, NFR-4
-  - [ ] **P1.T4.1:** Detect worker crash/timeout/hang, retry affected suites individually once in isolated processes, use a passing retry result, and report persistent/retry crashes with existing failure/exit-code classification; cap retries to one.
-  - [ ] **P1.T4.2:** Preserve process-tree kill on timeout/interrupt (exit 130), avoid leaked Godot processes/temp files, and test crash-before-output, crash-mid-batch, timeout, retry-pass, retry-fail, and retry-crash cases.
-- [ ] **P1.T5: Expose CLI isolation flag and verbose batch diagnostics** - covers: FR-11
-  - [ ] **P1.T5.1:** Add `--isolate=suite` with validation/help and update `--parallel` help text to describe worker capping and batch-by-default behavior.
-  - [ ] **P1.T5.2:** Add verbose reporting of batch layout and isolation retries without changing normal output or `--json` envelope shapes; add CLI/help tests.
-- [ ] **P1.T6: Verify composition parity across existing test modes** - covers: FR-5
-  - [ ] **P1.T6.1:** Adapt and test `--exitfirst` (stop dispatching new batches after first failure; drain in-flight batch), `--shard`, `--suite`/`--test`/`--tag`, `--random-order`/`--seed`, `--durations`, `--watch`, and `--changed` under batching.
-  - [ ] **P1.T6.2:** Add/extend e2e coverage for `--isolate=suite`, integration suite isolation, sharded batches, and exit-first behavior; verify reporting/artifact parity.
+- [x] **P1.T1: Capture baseline with a deterministic multi-suite fixture** - covers: NFR-1
+  - [x] **P1.T1.1:** Add a deterministic synthetic multi-suite headless unit fixture/helper (50-100 generated suites) and benchmark harness that measures wall time and Godot process count on the pre-change sequential path.
+  - [x] **P1.T1.2:** Record baseline commands, Python/Godot versions, fixture size, raw timings, and process counts in `verification/benchmarks.md` before production code edits.
+- [x] **P1.T2: Detect batch compatibility and isolation markers** - covers: FR-3
+  - [x] **P1.T2.1:** Parse `ISOLATED = true` from suite sources in discovery, expose batch-eligibility metadata on `NativeSuite`/discovery results, and keep integration/scene suites classified as isolated; treat declared-but-non-false markers conservatively.
+  - [x] **P1.T2.2:** Add unit tests for marker parsing, integration isolation, mixed unit/integration selection, and missing/malformed markers.
+- [x] **P1.T3: Implement deterministic batch scheduler and worker result mapping** - covers: FR-1, FR-2, FR-5
+  - [x] **P1.T3.1:** Implement deterministic grouping of compatible headless unit suites, `K = min(cpu_count, ceil(N / batch_size))` worker calculation, `--parallel N` cap semantics, and `--parallel 1` as one worker that may batch suites.
+  - [x] **P1.T3.2:** Run each batch as one worker process manifest with multiple `suites`, split combined runner results/events/logs/screenshots/coverage shards back into per-suite artifact layout, and preserve discovery-order summaries, JUnit XML, artifact index, durations, random-order replay, and NDJSON event identity.
+  - [x] **P1.T3.3:** Add unit tests for K/batch-size math (0/1/many suites, low cpu count), deterministic assignment, manifest contents, multi-suite result ordering, artifact mapping, and `--parallel 1` batching.
+- [x] **P1.T4: Recover crashed or hung batch workers with single-suite retry** - covers: FR-4, NFR-4
+  - [x] **P1.T4.1:** Detect worker crash/timeout/hang, retry affected suites individually once in isolated processes, use a passing retry result, and report persistent/retry crashes with existing failure/exit-code classification; cap retries to one.
+  - [x] **P1.T4.2:** Preserve process-tree kill on timeout/interrupt (exit 130), avoid leaked Godot processes/temp files, and test crash-before-output, crash-mid-batch, timeout, retry-pass, retry-fail, and retry-crash cases.
+- [x] **P1.T5: Expose CLI isolation flag and verbose batch diagnostics** - covers: FR-11
+  - [x] **P1.T5.1:** Add `--isolate=suite` with validation/help and update `--parallel` help text to describe worker capping and batch-by-default behavior.
+  - [x] **P1.T5.2:** Add verbose reporting of batch layout and isolation retries without changing normal output or `--json` envelope shapes; add CLI/help tests.
+- [x] **P1.T6: Verify composition parity across existing test modes** - covers: FR-5
+  - [x] **P1.T6.1:** Adapt and test `--exitfirst` (stop dispatching new batches after first failure; drain in-flight batch), `--shard`, `--suite`/`--test`/`--tag`, `--random-order`/`--seed`, `--durations`, `--watch`, and `--changed` under batching.
+  - [x] **P1.T6.2:** Add/extend e2e coverage for `--isolate=suite`, integration suite isolation, sharded batches, and exit-first behavior; verify reporting/artifact parity.
 
 ## Phase 2: Smart import cache with fast-stat index and declaration-only `.gd` hashing
 
