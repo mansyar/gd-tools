@@ -28,6 +28,11 @@ const CORE := preload("res://addons/gd-tools-coverage/coverage_core.gd")
 ## lookup is not available inside static functions.
 const TRACKER_NAME = "GdToolsCoverage"
 
+## Instrumented-source cache written beside ``plan.json`` when a producer
+## precomputed it for this tracker; otherwise files are instrumented live.
+const INSTRUMENTED_CACHE_FILE := "plan.instrumented.json"
+const INSTRUMENTED_CACHE_VERSION := 1
+
 const PLAYTEST_ENV = "GD_TOOLS_COVERAGE_PLAYTEST"
 
 const PLAYTEST_INTERVAL_ENV = "GD_TOOLS_COVERAGE_PLAYTEST_INTERVAL"
@@ -45,7 +50,12 @@ static var _derived: Dictionary = {}
 
 static var _active: bool = false
 
+static var _cache_hits: int = 0
+static var _live_instrumentations: int = 0
+
 var _plan: Dictionary = {}
+
+var _cached_files: Dictionary = {}
 
 var _omitted: Array = []
 
@@ -71,6 +81,10 @@ func _ready() -> void:
 	if not _validate_plan(_plan):
 		_plan = {}
 		return
+
+	_cached_files = _load_instrumented_cache(plan_path, _plan)
+	_cache_hits = 0
+	_live_instrumentations = 0
 
 	var files: Array = _plan.get("files", [])
 	if files.is_empty():
@@ -124,6 +138,11 @@ func get_hits() -> Dictionary:
 func get_omitted() -> Array:
 	## Targets that could not be instrumented, as {file_id, path, reason, fix}.
 	return _omitted
+
+
+func get_instrumentation_stats() -> Dictionary:
+	## Count how files were instrumented by the last _ready() call.
+	return {"cache_hits": _cache_hits, "live": _live_instrumentations}
 
 
 func reset() -> void:
@@ -311,11 +330,37 @@ func _instrument_file(file_entry: Dictionary) -> bool:
 
 	var warning_ignores: Array = file_entry.get("warning_ignores", [])
 	var original_source: String = script.source_code
-	var instrumented: String = _inject_trackers(
-			original_source, file_id, lines, warning_ignores
-	)
+	var instrumented := ""
+	var used_cache := false
+	var cached_entry: Variant = _cached_files.get(path)
+	if cached_entry is Dictionary:
+		var plan_hash := str(file_entry.get("source_hash", ""))
+		var raw_hash := str(cached_entry.get("raw_sha256", ""))
+		if (
+				int(cached_entry.get("file_id", -1)) == file_id
+				and plan_hash == str(cached_entry.get("source_hash", ""))
+				and not raw_hash.is_empty()
+				and "sha256:" + FileAccess.get_sha256(path) == raw_hash
+		):
+			var cached_source := str(cached_entry.get("instrumented", ""))
+			if not cached_source.is_empty():
+				instrumented = cached_source
+				used_cache = true
+	if not used_cache:
+		instrumented = _inject_trackers(
+				original_source, file_id, lines, warning_ignores
+		)
 	script.source_code = instrumented
 	var err: int = script.reload(true)
+	if err != OK and used_cache:
+		script.source_code = original_source
+		script.reload(true)
+		used_cache = false
+		instrumented = _inject_trackers(
+				original_source, file_id, lines, warning_ignores
+		)
+		script.source_code = instrumented
+		err = script.reload(true)
 	if err != OK:
 		_record_omission(
 			file_id,
@@ -327,6 +372,11 @@ func _instrument_file(file_entry: Dictionary) -> bool:
 		script.source_code = original_source
 		script.reload(true)
 		return false
+
+	if used_cache:
+		_cache_hits += 1
+	else:
+		_live_instrumentations += 1
 
 	# R3: seed an empty entry so files[] is the instrumented set rather than
 	# the hit set. Without it an instrumented-but-unexecuted file is absent
@@ -413,6 +463,64 @@ static func _wrap_spans(
 		tracker_name: String = TRACKER_NAME
 ) -> String:
 	return CORE._wrap_spans(source, file_id, spans, index, from, to, tracker_name)
+
+
+func _load_instrumented_cache(
+		plan_path: String, plan: Dictionary
+) -> Dictionary:
+	## Load the instrumented-source cache beside plan_path when it matches
+	## this plan, tracker, addon, Godot version and per-file metadata.
+	var cache_path := plan_path.get_base_dir().path_join(INSTRUMENTED_CACHE_FILE)
+	if not FileAccess.file_exists(cache_path):
+		return {}
+	var cache_file := FileAccess.open(cache_path, FileAccess.READ)
+	if cache_file == null:
+		return {}
+	var parsed_cache: Variant = JSON.parse_string(cache_file.get_as_text())
+	cache_file = null
+	if typeof(parsed_cache) != TYPE_DICTIONARY:
+		return {}
+	if int(parsed_cache.get("cache_version", -1)) != INSTRUMENTED_CACHE_VERSION:
+		return {}
+	if int(parsed_cache.get("plan_version", -1)) != int(plan.get("version", -1)):
+		return {}
+	if str(parsed_cache.get("tracker", "")) != TRACKER_NAME:
+		return {}
+	if str(parsed_cache.get("addon_version", "")) != _addon_version_string():
+		return {}
+	if str(parsed_cache.get("godot_version", "")) != _godot_version_string():
+		return {}
+	var entries: Variant = parsed_cache.get("files")
+	if not (entries is Array):
+		return {}
+	var by_path: Dictionary = {}
+	for entry in entries:
+		if not (entry is Dictionary):
+			continue
+		var path := str(entry.get("path", ""))
+		if path.is_empty():
+			continue
+		var instrumented: Variant = entry.get("instrumented")
+		if not (instrumented is String) or str(instrumented).is_empty():
+			continue
+		by_path[path] = entry
+	return by_path
+
+
+static func _addon_version_string() -> String:
+	var version_path := "res://addons/gd-tools-coverage/_version.txt"
+	if not FileAccess.file_exists(version_path):
+		return ""
+	return FileAccess.get_file_as_string(version_path).strip_edges()
+
+
+static func _godot_version_string() -> String:
+	var info := Engine.get_version_info()
+	return "%d.%d.%d" % [
+		int(info.get("major", 0)),
+		int(info.get("minor", 0)),
+		int(info.get("patch", 0)),
+	]
 
 
 func _load_plan(path: String) -> Dictionary:

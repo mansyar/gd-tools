@@ -81,6 +81,18 @@ to ``"site"`` so stale v9 plans regenerate and do not inflate branch
 denominators with operator entry sites.
 """
 
+INSTRUMENT_CACHE_VERSION = 1
+"""Schema version for the instrumented-source cache sidecar."""
+
+INSTRUMENT_CACHE_FILENAME = "plan.instrumented.json"
+"""Instrumented-source cache file written beside ``plan.json``."""
+
+NATIVE_TRACKER_NAME = "GdToolsNativeCoverage"
+"""Tracker symbol injected for native runner coverage."""
+
+PLAYTEST_TRACKER_NAME = "GdToolsCoverage"
+"""Tracker symbol injected for playtest coverage."""
+
 # --- Data structures (FR-1) ---
 
 
@@ -1816,4 +1828,583 @@ def generate_plan_cached(
             version=PLAN_VERSION, generated_by="gd-tools", files=plan_files
         ),
         CacheStatus(hit=False, reason=reason),
+    )
+
+
+# --- Instrumented-source cache (FR-7) ---
+
+
+@dataclass
+class InstrumentedCacheStatus:
+    """Outcome of preparing the instrumented-source cache.
+
+    Attributes:
+        hit: ``True`` when a valid existing cache was reused.
+        reason: Human-readable explanation of the outcome.
+    """
+
+    hit: bool
+    reason: str
+
+
+def instrumented_cache_path(plan_path: str | Path) -> Path:
+    """Return the instrumented-source cache path beside a plan file."""
+    return Path(plan_path).with_name(INSTRUMENT_CACHE_FILENAME)
+
+
+def coverage_addon_version(project_root: str | Path) -> str:
+    """Return the deployed coverage addon version for a project.
+
+    Reads ``_version.txt`` from the project's coverage addon; falls back
+    to the CLI package version when the file is missing or empty.
+    """
+    version_file = (
+        Path(project_root) / "addons" / "gd-tools-coverage" / "_version.txt"
+    )
+    try:
+        version = version_file.read_text(encoding="utf-8").strip()
+    except OSError:
+        return __version__
+    return version or __version__
+
+
+def _res_to_fs_path(project_root: Path, res_path: str) -> Path:
+    """Map a ``res://`` path onto the project filesystem."""
+    if res_path.startswith("res://"):
+        return project_root / res_path[len("res://") :]
+    return project_root / res_path
+
+
+def _plan_digest(plan: CoveragePlan) -> str:
+    """Hash the plan's instrumented surface for cache invalidation."""
+    payload = {
+        "version": plan.version,
+        "files": [
+            {
+                "file_id": fp.file_id,
+                "path": fp.path,
+                "source_hash": fp.source_hash,
+                "warning_ignores": fp.warning_ignores,
+                "lines": [
+                    [
+                        lp.line,
+                        lp.id,
+                        lp.type,
+                        lp.branch_type,
+                        (
+                            list(lp.operand_span)
+                            if lp.operand_span is not None
+                            else None
+                        ),
+                    ]
+                    for lp in fp.lines
+                ],
+            }
+            for fp in plan.files
+        ],
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return _source_hash(raw)
+
+
+# --- GDScript tracker injection port (mirrors coverage_core.gd) ---
+
+_AFTER_LINE_BRANCH_TYPES = frozenset(
+    {"match_case", "if_false", "elif_true", "if_true", "loop_body"}
+)
+
+
+def _gd_extract_indent(line: str) -> str:
+    """Return leading spaces/tabs of a GDScript line."""
+    index = 0
+    while index < len(line) and line[index] in (" ", "\t"):
+        index += 1
+    return line[:index]
+
+
+def _gd_detect_body_indent(source_lines: list[str], pattern_index: int) -> str:
+    """Indent of the first non-empty line after a branch header."""
+    index = pattern_index + 1
+    while index < len(source_lines):
+        line = source_lines[index]
+        if line.strip():
+            return _gd_extract_indent(line)
+        index += 1
+    return _gd_extract_indent(source_lines[pattern_index]) + "\t"
+
+
+def _gd_find_header_end(source_lines: list[str], start_index: int) -> int:
+    """Find the 0-based line index holding a header's trailing colon."""
+    size = len(source_lines)
+    if start_index < 0 or start_index >= size:
+        return -1
+    depth = 0
+    in_single = ""
+    in_triple = ""
+    escaped = False
+    i = start_index
+    while i < size:
+        line = source_lines[i]
+        last_code = ""
+        j = 0
+        length = len(line)
+        while j < length:
+            if in_triple:
+                if escaped:
+                    escaped = False
+                    j += 1
+                    continue
+                if line[j : j + 1] == "\\":
+                    escaped = True
+                    j += 1
+                    continue
+                if line[j : j + 3] == in_triple:
+                    in_triple = ""
+                    j += 3
+                    continue
+                j += 1
+                continue
+            if in_single:
+                if escaped:
+                    escaped = False
+                    j += 1
+                    continue
+                if line[j : j + 1] == "\\":
+                    escaped = True
+                    j += 1
+                    continue
+                if line[j : j + 1] == in_single:
+                    in_single = ""
+                    j += 1
+                    continue
+                j += 1
+                continue
+            ch = line[j : j + 1]
+            if ch == "#":
+                break
+            if ch == '"' or ch == "'":
+                triple = ch + ch + ch
+                if line[j : j + 3] == triple:
+                    in_triple = triple
+                    escaped = False
+                    j += 3
+                    continue
+                in_single = ch
+                escaped = False
+                j += 1
+                continue
+            if ch in ("(", "[", "{"):
+                depth += 1
+                last_code = ch
+                j += 1
+                continue
+            if ch in (")", "]", "}"):
+                depth = max(0, depth - 1)
+                last_code = ch
+                j += 1
+                continue
+            if ch == ":":
+                if depth == 0:
+                    rest = line[j + 1 :].strip()
+                    if not rest or rest.startswith("#"):
+                        return i
+                last_code = ch
+                j += 1
+                continue
+            if ch in (" ", "\t", "\r"):
+                j += 1
+                continue
+            if ch == "\\":
+                last_code = ch
+                j += 1
+                continue
+            last_code = ch
+            j += 1
+        if in_single:
+            in_single = ""
+            escaped = False
+        else:
+            escaped = False
+        if depth > 0 or last_code == "\\":
+            i += 1
+            continue
+        return -1
+    return -1
+
+
+def _gd_offset_of(source: str, line: int, col: int) -> int:
+    """Absolute character offset of a 1-based line/column position, or -1."""
+    source_lines = source.split("\n")
+    if line < 1 or line > len(source_lines) or col < 1:
+        return -1
+    offset = sum(len(source_lines[i]) + 1 for i in range(line - 1))
+    target = offset + (col - 1)
+    if target > len(source):
+        return -1
+    return target
+
+
+def _gd_wrap_spans(
+    source: str,
+    file_id: int,
+    spans: list[dict[str, object]],
+    index: int,
+    start_from: int,
+    to: int,
+    tracker_name: str,
+) -> str:
+    """Emit ``source[start_from:to]`` with ``spans[index..]`` wrapped."""
+    result = ""
+    cursor = start_from
+    i = index
+    while i < len(spans):
+        span = spans[i]
+        start = int(span["start"])
+        end = int(span["end"])
+        if start >= to or end > to:
+            break
+        if start < cursor:
+            i += 1
+            continue
+        children: list[dict[str, object]] = []
+        j = i + 1
+        while j < len(spans) and int(spans[j]["end"]) <= end:
+            children.append(spans[j])
+            j += 1
+        result += source[cursor:start]
+        operand = _gd_wrap_spans(
+            source, file_id, children, 0, start, end, tracker_name
+        )
+        if str(span.get("kind", "ret")) == "bool":
+            result += (
+                f"{tracker_name}.hit_bool({file_id}, "
+                f"{int(span['true_id'])}, {int(span['false_id'])}, {operand})"
+            )
+        else:
+            result += (
+                f"{tracker_name}.hit_ret({file_id}, "
+                f"{int(span['id'])}, {operand})"
+            )
+        cursor = end
+        i = j
+    result += source[cursor:to]
+    return result
+
+
+def _gd_wrap_expression_operands(
+    source: str,
+    file_id: int,
+    lines: list[LinePlan],
+    tracker_name: str,
+) -> str:
+    """Wrap tracked ternary/boolean-operator/assert operands in place."""
+    spans: list[dict[str, object]] = []
+    assert_pairs: dict[tuple[int, int, int, int], dict[str, object]] = {}
+    for entry in lines:
+        branch_type = str(entry.branch_type or "")
+        span = entry.operand_span
+        if span is None:
+            continue
+        if branch_type in ("assert_true", "assert_false"):
+            key = tuple(int(part) for part in span)
+            pair = assert_pairs.setdefault(
+                key,
+                {"span": key, "assert_true": -1, "assert_false": -1},
+            )
+            pair[branch_type] = int(entry.id)
+            continue
+        start = _gd_offset_of(source, int(span[0]), int(span[1]))
+        end = _gd_offset_of(source, int(span[2]), int(span[3]))
+        if start < 0 or end < 0 or start >= end or end > len(source):
+            continue
+        spans.append(
+            {"start": start, "end": end, "kind": "ret", "id": int(entry.id)}
+        )
+    for pair in assert_pairs.values():
+        if int(pair["assert_true"]) < 0 or int(pair["assert_false"]) < 0:
+            continue
+        span = pair["span"]
+        start = _gd_offset_of(source, int(span[0]), int(span[1]))
+        end = _gd_offset_of(source, int(span[2]), int(span[3]))
+        if start < 0 or end < 0 or start >= end or end > len(source):
+            continue
+        spans.append(
+            {
+                "start": start,
+                "end": end,
+                "kind": "bool",
+                "true_id": int(pair["assert_true"]),
+                "false_id": int(pair["assert_false"]),
+            }
+        )
+    if not spans:
+        return source
+    spans.sort(key=lambda item: (int(item["start"]), -int(item["end"])))
+    return _gd_wrap_spans(
+        source, file_id, spans, 0, 0, len(source), tracker_name
+    )
+
+
+def _inject_trackers_py(
+    source: str,
+    file_id: int,
+    lines: list[LinePlan],
+    warning_ignores: list[dict[str, object]] | None = None,
+    tracker_name: str = NATIVE_TRACKER_NAME,
+) -> str:
+    """Mirror ``coverage_core.gd::_inject_trackers`` for precomputation."""
+    wrapped = _gd_wrap_expression_operands(source, file_id, lines, tracker_name)
+    source_lines = wrapped.split("\n")
+    for annotation in warning_ignores or []:
+        target_index = int(annotation.get("line", 0)) - 1
+        warning = str(annotation.get("warning", ""))
+        if target_index < 0 or target_index >= len(source_lines):
+            continue
+        if not warning:
+            continue
+        indent = _gd_extract_indent(source_lines[target_index])
+        line = source_lines[target_index]
+        source_lines[target_index] = (
+            indent + f'@warning_ignore("{warning}") ' + line[len(indent) :]
+        )
+    entries = sorted(lines, key=lambda entry: entry.line, reverse=True)
+    for entry in entries:
+        if entry.operand_span is not None:
+            continue
+        if str(entry.branch_type or "").endswith("_short"):
+            continue
+        target_index = int(entry.line) - 1
+        if target_index < 0 or target_index >= len(source_lines):
+            continue
+        branch_type = str(entry.branch_type or "")
+        insert_index = target_index
+        pattern_index = -1
+        if branch_type in _AFTER_LINE_BRANCH_TYPES:
+            header_end = _gd_find_header_end(source_lines, target_index)
+            pattern_index = target_index
+            if header_end >= 0:
+                pattern_index = header_end
+                insert_index = header_end + 1
+            else:
+                insert_index = target_index + 1
+        indent = ""
+        if pattern_index >= 0:
+            indent = _gd_detect_body_indent(source_lines, pattern_index)
+        elif 0 <= insert_index < len(source_lines):
+            indent = _gd_extract_indent(source_lines[insert_index])
+        if not indent:
+            indent = _gd_extract_indent(source_lines[target_index])
+        tracker = f"{indent}{tracker_name}.hit({file_id}, {int(entry.id)})"
+        source_lines.insert(insert_index, tracker)
+    return "\n".join(source_lines)
+
+
+def instrument_source(
+    source: str,
+    file_plan: FilePlan,
+    tracker_name: str = NATIVE_TRACKER_NAME,
+) -> str:
+    """Return instrumented GDScript source for one plan file.
+
+    Args:
+        source: Original GDScript source text.
+        file_plan: Plan entry describing trackable points and suppressions.
+        tracker_name: Tracker symbol to inject calls on.
+
+    Returns:
+        Instrumented source. Line numbers are preserved.
+    """
+    return _inject_trackers_py(
+        source,
+        file_plan.file_id,
+        file_plan.lines,
+        file_plan.warning_ignores,
+        tracker_name,
+    )
+
+
+def build_instrumented_cache(
+    plan: CoveragePlan,
+    project_root: str | Path,
+    *,
+    addon_version: str,
+    godot_version: str,
+    tracker_name: str = NATIVE_TRACKER_NAME,
+) -> dict[str, object]:
+    """Build the instrumented-source cache payload for a plan."""
+    root = Path(project_root)
+    entries: list[dict[str, object]] = []
+    for file_plan in plan.files:
+        file_path = _res_to_fs_path(root, file_plan.path)
+        try:
+            raw_bytes = file_path.read_bytes()
+            stat_result = file_path.stat()
+        except OSError:
+            continue
+        try:
+            source = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        source = source.replace("\r\n", "\n").replace("\r", "\n")
+        if _source_hash(source) != file_plan.source_hash:
+            continue
+        raw_sha256 = "sha256:" + hashlib.sha256(raw_bytes).hexdigest()
+        entries.append(
+            {
+                "file_id": file_plan.file_id,
+                "path": file_plan.path,
+                "source_hash": file_plan.source_hash,
+                "raw_sha256": raw_sha256,
+                "mtime_ns": stat_result.st_mtime_ns,
+                "size": stat_result.st_size,
+                "instrumented": instrument_source(
+                    source, file_plan, tracker_name
+                ),
+            }
+        )
+    return {
+        "cache_version": INSTRUMENT_CACHE_VERSION,
+        "plan_version": plan.version,
+        "addon_version": addon_version,
+        "godot_version": godot_version,
+        "tracker": tracker_name,
+        "plan_digest": _plan_digest(plan),
+        "files": entries,
+    }
+
+
+def _instrumented_cache_miss_reason(
+    cache_path: Path,
+    plan: CoveragePlan,
+    project_root: Path,
+    *,
+    addon_version: str,
+    godot_version: str,
+    tracker_name: str,
+) -> str | None:
+    """Return ``None`` when the cache is valid, else the invalidation reason."""
+    if not cache_path.exists():
+        return "instrumentation cache missing"
+    try:
+        data = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return "instrumentation cache corrupt or unreadable"
+    if not isinstance(data, dict):
+        return "instrumentation cache corrupt or unreadable"
+    if data.get("cache_version") != INSTRUMENT_CACHE_VERSION:
+        return "instrumentation cache invalidated by cache_version"
+    expected_header: dict[str, object] = {
+        "plan_version": plan.version,
+        "addon_version": addon_version,
+        "godot_version": godot_version,
+        "tracker": tracker_name,
+        "plan_digest": _plan_digest(plan),
+    }
+    for key, expected in expected_header.items():
+        if data.get(key) != expected:
+            return f"instrumentation cache invalidated by {key}"
+    entries = data.get("files")
+    if not isinstance(entries, list) or len(entries) != len(plan.files):
+        return "instrumentation cache incomplete"
+    by_id = {
+        entry.get("file_id"): entry
+        for entry in entries
+        if isinstance(entry, dict)
+    }
+    if len(by_id) != len(plan.files):
+        return "instrumentation cache incomplete"
+    for file_plan in plan.files:
+        entry = by_id.get(file_plan.file_id)
+        if not isinstance(entry, dict):
+            return "instrumentation cache incomplete"
+        if (
+            entry.get("path") != file_plan.path
+            or entry.get("source_hash") != file_plan.source_hash
+        ):
+            return "instrumentation cache stale for source"
+        raw_sha256 = entry.get("raw_sha256")
+        if not isinstance(raw_sha256, str) or not raw_sha256:
+            return "instrumentation cache incomplete"
+        instrumented = entry.get("instrumented")
+        if not isinstance(instrumented, str) or not instrumented:
+            return "instrumentation cache incomplete"
+        file_path = _res_to_fs_path(project_root, file_plan.path)
+        try:
+            stat_result = file_path.stat()
+        except OSError:
+            return "instrumentation cache stale for source"
+        if (
+            entry.get("mtime_ns") != stat_result.st_mtime_ns
+            or entry.get("size") != stat_result.st_size
+        ):
+            return "instrumentation cache stale for source"
+    return None
+
+
+def prepare_instrumented_cache(
+    plan: CoveragePlan,
+    project_root: str | Path,
+    plan_path: str | Path,
+    *,
+    addon_version: str,
+    godot_version: str,
+    tracker_name: str = NATIVE_TRACKER_NAME,
+    use_cache: bool = True,
+) -> InstrumentedCacheStatus:
+    """Ensure the instrumented-source cache beside ``plan.json`` is current.
+
+    The cache records the plan schema/version, addon version, Godot
+    version, tracker symbol, a digest of the plan's instrumentation
+    points, and per-file source metadata plus precomputed instrumented
+    source. Any mismatch, missing/corrupt/partial cache, or
+    ``use_cache=False`` rebuilds it atomically. Errors fail open and
+    never raise to the caller.
+
+    Args:
+        plan: Coverage plan to precompute instrumentation for.
+        project_root: Root directory of the Godot project.
+        plan_path: Path to ``plan.json``; the cache is written beside it.
+        addon_version: Deployed coverage addon version.
+        godot_version: Godot engine version the cache targets.
+        tracker_name: Tracker symbol to inject calls on.
+        use_cache: If ``False``, bypass the cache and rebuild it.
+
+    Returns:
+        An :class:`InstrumentedCacheStatus` describing hit/miss outcome.
+    """
+    cache_path = instrumented_cache_path(plan_path)
+    reason: str | None = None
+    try:
+        if not use_cache:
+            reason = "instrumentation cache disabled"
+        else:
+            reason = _instrumented_cache_miss_reason(
+                cache_path,
+                plan,
+                Path(project_root),
+                addon_version=addon_version,
+                godot_version=godot_version,
+                tracker_name=tracker_name,
+            )
+            if reason is None:
+                return InstrumentedCacheStatus(
+                    hit=True,
+                    reason=f"{len(plan.files)} instrumented files cached",
+                )
+        payload = build_instrumented_cache(
+            plan,
+            project_root,
+            addon_version=addon_version,
+            godot_version=godot_version,
+            tracker_name=tracker_name,
+        )
+        atomic_write_text(
+            cache_path, json.dumps(payload, separators=(",", ":"))
+        )
+    except Exception as exc:  # noqa: BLE001 - cache failures fail open
+        return InstrumentedCacheStatus(
+            hit=False, reason=f"instrumentation cache failed open: {exc}"
+        )
+    return InstrumentedCacheStatus(
+        hit=False, reason=reason or "instrumentation cache rebuilt"
     )
