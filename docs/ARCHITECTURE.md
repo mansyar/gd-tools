@@ -605,13 +605,14 @@ place: branch validation (`KNOWN_BRANCH_TYPES` -- a plan carrying an
 unknown `branch_type` is rejected loudly instead of being silently
 mis-measured), operand wrapping, header scanning
 (`_find_header_end`, skipping blank lines after a header colon via
-`_detect_body_indent` so a blank line cannot dedent the tracker out
-of the block), tracker injection (`_inject_trackers`, carrying
-same-line `@warning_ignore` prefixes from the plan's
-`warning_ignores` entries), short-circuit short-arm derivation,
-payload assembly (`build_coverage_json`), and atomic JSON writes
-(`write_json_atomic`: a `.tmp` sibling renamed over the target, so
-a killed playtest cannot leave a truncated payload). The core is
+`_detect_body_indent` so a blank line cannot dedent the tracker out of
+the block), linear tracker injection (`_inject_trackers`, which builds
+instrumented source in one pass using precomputed line offsets and carries
+same-line `@warning_ignore` prefixes from the plan's `warning_ignores`
+entries), short-circuit short-arm derivation, flat hit-table helpers
+(`record_hit`, `seed_file`, `_derive_short_hits`, `build_coverage_json`),
+and atomic JSON writes (`write_json_atomic`: a `.tmp` sibling renamed over
+the target, so a killed playtest cannot leave a truncated payload). The core is
 stateless -- collectors own their hit storage, active flag, omitted
 list, and derived pairs and pass them in; the only per-collector
 difference is the tracker symbol injected into instrumented source
@@ -636,12 +637,12 @@ activates the tracker, directly after instrumentation. When inactive,
 the `hit()` method returns immediately ---
 a single boolean check for minimal overhead.
 
-**Data structure:** Hits are stored as a nested dictionary:
-`_hits[file_id][line_id] = count` (static class state). The static
-`hit(file_id, line_id)` entrypoint increments the count for the
-given pair via the core's `record_hit`; `hit_ret`/`hit_bool` wrap
-ternary/boolean/assert operands and pass the value through
-unchanged.
+**Data structure:** Hits are stored in flat `Array[PackedInt64Array]`
+tables indexed by `file_id` and `line_id` (static class state), initialized
+per file through the core's `seed_file` and incremented by `record_hit`.
+The static `hit(file_id, line_id)` entrypoint increments the count for the
+given pair; `hit_ret`/`hit_bool` wrap ternary/boolean/assert operands and
+pass the value through unchanged.
 
 **Key methods:**
 
@@ -659,11 +660,12 @@ unchanged.
 - `_instrument_file(file_entry)` --- instruments a single file via
   `load()` -> modify `source_code` -> `reload()`.
 - `_inject_trackers(source, file_id, lines, warning_ignores)` ---
-  injects tracker calls bottom-to-top to preserve line numbers;
-  delegates to the core with the `GdToolsCoverage` tracker symbol.
-  `_instrument_file` passes the plan file entry's `warning_ignores`
-  through, so same-line `@warning_ignore(...)` prefixes keep
-  `:=`-inferred wrapped expressions compiling.
+  delegates to the core with the `GdToolsCoverage` tracker symbol, which
+  builds instrumented source linearly from precomputed line offsets
+  (shared with the Python precomputation cache) rather than splicing
+  bottom-to-top. `_instrument_file` passes the plan file entry's
+  `warning_ignores` through, so same-line `@warning_ignore(...)` prefixes
+  keep `:=`-inferred wrapped expressions compiling.
 - `_build_coverage_json(hits, omitted)` / `_write_json(path, data)`
   --- delegate payload assembly and the atomic `.tmp`-rename write
   to the core (`build_coverage_json` / `write_json_atomic`).
@@ -907,7 +909,7 @@ gd-tools test
      |
      v
  +------------------+  discovery.py   find suites extending GdToolsTest
- |  Python          |  protocol.py    validate the version-2 contracts
+ |  Python          |  protocol.py    validate the version-4 contracts
  |                  |  command.py     import project, then preflight
  +------------------+
      |  writes suite-manifest.json
@@ -918,8 +920,9 @@ gd-tools test
  +------------------+
      |  preflight/result.json  (enriched, validated integration)
      v
- +------------------+  orchestrator.py  one process per suite
- |  Python          |  serial by default; merge coverage shards
+ +------------------+  orchestrator.py deterministic batch plan
+ |  Python          |  -> bounded worker pool (batches of <=12 suites)
+ |                  |  isolated retry on batch failure; merge shards
  +------------------+
      |  GD_TOOLS_NATIVE_MANIFEST / _RESULT / _EVENTS / _LOG
      v
@@ -941,31 +944,42 @@ gd-tools test
 
 ### 8.2 Isolation Model
 
-Each suite runs in its **own Godot process**. This is not an optimization
-detail --- it is what makes the run reproducible:
+Compatible headless unit suites are **batched by default** into deterministic
+discovery-order batches of up to 12 suites per headless Godot worker process
+(`DEFAULT_BATCH_SIZE = 12`). With `--parallel` omitted, the worker count is
+`min(cpu_count, ceil(suites / 12))` (floor 1); `--parallel N` (or
+`[test].parallel`, 1–32; bare `--parallel` means 4) caps concurrent Godot
+workers at `min(cpu_count, N, suites)`. `--parallel 1` still lets a single
+worker batch compatible suites.
 
-- A suite that leaks autoload state, adds nodes to the tree, or crashes the
-  engine cannot affect any other suite.
-- A crashed suite produces a distinguishable process outcome rather than
-  corrupting the results of suites that already passed.
-- Each process gets a fresh `ProjectSettings` load and a fresh engine, so
-  ordering between suites cannot become a hidden dependency.
+Batching trades per-suite process isolation for engine startup cost, so
+strict isolation remains an explicit escape hatch rather than the default:
 
-Suites run **sequentially by default**. Passing `--parallel N` (or setting
-`[test].parallel` in `gd-tools.toml`) dispatches suites to a bounded
-`ThreadPoolExecutor` of at most N workers; each worker launches its own
-isolated Godot process, so a suite's per-process timeout, crash handling, and
-artifact capture are enforced independently per worker. Dispatch follows
-discovery order, results are aggregated in discovery order regardless of
-completion order, and a failed, timed-out, or crashed suite never cancels its
-in-flight neighbors. Coverage shards are merged through the
-order-independent merge ([11.2](#112-orchestratorpy)), so a parallel run
-produces a merged report structurally identical to the sequential run.
-Interrupting a run (sequential or parallel) cancels queued work, kills every
-in-flight Godot process tree (including children), and publishes an
-`incomplete` artifact index before the CLI exits 130. Concurrent Godot
-processes still contend over the shared `.godot/` import cache, which is why
-parallelism stays opt-in.
+- `--isolate=suite` runs every suite in its own Godot process.
+- A suite declaring `const ISOLATED = true` (or any non-`false` `ISOLATED`
+  value) is always isolated; only suites with no declaration or an explicit
+  `ISOLATED = false` are batch-eligible.
+- Integration suites (`INTEGRATION` metadata) are always isolated, preserving
+  fresh `ProjectSettings`, scene/window, and process state for each one.
+- A failure, timeout, or crash affecting a batch retries each affected suite
+  once in its own isolated process, so a crashed or hanging suite produces a
+  distinguishable outcome without corrupting already-passed results.
+
+Within a worker, a batch gets fresh `ProjectSettings` load and engine state,
+and suite-scoped state is retained for each suite and reset for every test.
+Dispatch follows discovery order, results are aggregated in discovery order
+regardless of completion order, and a failed, timed-out, or crashed suite
+never cancels its in-flight neighbors. Coverage shards are merged through the
+order-independent merge ([11.2](#112-orchestratorpy)), so batched runs produce
+JUnit XML and merged coverage structurally identical to isolated sequential
+runs. `--exitfirst` stops submitting new batches after the first failing
+aggregated result and drains in-flight batches; suites never started are
+recorded as synthetic `not_run` entries. Interrupting a run cancels queued
+work, kills every in-flight Godot process tree (including children), and
+publishes an `incomplete` artifact index before the CLI exits 130. The warm
+import and preflight caches keep workers from re-running project import for
+each batch; `--no-cache` bypasses them, and `--isolate=suite` restores
+strict per-suite isolation whenever a project needs it.
 
 ### 8.3 Parameterization and Suite-Level Skip
 
@@ -1011,11 +1025,12 @@ a suite-level skip is terminal --- it never consumes a retry. Per-test
 
 ## 9. Data Formats
 
-All cross-process data is versioned. `NATIVE_PROTOCOL_VERSION` is `3` in
-`protocol.py`, mirrored by `PROTOCOL_VERSION := 3` in both GDScript entrypoints.
-Version 3 adds `suite` and `worker_slot` identity to progress events. A
-mismatch is a protocol error, which surfaces as exit `2` --- never as a
-silently mis-parsed result.
+All cross-process data is versioned. `NATIVE_PROTOCOL_VERSION` is `4` in
+`protocol.py`, mirrored by `PROTOCOL_VERSION := 4` in both GDScript entrypoints.
+Version 3 adds `suite` and `worker_slot` identity to progress events; version 4
+adds an optional `first_failure_message` to result payloads for single-pass
+failure diagnostics. A mismatch is a protocol error, which surfaces as exit
+`2` --- never as a silently mis-parsed result.
 
 Every model is a Pydantic `BaseModel` with `extra='forbid'`, so an unknown key
 is a hard error rather than a silently dropped field.
@@ -1026,7 +1041,7 @@ Written by Python, read by Godot. One file per suite.
 
 | Field | Type | Meaning |
 |-------|------|---------|
-| `protocol_version` | `3` | Wire contract version |
+| `protocol_version` | `4` | Wire contract version |
 | `project_root` | path | Absolute project root, for `res://` resolution |
 | `runtime` | `native` | Runtime selector, echoed for clarity |
 | `suite.name` | string | Class name, used for reporting and selection |
@@ -1091,7 +1106,7 @@ realized.
 
 | Field | Type | Meaning |
 |-------|------|---------|
-| `protocol_version` | `3` | Wire contract version |
+| `protocol_version` | `4` | Wire contract version |
 | `run_id` | string | Run identifier |
 | `status` | `passed` \| `failed` \| `error` \| `cancelled` \| `incomplete` | Terminal run status; `incomplete` means the run was interrupted and in-flight suites were killed |
 | `artifact_root` / `run_dir` | paths | Where the run wrote |
@@ -1204,7 +1219,21 @@ bypassed under `CI=true` or a non-TTY stdin.
 
 ### 11.2 orchestrator.py
 
-Runs one Godot process per suite, in a loop, and merges what comes back.
+Builds a deterministic batch plan and runs it through a bounded worker pool,
+then merges what comes back. Compatible headless unit suites are grouped, in
+discovery order, into batches of at most `DEFAULT_BATCH_SIZE` (12) suites;
+suites that require isolation (`ISOLATED = true` or any non-`false` value,
+declared integration metadata, or every suite under `--isolate=suite`) become
+singleton work items. With `--parallel` omitted the worker count is
+`min(cpu_count, ceil(suites / 12))` (floor 1); `--parallel N` caps concurrent
+workers at `min(cpu_count, N, suites)` (bare `--parallel` means 4), and
+`--parallel 1` still lets one worker batch compatible suites. Each worker runs
+one batch in one Godot process with a bounded timeout, then reads every
+suite's result file. If a batch reports a retryable failure, timeout, or crash,
+every suite in that batch is retried once in its own isolated process (a
+single isolated suite is likewise retried once). Dispatch follows the
+deterministic batch plan; results are aggregated in discovery order regardless
+of completion order.
 
 The dispatch order is fixed: `--changed` filtering (in the command layer)
 narrows the plan first — `watch/dep_graph.py` builds a static graph across
@@ -1213,7 +1242,9 @@ selects transitively impacted suites (naming-stem fallback; global config
 runs all; non-runtime ignored; unmapped runtime falls back to all) — then
 `--shard K/N` selects the shard's subset of the filtered plan, then seeded
 random ordering permutes the selected suites ([11.1](#111-commandpy)), and
-only then does `--parallel` distribute suites. Shard
+only then does the batch planner group the selected suites (respecting
+isolation declarations and `--isolate=suite`) and the worker pool dispatch
+batches; `--parallel N` only caps concurrent workers. Shard
 assignment is a pure round-robin over the deterministic plan order — suite
 *i* (0-based) belongs to shard `(i mod N) + 1` — so selection is stable
 across runs and machines and the coverage plan (built pre-shard) is
@@ -1221,11 +1252,11 @@ unaffected; a seed changes execution order only, never membership. An empty
 shard exits cleanly with zero suites without launching Godot.
 
 With `--exitfirst` (fail-fast), the dispatch loop stops **submitting** new
-suites after the first suite whose final aggregated result is a failure or
-an infrastructure error. In-flight suites finish and are collected; suites
-that were never started are recorded as synthetic skipped entries
-(`not_run`) in discovery order and summarized on the result's `fail_fast`
-field, which the command layer renders as
+batches after the first suite whose final aggregated result is a failure or
+an infrastructure error. In-flight batches finish (including any isolation
+retries) and are collected; suites that were never started are recorded as
+synthetic skipped entries (`not_run`) in discovery order and summarized on the
+result's `fail_fast` field, which the command layer renders as
 `Stopped early: fail-fast after suite <id> (K of M suites skipped)` and
 publishes in the artifact index as per-suite `fail_fast: "skipped"` markers.
 Skips and passes never trigger the gate — only final results do, so a suite
@@ -1233,11 +1264,13 @@ that passes after an in-process retry does not stop the run. Without the
 flag, dispatch behavior is unchanged (all suites always run; a failure never
 cancels other suites).
 
-Per suite it writes a manifest, unlinks any stale shard before the run so a
-crash cannot leave last run's coverage looking current, launches the process
-with a bounded timeout, then reads the result file. A suite whose result file is
-missing or unparseable becomes an `error` test result rather than a silent
-omission.
+Per batch it writes a manifest and transient `batch-*` artifacts under the
+run directory, unlinks any stale shard before the run so a crash cannot leave
+last run's coverage looking current, launches one Godot process with a
+bounded timeout, then reads each suite's result file. A suite whose result
+file is missing or unparseable becomes an `error` test result rather than a
+silent omission; interrupted batches clean up transient batch-shared files so
+they cannot leak into the run directory.
 
 `_merge_coverage_shards()` is order-independent by design, so coverage results
 do not depend on suite order or on whether suites ran sequentially or through
@@ -1454,16 +1487,25 @@ Transient coverage collector for the native runner. It consumes the **same
 version-1 instrumentation plan** the legacy path uses, so there is one plan
 format rather than two.
 
-Instrumentation happens in memory through the Script API. The tracker is reached
-through a static callable, so instrumented code pays no lookup cost per hit.
-On completion it writes the same `coverage.json` shape the Python reporter
-already consumes. The collector preloads the same shared
+Instrumentation uses precomputed source when available. When `--coverage`
+plans the run, Python writes a `plan.instrumented.json` sidecar beside
+`plan.json` containing the plan digest, addon and Godot versions, tracker
+symbol, and per-file metadata plus instrumented source; the collector consumes
+that sidecar when valid and otherwise instruments in memory through the Script
+API. The tracker is reached through a static callable, so instrumented code pays
+no lookup cost per hit. Hits are recorded in flat `Array[PackedInt64Array]`
+tables indexed by file and line (the same storage helper the playtest path
+uses), and instrumented source is built linearly with precomputed line
+offsets. On completion it writes the same `coverage.json` shape the Python
+reporter already consumes. The collector preloads the same shared
 `res://addons/gd-tools-coverage/coverage_core.gd` as the playtest autoload
 (§5.2) and delegates branch validation, operand wrapping, header scanning
-(including blank-line-tolerant body-indent detection), tracker injection
-(with each collector's own tracker symbol, `GdToolsNativeCoverage` here),
-short-arm derivation, payload assembly, and atomic writes to it; only hit
-storage, the active flag, and the omitted list stay collector-owned.
+(including blank-line-tolerant body-indent detection), linear tracker
+injection (with each collector's own tracker symbol, `GdToolsNativeCoverage`
+here), short-arm derivation, flat hit-table helpers, payload assembly, and
+atomic writes to it; only hit storage, the active flag, and the omitted list
+stay collector-owned. Any invalid or missing instrumentation cache fails open
+to live instrumentation in memory.
 
 A target the collector cannot instrument --- a stale plan referencing a
 deleted file, a script that fails `load()`, a script that rejects tracker
@@ -1540,9 +1582,13 @@ pruning, so a failed publish never costs a run its evidence.
 See [11.6](#116-artifactspy) for the retention marker rules, which exist to
 make that guarantee true rather than merely intended.
 
-### 12.6 One Godot Process Per Suite
+### 12.6 Batched Execution by Default, Isolation as Escape Hatch
 
-Isolation over throughput. See [8.2](#82-isolation-model).
+Throughput by default, isolation on demand. Compatible headless unit suites
+share a bounded worker pool in deterministic batches; `--isolate=suite`,
+`const ISOLATED = true`, and integration suites keep strict one-process-per-
+suite isolation, and batch failures retry their suites once in isolation. See
+[8.2](#82-isolation-model).
 
 ## 13. Cross-References
 
@@ -1613,33 +1659,44 @@ Snapshots are plain files under `.gd-tools/snapshots/`; `gd-tools clean
 The test and tooling pipeline uses independent, content-hash caches. All
 of them follow the same conventions: they are pure optimizations that fail
 open (any read or write error degrades to the uncached behavior with
-unchanged exit codes and report output), they are keyed by SHA-256 digests,
-they report hit/miss reasons under `--verbose` only, and they live under
-`.gd-tools/`. `gd-tools clean --cache` removes the tool caches under
-`.gd-tools/cache/` (the coverage plan cache is removed by
+unchanged exit codes and report output), keyed by SHA-256 digests (with a
+fast `mtime_ns` + size validation path where noted), they report hit/miss
+reasons under `--verbose` only, and they live under `.gd-tools/`.
+`gd-tools clean --cache` removes the native cache/scratch directory
+(`.gd-tools/native/`) and the tool caches under `.gd-tools/cache/` (the
+coverage plan and instrumentation caches are removed by
 `gd-tools clean --coverage`). `--no-cache` bypasses cache *reads*: lint
 and format still re-analyze every file and refresh their cache entries so
-the next invocation is warm, while `test --coverage --no-cache` fully
-regenerates the plan and its sidecar.
+the next invocation is warm, while the test stage ignores the import and
+preflight caches, regenerates the coverage plan, and rebuilds the
+instrumented-source cache instead of serving it.
 
 | Cache | Module | Storage | Keyed by | Eliminates |
 | --- | --- | --- | --- | --- |
 | Coverage plan | `coverage/plan_generator.py` (`generate_plan_cached`) | `.gd-tools/coverage/plan.json` + `plan.meta.json` sidecar | Source file paths + hashes in the plan | AST plan generation |
-| Import freshness | `native_test/import_cache.py` (`check_import_cache` / `store_import_freshness`) | `.gd-tools/native/import-cache/state.json` | `project.godot`, all import-relevant project files (scripts, shaders, scenes, resources, `.import` sidecars, metadata, assets, addons), Godot version | The `godot --headless --import` process |
+| Instrumented source | `coverage/plan_generator.py` (`prepare_instrumented_cache`) | `.gd-tools/coverage/plan.instrumented.json` sidecar beside `plan.json` | Cache version, plan version + digest, addon version, Godot version, tracker symbol, per-file source hash/raw SHA-256/`mtime_ns`/size | Recomputing instrumented source in Python and loading it in collectors |
+| Import freshness | `native_test/import_cache.py` (`check_import_cache` / `store_import_freshness`) | `.gd-tools/native/import-cache/state.json` + `stat-index.json` | `project.godot`, all import-relevant project files (scripts via declaration-only projection: `class_name`, `extends`, `@icon`, `tool`/`@tool`; shaders, scenes, resources, `.import` sidecars, metadata, assets, addons), Godot version; warm fast path validates `(mtime_ns, size)` from `stat-index.json` with SHA-256 fallback | The `godot --headless --import` process |
 | Integration preflight | `native_test/preflight_cache.py` (`run_preflight_cached`) | `.gd-tools/native/preflight-cache/<key>.json` | Discovered suites, test-file contents, `project.godot`, Godot version, bundled addon scripts | The preflight Godot process |
 | Lint results | `lint_runner.py` (`run_lint`), `tool_cache_store.py` (`ToolCacheStore`) | `.gd-tools/cache/lint/cache.sqlite3` (SQLite WAL) | Source file path, validated by content hash, lint config hash, `gdtoolkit` version; `mtime_ns` + size fast hit | Per-file `gdlint` analysis |
 | Format checks | `format_runner.py` (`run_format`), `tool_cache_store.py` (`ToolCacheStore`) | `.gd-tools/cache/format/cache.sqlite3` (SQLite WAL) | Source file path, validated by content hash, formatter config hash, `gdtoolkit` version, max line length; `mtime_ns` + size fast hit | Per-file `gdformat` analysis |
 
 The import cache is consulted first: `run_native_test_command` gates its
 import step through `_ensure_project_imported()`, which computes the
-composite key, checks the freshness entry, and skips the import process
-entirely on a hit. Freshness is recorded only after a successful import,
-so a failed or timed-out import always re-runs on the next invocation.
-The preflight cache is consulted after the import step, and the coverage
-plan cache is consulted when `--coverage` is active. A cache write race
-between concurrent runs is benign: writes are atomic (JSON caches via
-`write_json_atomic`, tool caches via SQLite transactions), and a lost
-race only means one redundant import, preflight, or plan generation.
+composite key, validates the `stat-index.json` fast path (falling back to
+SHA-256 digests), checks the freshness entry, and skips the import process
+entirely on a hit. `.gd` scripts are digested through their declaration
+projection, so edits that only touch function bodies or comments keep the
+cache warm while declaration changes miss. Freshness is recorded only after
+a successful import, so a failed or timed-out import always re-runs on the
+next invocation. The preflight cache is consulted after the import step,
+and the coverage plan cache plus `plan.instrumented.json` instrumentation
+cache are prepared when `--coverage` is active; instrumentation-cache
+validation checks header versions and each file's raw hash, `mtime_ns`, and
+size, rebuilding atomically on any mismatch and failing open to live
+instrumentation. A cache write race between concurrent runs is benign:
+writes are atomic (JSON caches via `write_json_atomic`, tool caches via
+SQLite transactions), and a lost race only means one redundant import,
+preflight, plan generation, or instrumentation build.
 
 The lint and format caches need no Godot binary. `run_lint` and
 `run_format` discover `.gd` files, then open a `ToolCacheStore` backed by

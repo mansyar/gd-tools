@@ -2,14 +2,17 @@
 
 Run with ``GD_TOOLS_RUN_BENCHMARK=1 pytest tests/performance/test_native_batching_benchmark.py -s``.
 The benchmark generates a deterministic synthetic project with 100 headless
-unit suites (override with ``GD_TOOLS_BENCHMARK_SUITES``), runs the native test
-CLI once, and reports wall-clock time plus the number of distinct Godot
-process IDs observed while the run was active.
+unit suites (override with ``GD_TOOLS_BENCHMARK_SUITES``; default 12-suite
+batches mean 9 worker processes on a 20-CPU host), then runs the native test
+CLI twice under ``--no-exit-code``: a cold run (populates import/preflight
+caches) and a warm run. It reports wall-clock time plus the number of distinct
+Godot process IDs observed while each run was active (polled every 0.03s).
 
 Like the other native performance benchmarks it is excluded from the default
 suite because process-spawn-heavy timings are noisy on shared CI workers.
 There is deliberately no wall-clock pass/fail assertion: the measurements are
-evidence for ``conductor/tracks/.../verification/benchmarks.md``.
+evidence for ``conductor/tracks/.../verification/benchmarks.md`` (the command
+still exits non-zero if the CLI run itself fails).
 """
 
 from __future__ import annotations

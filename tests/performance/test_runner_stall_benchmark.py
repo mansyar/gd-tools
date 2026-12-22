@@ -2,12 +2,15 @@
 
 Run with
 ``GD_TOOLS_RUN_BENCHMARK=1 pytest tests/performance/test_runner_stall_benchmark.py -s``.
-The benchmark generates a deterministic headless unit project with many
-synchronous tests (override with ``GD_TOOLS_BENCHMARK_STALL_TESTS``), invokes
-the native runner directly with an NDJSON event path, and reports wall-clock
-cost plus event-stream integrity. Like the other native benchmarks it has no
-wall-clock pass/fail assertion: measurements are evidence for
-``conductor/tracks/.../verification/phase-5.md``.
+The benchmark generates a deterministic headless unit project with 200
+synchronous tests by default (override with ``GD_TOOLS_BENCHMARK_STALL_TESTS``),
+invokes the native runner directly with an NDJSON event path, and asserts the
+exact ``run_started`` + ``test_started``/``test_finished`` pairs +
+``run_finished`` sequence (402 events), ``passed`` status, and 200 test
+results. It reports elapsed seconds, microseconds per test, and tests per
+second. Like the other native benchmarks it has no wall-clock pass/fail
+assertion: measurements are evidence for
+``conductor/tracks/.../verification/phase-5.md`` and ``benchmarks.md``.
 """
 
 from __future__ import annotations

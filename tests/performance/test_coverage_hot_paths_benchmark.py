@@ -10,9 +10,13 @@ pre-Phase-4 algorithms embedded in the probe:
   and ``PackedStringArray.insert()`` (FR-9).
 
 The probe compares both new outputs to the Python reference instrumentation
-so the timing comparison is never vacuous. Both speedups are reported as
-evidence; only output parity and a positive speedup are asserted because the
-track's NFR-1 records wall-clock numbers without a wall-clock CI failure gate.
+so the timing comparison is never vacuous. Fixture sizes are deterministic:
+the synthetic source has 36 functions (about 758 lines) with 12 statements
+each, the hit loop records 100,000 hits across 1,000 lines, hit timing uses
+the median of 5 rounds, and instrumentation timing uses the median of 3
+rounds. Both speedups are reported as evidence only; only output parity is
+asserted because the track's NFR-1 records wall-clock numbers without a
+wall-clock CI failure gate.
 """
 
 import json
@@ -432,11 +436,5 @@ def test_coverage_hot_paths_beat_legacy_baseline(
         record_property(name, value)
     print("coverage hot paths benchmark:", json.dumps(metrics, sort_keys=True))
 
-    assert hit_speedup > 1.0, (
-        f"flat hit table was not faster than nested dictionaries; "
-        f"speedup={hit_speedup:.2f}"
-    )
-    assert inject_speedup > 1.0, (
-        f"linear instrumentation was not faster than legacy injection; "
-        f"speedup={inject_speedup:.2f}"
-    )
+    # Output parity above is the deterministic gate. Timing comparisons are
+    # evidence only: under load a slower-but-correct result must not fail CI.

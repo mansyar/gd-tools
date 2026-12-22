@@ -3,16 +3,20 @@
 Run with ``GD_TOOLS_RUN_BENCHMARK=1 pytest tests/performance``. The
 benchmarks cover:
 
-- cold vs warm CLI test runs that populate and hit the import cache;
+- cold vs warm CLI test runs that populate and hit the import cache (6-suite
+  fixture, 3 warm iterations);
 - synthetic key computation comparing full-content hashing with the
-  persisted ``(mtime_ns, size)`` fast-stat hit path; and
+  persisted ``(mtime_ns, size)`` fast-stat hit path (``project.godot`` plus
+  ``src/player.gd`` and 64 x 2 MiB assets = 66 files / 134,217,728 asset
+  bytes, 3 cold samples and 6 warm samples, digest-call counts asserted); and
 - the edit-test import stage: body/comment-only script edits keep the
   import cache hit, declaration edits invalidate it, and ``--no-cache``
   forces a fresh import while suites still run.
 
 Like the other benchmarks it is excluded from the default suite because
-process-spawn-heavy timings are noisy on shared CI workers; no wall-clock
-assertion gates CI.
+process-spawn-heavy timings are noisy on shared CI workers. Only deterministic
+invariants (cache-hit counts, digest-call counts, and hit/miss/bypass flags)
+are asserted; wall-clock medians are reported as evidence only.
 """
 
 import json
@@ -196,13 +200,12 @@ def test_import_cache_speedup(benchmark_project, godot_bin, record_property):
         ),
     )
 
+    # Timing is reported as evidence only: the deterministic assertion is the
+    # cache-hit count, so a loaded CI machine cannot turn a noisy timing
+    # comparison into a false failure.
     assert cache_hits == iterations, (
         "not every warm run skipped the import via the cache; hits="
         f"{cache_hits}/{iterations}"
-    )
-    assert warm_median < cold, (
-        f"warm repeat run ({warm_median:.3f}s) was not faster than the "
-        f"cold run ({cold:.3f}s); ratio={ratio:.2f}"
     )
 
 

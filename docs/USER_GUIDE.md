@@ -203,7 +203,7 @@ binary = "/usr/local/bin/godot"
 | `test_dirs` | list of strings | `["test", "tests"]` | Directories scanned for test files. |
 | `timeout_seconds` | number | `5.0` | Default native per-test async timeout in seconds. |
 | `retries` | integer | `0` | Default native retry count. |
-| `parallel` | integer | None | Persistent parallel worker count (1-32) for the native runtime. Omit for sequential execution; `--parallel` overrides this for one invocation. |
+| `parallel` | integer | None | Worker cap (1-32) for the native runtime's default batching. Omit to use the default worker count `min(cpu_count, ceil(suites / 12))` (floor 1); `--parallel` overrides this for one invocation. |
 | `durations` | integer | None | Number of slowest tests to report after a run (`0` lists every executed test). Omit to disable durations reporting; `--durations` overrides this for one invocation. |
 | `tags` | list of strings | `[]` | Native class-level tag filters; an empty list matches all tags. |
 | `prefix` | string | `"test_"` | Filename prefix for test scripts (GUT convention). |
@@ -511,13 +511,14 @@ gd-tools test [PATHS]... [OPTIONS]
 | `--test` | string | None | Run only the specified test. |
 | `--tag` | string, repeatable | Config `[test].tags` | Run native suites matching a class-level tag. |
 | `--test-timeout` | number | Config `[test].timeout_seconds` | Per-test timeout in seconds for native tests. |
-| `--parallel` | integer | Config `[test].parallel` | Run suites with up to N concurrent workers (1-32). Bare `--parallel` defaults to 4 workers — note it overrides a configured value even if that value is higher. Omit for sequential execution. |
+| `--parallel` | integer | Config `[test].parallel` | Cap concurrent Godot worker processes at N (1-32). Compatible headless suites are batched by default; without this flag the worker count is `min(cpu_count, ceil(suites / 12))` (floor 1). Bare `--parallel` defaults to 4 workers — note it overrides a configured value even if that value is higher. `--parallel 1` runs one worker that may still batch suites. |
+| `--isolate` | choice `suite` | None | Run every suite in its own Godot worker process (`--isolate=suite`), disabling default batching of compatible headless suites. Suites declaring `const ISOLATED = true` (or any non-`false` value) and integration suites are always isolated regardless of this flag. Other values exit 2. |
 | `--durations` | integer | Config `[test].durations` | Report the N slowest tests after the run in a "Slowest Tests" table (pass, fail, and skip rows, sorted slowest-first). Bare `--durations` defaults to 10; `--durations 0` lists every executed test. Omit to disable. |
 | `--junit-xml` | string | None | Path to write a JUnit XML report. |
 | `--no-exit-code` | flag | `false` | Do not exit with non-zero on test failure. |
 | `--timeout` | integer | None | Godot import and per-suite process timeout in seconds. |
 | `--show-uncovered` | flag | `false` | Show uncovered lines and branches as Rich panels when coverage is below 100%. Requires `--coverage`; pass both together. |
-| `--no-cache` | flag | `false` | Force plan regeneration, bypassing the coverage plan cache. Only effective with `--coverage`; has no effect without it. |
+| `--no-cache` | flag | `false` | Bypass test-stage caches: ignore the import and integration preflight caches, force coverage plan regeneration, and rebuild cached instrumented source instead of serving the coverage instrumentation cache. |
 | `--changed` | flag | `false` | Run the suites transitively selected from git-changed files by a static GDScript/scene/resource dependency graph (working tree vs `HEAD`; the `foo.gd` → `test_foo.gd` / `foo_test.gd` stem is a fallback edge). `project.godot`/`gd-tools.toml` select all suites, non-runtime files are ignored, and a genuinely unmapped runtime file falls back to the full suite with a notice. An empty change set exits 0 without launching Godot. |
 | `--base` | string | None | With `--changed`: diff committed changes from `merge-base(<ref>, HEAD)` instead of the working tree (the form for pull-request CI). Requires `--changed`; incompatible with `--watch` (exit 2). |
 | `--exitfirst`, `-x` | flag | `false` | Stop dispatching new suites after the first failing suite (test failure or infrastructure error). In-flight suites finish; unstarted suites are reported as skipped and summarized in a `Stopped early: fail-fast after suite <id> (K of M suites skipped)` line. Composes with `--parallel` (pool drains), `--coverage` (partial report), and `--watch` (gate resets per re-run). |
@@ -667,8 +668,14 @@ concern. While idle, `Ctrl+C` also exits 0.
 **Native runtime notes:**
 
 - Native suites extend `GdToolsTest` and expose no-argument `test_*` methods.
-- Python starts one headless Godot process per suite, retains suite-scoped
-  state for the suite, and creates a fresh test instance for each test.
+- Python batches compatible headless suites by default into deterministic
+  discovery-order batches of up to 12 suites per headless Godot worker
+  process, retains suite-scoped state for each suite inside the batch, and
+  creates a fresh test instance for each test. Without `--parallel` the worker
+  count is `min(cpu_count, ceil(suites / 12))` (floor 1); `--parallel N` caps
+  it at `min(cpu_count, N, suites)`. `--isolate=suite` or a suite declaration
+  `const ISOLATED = true` runs a suite in its own process (only suites with no
+  declaration or `ISOLATED = false` are batch-eligible).
 - `before_all`, `before_each`, `after_each`, and `after_all` failures appear
   in the native result and affect the run status; cleanup hooks are attempted
   after test timeouts.
@@ -710,12 +717,15 @@ concern. While idle, `Ctrl+C` also exits 0.
 - If discovery finds a suite extending `GutTest`, it fails with exit 2 and
   migration guidance (the compatibility bridge was removed in v0.6.0); if no
   suites are found, the error explains that suites must extend `GdToolsTest`.
-- Opt-in parallel execution: `--parallel N` or `[test].parallel` dispatches
-  suites to at most N concurrent Godot processes. Results, JUnit XML, and
-  merged coverage are identical to a sequential run; a failed, timed-out, or
-  crashed suite never cancels its neighbors. Ctrl+C (or SIGTERM) kills every
-  in-flight process tree and marks the artifact index `incomplete`
-  (exit `130`) — in both sequential and parallel runs.
+- Batched execution by default: compatible headless suites share a Godot
+  worker process in batches of up to 12, while `--parallel N` or
+  `[test].parallel` caps concurrent workers at N. Integration suites are
+  always isolated (one process per suite), and a failure, timeout, or crash in
+  a batch retries each affected suite once in its own isolated process.
+  Results, JUnit XML, and merged coverage are identical to a sequential run; a
+  failed, timed-out, or crashed suite never cancels its neighbors. Ctrl+C (or
+  SIGTERM) kills every in-flight process tree and marks the artifact index
+  `incomplete` (exit `130`).
 - The runtime provides an editor UI through the gd-tools editor plugin
   (see [Editor Plugin](#7-editor-plugin)).
 
@@ -1244,23 +1254,43 @@ Everything else under the artifact root is left alone: plain files, symlinks,
 and any other directory, including one that happens to contain `native/` or
 `preflight/` subdirectories of its own.
 
-**Plan Caching:**
+**Test Caching and Coverage Hot Paths:**
 
-When `--coverage` is used, `gd-tools` caches the coverage plan
-(`plan.json` plus a `plan.meta.json` hash sidecar) to skip AST parsing on
-subsequent runs. The cache is validated by comparing source file hashes --
-any file added, deleted, or modified invalidates the cache automatically.
-Use `--no-cache` to force a full plan regeneration:
+Repeat test runs reuse four independent, fail-open caches (hit/miss reasons
+are logged when `--verbose` is active):
+
+- **Import freshness** (`.gd-tools/native/import-cache/`): `state.json` plus a
+  `stat-index.json` fast-stat index keyed by `(mtime_ns, size)` with a
+  SHA-256 fallback. `.gd` files are hashed through their declaration
+  projection (`class_name`, `extends`, `@icon`, `tool`/`@tool`), so body or
+  comment edits do not force a `godot --headless --import`; declaration or
+  resource edits do. Freshness is recorded only after a successful import.
+- **Integration preflight** (`.gd-tools/native/preflight-cache/`): skipped
+  when discovered suites, test-file contents, `project.godot`, Godot version,
+  and bundled addon scripts are unchanged.
+- **Coverage plan** (`.gd-tools/coverage/plan.json` + `plan.meta.json`):
+  with `--coverage`, skips AST plan generation when source hashes are
+  unchanged.
+- **Coverage instrumentation** (`plan.instrumented.json` beside `plan.json`):
+  caches the instrumented source and per-file metadata (plan digest, addon
+  and Godot versions, tracker symbol, file hash/mtime/size); any mismatch or
+  partial cache rebuilds it atomically.
+
+Use `--no-cache` to bypass all four test-stage caches (ignore import and
+preflight caches, regenerate the plan, and rebuild instrumented source):
 
 ```bash
-# Bypass the plan cache (useful after switching branches)
+# Bypass test-stage caches (useful after switching branches)
 gd-tools test --coverage --no-cache
 ```
 
-Cache hit/miss status is logged when `--verbose` is active. The plan cache
-lives inside the coverage output, so `gd-tools clean --coverage` removes it;
-`gd-tools clean --cache` removes the separate lint and format tool caches
-under `.gd-tools/cache/`.
+At runtime, coverage collectors store hits in flat `PackedInt64Array` tables
+indexed by file and line, and build instrumented source in one linear pass
+with precomputed line offsets; the emitted coverage JSON schema (version `1`)
+is unchanged. The coverage plan cache lives inside the coverage output, so
+`gd-tools clean --coverage` removes it; `gd-tools clean --cache` removes the
+native cache/scratch directory (`.gd-tools/native/`) and the lint/format tool
+caches under `.gd-tools/cache/`.
 
 **Output Format:**
 
@@ -2550,7 +2580,7 @@ gd-tools check [PATHS]... [OPTIONS]
 | `--coverage` | flag | `false` | Collect coverage in the test stage (gated by the coverage-addon version check, exit `2` on refusal). |
 | `--changed` | flag | `false` | Test stage only: run suites affected by local changes. |
 | `--fail-fast` | flag | `false` | Stop after the first failing stage; remaining stages are reported as `skipped` with reason `fail-fast`. |
-| `--no-cache` | flag | `false` | Disable caching for the format and lint stages (and the test stage). |
+| `--no-cache` | flag | `false` | Disable caching for the format and lint stages, and bypass test-stage caches (import, preflight, coverage plan, instrumentation). |
 | `--jobs`, `-j` | integer `>= 1` | stage defaults | Parallel workers for the format and lint stages. |
 | `--report-format` | choice | `text` | Aggregate output: `text`, `json`, `sarif`, or `github-actions`. |
 
